@@ -863,10 +863,7 @@ impl CeltDecoder {
                 );
             }
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -927,10 +924,7 @@ impl CeltDecoder {
             );
         }
         // #region agent log
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+        if let Ok(mut f) = crate::debug_log_file()
         {
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -951,10 +945,7 @@ impl CeltDecoder {
         // #endregion
         if postfilter_pitch > 0 {
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1146,10 +1137,7 @@ impl CeltDecoder {
                     total_bits_q,
                     dynalloc_logp
                 );
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -1302,10 +1290,7 @@ impl CeltDecoder {
                 (active_len as i32 * 8) << 3
             );
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1349,10 +1334,7 @@ impl CeltDecoder {
                 ec.tell_frac()
             );
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1383,10 +1365,7 @@ impl CeltDecoder {
         };
         if trace_this_packet {
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1512,10 +1491,7 @@ impl CeltDecoder {
         }
         if trace_this_packet {
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1547,10 +1523,7 @@ impl CeltDecoder {
                 "multi_channel_output"
             };
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1578,10 +1551,7 @@ impl CeltDecoder {
                 band_abs.push_str(&format!("{:.6}", acc));
             }
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1608,10 +1578,7 @@ impl CeltDecoder {
                     }
                     block_abs[b] = acc;
                 }
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -2077,10 +2044,7 @@ impl CeltDecoder {
                 b0_csv.push_str(&format!("{:.6}", acc));
             }
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2107,10 +2071,7 @@ impl CeltDecoder {
                 &overlap_tail[..ovl_n]
             );
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2193,10 +2154,7 @@ impl CeltDecoder {
         let trace_long_pkt6 = packet_idx == 6 && !is_transient && lm == 3 && frame_size_48k == 960;
         if packet_idx == 0 || (2127..=2129).contains(&packet_idx) {
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2359,10 +2317,7 @@ impl CeltDecoder {
                     && (packet_idx == 0 || b == 0 || b + 1 == m_blocks)
                 {
                     // #region agent log
-                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                    if let Ok(mut f) = crate::debug_log_file()
                     {
                         let ts = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -2518,10 +2473,7 @@ impl CeltDecoder {
             }
             if packet_idx == 0 || (2127..=2129).contains(&packet_idx) {
                 // #region agent log
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -2558,10 +2510,7 @@ impl CeltDecoder {
                 &overlap_tail[..ovl_n]
             );
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2746,10 +2695,7 @@ impl CeltDecoder {
                         .sum();
                 }
                 // #region agent log
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -2914,10 +2860,7 @@ impl CeltDecoder {
                 }
             }
             // #region agent log
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -3325,10 +3268,7 @@ impl CeltDecoder {
                     }
                 }
                 // #region agent log
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -3374,10 +3314,7 @@ impl CeltDecoder {
 
         if packet_idx == 38 {
             // #region agent log H103
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-9a4e1c.log")
+            if let Ok(mut f) = crate::debug_log_file()
             {
                 let ts = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

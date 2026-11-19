@@ -222,7 +222,11 @@ impl Setup {
                 let _ = tx.send(Msg::Note(format!("PS5 is on; connecting to {addr}...")));
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
-            let r = crate::session::connect(&addr, opts).await.map(|c| (addr, c)).map_err(|e| format!("{e:#}"));
+            let note_tx = tx.clone();
+            let note = move |n: String| {
+                let _ = note_tx.send(Msg::Note(n));
+            };
+            let r = crate::session::connect(&addr, opts, &note).await.map(|c| (addr, c)).map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Connected(r));
         });
     }

@@ -29,11 +29,17 @@ mod msg {
     pub const HEARTBEAT_REQUEST: u16 = 0xFE;
     pub const HEARTBEAT_RESPONSE: u16 = 0x1FE;
     pub const STANDBY: u16 = 0x50;
+    /// Sent by the official PS Remote Play app when it ends a session, 1 s before the stream's Disconnect
+    /// (24-byte payload; read from the macOS app, version 9.5.0). The console then closes this connection
+    /// itself after about 3 s. What the payload holds is not known; zeros are accepted.
+    pub const SESSION_END: u16 = 0x0E;
 }
 const HEARTBEAT_RESPONSE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00];
 
 pub enum CtrlCmd {
     Standby,
+    /// Tells the console the session is ending (sent a moment before the stream's Disconnect)
+    SessionEnd,
     Close,
 }
 
@@ -266,6 +272,10 @@ async fn ctrl_loop(
                 Some(CtrlCmd::Standby) => {
                     info!("requesting standby");
                     let out = build(msg::STANDBY, &[], &mut cipher);
+                    let _ = sock.write_all(&out).await;
+                }
+                Some(CtrlCmd::SessionEnd) => {
+                    let out = build(msg::SESSION_END, &[0; 24], &mut cipher);
                     let _ = sock.write_all(&out).await;
                 }
                 Some(CtrlCmd::Close) | None => return, // closed by the client

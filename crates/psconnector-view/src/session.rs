@@ -127,7 +127,8 @@ impl Shared {
             // Give the console time to release the old streaming slot. Reconnecting immediately can be accepted
             // while the previous stream is still draining, which produces long packet bursts and audio gaps.
             tokio::time::sleep(Duration::from_secs(3)).await;
-            let result = match connect(&sh.host, sh.options(q, codec)).await {
+            let note = |n: String| *sh.reconnecting.lock().unwrap() = Some(n);
+            let result = match connect(&sh.host, sh.options(q, codec), &note).await {
                 Ok(c) => Ok((c, q, codec)),
                 Err(e) => {
                     log::warn!(
@@ -137,7 +138,7 @@ impl Shared {
                         old_q.label(),
                         old_codec.name()
                     );
-                    connect(&sh.host, sh.options(old_q, old_codec)).await.map(|c| (c, old_q, old_codec))
+                    connect(&sh.host, sh.options(old_q, old_codec), &note).await.map(|c| (c, old_q, old_codec))
                 }
             };
             match result {
@@ -260,7 +261,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                     // the window closes on its next frame; make sure there is one
                     ctx.request_repaint();
                     // a window macOS keeps asleep may never draw it: close the session here instead
-                    if quit_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3) {
+                    if quit_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
                         sh.runner.lock().unwrap().shutdown();
                         sh.release_all();
                         rt.block_on(sh.client().close());
@@ -308,12 +309,23 @@ pub(crate) async fn wait_for_quit_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-/// The console keeps reporting "another session connected" (and sometimes refuses the connection) for a
-/// while after the previous session ends. It is usually quick, but has taken over 90 seconds in practice,
-/// so keep retrying long enough that a quality change does not fall back just before the console is ready.
-pub(crate) async fn connect(host: &str, opts: Options) -> Result<Client> {
+/// How long to wait before asking again after a refusal. A PS5 refuses a new session ("another Remote Play
+/// session is connected") for a while after the last one ended, and asking often makes that last longer
+/// (measured 2026-11: retries every 3 s kept it refused for 2-7 min and every 15 s for over 3 min; every
+/// 20-30 s it took a session after 45-60 s, every 60 s after about 90 s). How the last session was ended
+/// (the official app's end-of-session message, answering the console's Disconnect) and keeping the device
+/// id made no difference. While it is in that state it also resets some connections; once it has said busy,
+/// those wait as long. Other passing errors (a console still waking up) are tried again after 3 s.
+fn retry_delay(e: &psconnector::Error, seen_busy: bool) -> Duration {
+    if seen_busy || matches!(e, psconnector::Error::Busy) { Duration::from_secs(30) } else { Duration::from_secs(3) }
+}
+
+/// Connects, trying again for up to 3 minutes while the console is still letting the previous session go or
+/// still waking up, so a quality change does not fall back just before the console is ready. `note` gets a
+/// line to show while it waits.
+pub(crate) async fn connect(host: &str, opts: Options, note: &(dyn Fn(String) + Sync)) -> Result<Client> {
     let t0 = Instant::now();
-    let mut attempt = 0;
+    let (mut attempt, mut seen_busy) = (0, false);
     loop {
         attempt += 1;
         match Client::connect(host, opts.clone()).await {
@@ -322,9 +334,20 @@ pub(crate) async fn connect(host: &str, opts: Options) -> Result<Client> {
                 return Ok(c);
             }
             Err(e) if t0.elapsed() < Duration::from_secs(180) && is_transient(&e) => {
-                log::info!("connect to {host}: attempt {attempt} at {:.0} s: {e}", t0.elapsed().as_secs_f64());
-                println!("previous session still active ({e}), retrying in 3 s");
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                seen_busy |= matches!(e, psconnector::Error::Busy);
+                let delay = retry_delay(&e, seen_busy);
+                log::info!(
+                    "connect to {host}: attempt {attempt} at {:.0} s: {e}; next in {} s",
+                    t0.elapsed().as_secs_f64(),
+                    delay.as_secs()
+                );
+                if seen_busy {
+                    note(format!(
+                        "the PS5 is still ending the last session (usually 1-2 min); trying again ({:.0} s)",
+                        t0.elapsed().as_secs_f64()
+                    ));
+                }
+                tokio::time::sleep(delay).await;
             }
             Err(e) => return Err(e.into()),
         }
@@ -341,5 +364,19 @@ pub(crate) fn is_transient(e: &psconnector::Error) -> bool {
             matches!(io.kind(), ConnectionRefused | ConnectionReset | std::io::ErrorKind::TimedOut)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_refusals_wait_longer_than_other_passing_errors() {
+        let waking = psconnector::Error::Timeout("stream setup");
+        assert_eq!(retry_delay(&psconnector::Error::Busy, false), Duration::from_secs(30));
+        assert_eq!(retry_delay(&waking, false), Duration::from_secs(3));
+        // a reset while the console is still busy waits as long as a refusal
+        assert_eq!(retry_delay(&waking, true), Duration::from_secs(30));
     }
 }

@@ -872,3 +872,10 @@ fn silk_redundancy_end_band(config: u8) -> usize {
         _ => 21,
     }
 }
+
+/// PsConnector patch: upstream's debugging traces opened a log file under its author's home directory on
+/// every frame (a failed `open` system call each time). They now never touch the file system.
+#[inline(always)]
+pub(crate) fn debug_log_file() -> std::io::Result<std::fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}

@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gilrs::{Axis, Button as Pad, EventType, Gilrs};
+use gilrs::{Axis, Button as Pad, EventType, Gilrs, GilrsBuilder};
 use psconnector::{Button, Client};
 
 /// Stick values inside this radius count as centered (pads rest slightly off zero).
@@ -124,7 +124,8 @@ pub fn spawn(
     recorder: Arc<crate::macros::record::Recorder>,
 ) {
     std::thread::spawn(move || {
-        let mut gilrs = match Gilrs::new() {
+        // no force feedback: nothing here makes the pad rumble, and gilrs's rumble thread wakes every tick
+        let mut gilrs = match GilrsBuilder::new().with_force_feedback(false).build() {
             Ok(g) => g,
             Err(e) => {
                 log::warn!("game controller input unavailable: {e}");

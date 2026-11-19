@@ -747,10 +747,7 @@ fn quant_band_stereo_decode(
     );
     if trace_this_packet && (band_idx == 12 || band_idx >= 18) {
         // #region agent log
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
+        if let Ok(mut f) = crate::debug_log_file()
         {
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2067,10 +2064,7 @@ pub(crate) fn quant_all_bands_stereo(
                     .unwrap_or_else(|_| std::path::PathBuf::from("."))
                     .join(".cursor")
                     .join("debug-bea564.log");
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(log_path)
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -2128,10 +2122,7 @@ pub(crate) fn quant_all_bands_stereo(
                     .unwrap_or_else(|_| std::path::PathBuf::from("."))
                     .join(".cursor")
                     .join("debug-bea564.log");
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(log_path)
+                if let Ok(mut f) = crate::debug_log_file()
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)

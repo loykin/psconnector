@@ -271,10 +271,15 @@ impl Client {
 
     /// Tells the console we are disconnecting and cleans up. Safe to call more than once.
     pub async fn close(&self) {
+        // the order the official app uses: end the session on the control connection, give the console a
+        // second, then end the stream
+        if self.ctrl.send(session::CtrlCmd::SessionEnd).is_ok() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let _ = self.cmd.send(stream::Cmd::Stop);
         let task = self.stream_task.lock().unwrap().take();
         if let Some(mut t) = task {
-            match tokio::time::timeout(Duration::from_secs(2), &mut t).await {
+            match tokio::time::timeout(Duration::from_secs(4), &mut t).await {
                 Ok(_) => {}
                 Err(_) => {
                     log::warn!("stream task did not stop in time; aborting it");
@@ -282,12 +287,13 @@ impl Client {
                 }
             }
         }
-        let _ = self.ctrl.send(session::CtrlCmd::Close);
         let task = self.ctrl_task.lock().unwrap().take();
         if let Some(mut t) = task {
-            match tokio::time::timeout(Duration::from_secs(1), &mut t).await {
-                Ok(_) => {}
-                Err(_) => {
+            // the console closes the control connection itself about 3 s after the session-end message;
+            // waiting for that is what the official app does, but nothing depends on it, so not for long
+            if tokio::time::timeout(Duration::from_millis(500), &mut t).await.is_err() {
+                let _ = self.ctrl.send(session::CtrlCmd::Close);
+                if tokio::time::timeout(Duration::from_secs(1), &mut t).await.is_err() {
                     log::warn!("control task did not stop in time; aborting it");
                     t.abort();
                 }

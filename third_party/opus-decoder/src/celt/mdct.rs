@@ -100,10 +100,7 @@ impl MdctBackward {
                 .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 .join(".cursor")
                 .join("debug-bea564.log");
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log_path)
+            let _ = crate::debug_log_file()
                 .and_then(|mut f| std::io::Write::write_all(&mut f, (line + "\n").as_bytes()));
         }
         // #endregion
@@ -292,10 +289,7 @@ impl MdctBackward {
                 .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 .join(".cursor")
                 .join("debug-bea564.log");
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log_path)
+            let _ = crate::debug_log_file()
                 .and_then(|mut f| std::io::Write::write_all(&mut f, (line + "\n").as_bytes()));
         }
         // #endregion
@@ -393,10 +387,7 @@ impl MdctBackward {
                 .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 .join(".cursor")
                 .join("debug-bea564.log");
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log_path)
+            let _ = crate::debug_log_file()
                 .and_then(|mut f| std::io::Write::write_all(&mut f, (line + "\n").as_bytes()));
         }
         // #endregion
@@ -424,10 +415,7 @@ impl MdctBackward {
                     .unwrap_or_else(|_| std::path::PathBuf::from("."))
                     .join(".cursor")
                     .join("debug-bea564.log");
-                let _ = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&log_path)
+                let _ = crate::debug_log_file()
                     .and_then(|mut f| std::io::Write::write_all(&mut f, (line + "\n").as_bytes()));
             }
             // #endregion
@@ -452,10 +440,7 @@ impl MdctBackward {
                 .unwrap_or_else(|_| std::path::PathBuf::from("."))
                 .join(".cursor")
                 .join("debug-bea564.log");
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log_path)
+            let _ = crate::debug_log_file()
                 .and_then(|mut f| std::io::Write::write_all(&mut f, (line + "\n").as_bytes()));
         }
         // #endregion

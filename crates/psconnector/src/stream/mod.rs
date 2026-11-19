@@ -169,6 +169,26 @@ impl Stream {
         self.send(&pkt).await;
     }
 
+    /// After our Disconnect is confirmed the console sends its own ("Client Shutdown", about 0.3-1 s later).
+    /// Acknowledges it, as the official client does, so the console does not keep resending it to a client
+    /// that has gone. Waits at most 1.5 s.
+    async fn answer_console_disconnect(&mut self, buf: &mut [u8]) {
+        let end = Instant::now() + Duration::from_millis(1500);
+        while let Ok(Ok(n)) = tokio::time::timeout_at(end, self.sock.recv(buf)).await {
+            let Some(ctl) = takion::parse_control(&buf[..n]) else { continue };
+            if ctl.chunk_type != chunk::DATA {
+                continue;
+            }
+            let Some((tsn, _, data)) = takion::parse_data(ctl.payload) else { continue };
+            let disconnect = TakionMessage::decode(data).is_ok_and(|m| m.r#type == PayloadType::Disconnect as i32);
+            self.control(chunk::DATA_ACK, &takion::data_ack_payload(tsn), DATA_ACK_LENGTH).await;
+            if disconnect {
+                debug!("console sent its Disconnect");
+                return;
+            }
+        }
+    }
+
     /// Tells the console the session is over and waits (briefly) until it confirms. A Disconnect that
     /// goes missing leaves the console holding the session, and the next connection is refused with
     /// "another Remote Play session is connected" until the console times it out, which took minutes.
@@ -194,6 +214,7 @@ impl Stream {
                         "console confirmed the disconnect after {} ms (attempt {attempt})",
                         started.elapsed().as_millis()
                     );
+                    self.answer_console_disconnect(buf).await;
                     return;
                 }
             }
