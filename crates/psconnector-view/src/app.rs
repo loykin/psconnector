@@ -121,6 +121,8 @@ pub(crate) fn run(args: Args) -> Result<()> {
     if let Some(shared) = shared {
         shared.stop_play.store(true, Ordering::SeqCst);
         shared.release_all();
+        // no trigger resistance or rumble left on the local pad (written by the touchpad thread meanwhile)
+        crate::input::dualsense::PAD_OUT.reset();
         rt.block_on(shared.client().close());
         println!("closed");
     }

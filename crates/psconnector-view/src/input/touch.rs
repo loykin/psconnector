@@ -126,6 +126,9 @@ pub fn spawn(
                 let mut tracker = Tracker::default();
                 let mut buf = [0u8; 128];
                 let (mut seen, mut touched) = (false, false);
+                // the console's trigger effects and light bar go out between input reads (which come every
+                // few ms); the report format depends on how the pad is connected, known from its input
+                let (mut bluetooth, mut out_seq, mut wrote) = (None::<bool>, 0u8, false);
                 let send = |events: Vec<(u8, bool, u16, u16)>| {
                     if events.is_empty() {
                         return;
@@ -139,9 +142,31 @@ pub fn spawn(
                     }
                 };
                 loop {
-                    match dev.read_timeout(&mut buf, 500) {
+                    if let Some(bt) = bluetooth
+                        && let Some(o) = super::dualsense::PAD_OUT.take()
+                    {
+                        let report = super::dualsense::report(bt, out_seq, &o);
+                        out_seq = out_seq.wrapping_add(1);
+                        match dev.write(&report) {
+                            Ok(_) if !wrote => {
+                                wrote = true;
+                                log::info!(
+                                    "pad output: {} report written ({} bytes)",
+                                    if bt { "Bluetooth" } else { "USB" },
+                                    report.len()
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(e) => log::warn!("pad output: {e}"),
+                        }
+                    }
+                    match dev.read_timeout(&mut buf, 50) {
                         Ok(0) => continue,
                         Ok(n) => {
+                            // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
+                            if bluetooth.is_none() {
+                                bluetooth = Some(buf[0] == 0x31 || n < 64);
+                            }
                             let parsed = parse(&buf[..n]);
                             if !seen {
                                 seen = true;

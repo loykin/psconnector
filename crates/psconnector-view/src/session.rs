@@ -106,8 +106,8 @@ impl Shared {
         }
     }
 
-    /// Logs what the console sends for the controller (rumble, trigger effects, light bar), until the
-    /// client goes away. Passing it on to a local pad is still to come.
+    /// Passes what the console sends for the controller (trigger effects, light bar, player, rumble) to a
+    /// local DualSense, until the client goes away.
     pub(crate) fn attach_pad_feedback(&self, c: &Client) {
         let mut rx = c.pad_feedback();
         self.rt.spawn(async move {
@@ -116,11 +116,16 @@ impl Shared {
             let (mut rumbles, mut strongest, mut since) = (0u32, (0u8, 0u8), Instant::now());
             loop {
                 match rx.recv().await {
-                    Ok(PadFeedback::Rumble { left, right }) => {
+                    Ok(f @ PadFeedback::Rumble { left, right }) => {
+                        crate::input::dualsense::PAD_OUT.apply(&f);
                         rumbles += 1;
                         strongest = (strongest.0.max(left), strongest.1.max(right));
                     }
-                    Ok(f) => log::info!("pad feedback: {f:?}"),
+                    Ok(f) => {
+                        if crate::input::dualsense::PAD_OUT.apply(&f) {
+                            log::debug!("pad feedback: {f:?}");
+                        }
+                    }
                     Err(RecvError::Lagged(n)) => log::debug!("pad feedback: {n} skipped"),
                     Err(RecvError::Closed) => break,
                 }
@@ -261,6 +266,8 @@ pub(crate) fn end_session(rt: &tokio::runtime::Handle, sh: &Arc<Shared>) {
     sh.recorder.stop();
     sh.stop_play.store(true, Ordering::SeqCst);
     sh.release_all();
+    // no trigger resistance or rumble left on the local pad
+    crate::input::dualsense::PAD_OUT.reset();
     sh.ended.store(true, Ordering::SeqCst);
     if let Some(t) = sh.serve_task.lock().unwrap().take() {
         t.abort();
@@ -296,6 +303,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                     if quit_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
                         sh.runner.lock().unwrap().shutdown();
                         sh.release_all();
+                        crate::input::dualsense::PAD_OUT.reset();
                         rt.block_on(sh.client().close());
                         println!("closed");
                         std::process::exit(0);
