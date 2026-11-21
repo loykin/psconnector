@@ -5,6 +5,8 @@ use psconnector::{VideoCodec, VideoRange};
 
 use crate::ui::theme;
 use crate::ui::theme::icon;
+use crate::video::gpu::GpuVideo;
+use crate::video::upscale::Mode;
 use crate::video::{picture, presets};
 
 use super::Viewer;
@@ -89,6 +91,11 @@ impl Viewer {
             });
             ui.add_space(12.0);
 
+            if let Some(gpu) = self.gpu_video.clone() {
+                self.upscale_controls(ui, &gpu);
+                ui.add_space(12.0);
+            }
+
             ui.horizontal(|ui| {
                 theme::section_label(ui, "Adjust");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -131,6 +138,42 @@ impl Viewer {
         }
         if p != before {
             self.shared.set_picture(p);
+        }
+    }
+
+    /// How the stream is scaled to the window (one setting for every game, kept between runs).
+    fn upscale_controls(&mut self, ui: &mut egui::Ui, gpu: &GpuVideo) {
+        let t = theme::tokens(ui);
+        let mut u = gpu.upscale();
+        let before = u;
+        let mut save = false;
+        theme::section_label(ui, "Upscaling");
+        egui::Grid::new("picture_upscale").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Method");
+            save |= theme::segmented(ui, &mut u.mode, &[(Mode::Off, "Bilinear"), (Mode::Fsr, "FSR")]);
+            ui.end_row();
+        });
+        let hint = match u.mode {
+            Mode::Off => "Plain scaling to the window.",
+            Mode::Fsr => "Edge-aware scaling and sharpening (AMD FSR 1). About 1-2 ms of GPU time per frame.",
+        };
+        ui.label(theme::caption(ui, hint));
+        if u.mode == Mode::Fsr {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Sharpness");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{:.2}", u.sharpness)).color(t.muted).monospace());
+                });
+            });
+            ui.spacing_mut().slider_width = ui.available_width();
+            let r = ui.add(egui::Slider::new(&mut u.sharpness, 0.0..=1.0).show_value(false));
+            // saved once the slider is let go, not on every step of a drag
+            save |= r.drag_stopped() || (r.changed() && !r.dragged());
+            r.on_hover_text("Strong sharpening also brings out compression noise");
+        }
+        if u != before || save {
+            gpu.set_upscale(u, save);
         }
     }
 }

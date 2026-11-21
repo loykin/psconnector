@@ -27,6 +27,8 @@ tokio.workspace = true
 [dev-dependencies]
 # component gallery snapshots (design/screens/gallery-*.png)
 egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }
+# GPU timing of the upscalers (an ignored test)
+pollster = "1"
 
 [build-dependencies]
 # design/tokens.json -> theme constants

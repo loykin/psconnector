@@ -139,6 +139,8 @@ On macOS, **Picture → Source → Codec** can request H.264 SDR, hardware-decod
 
 **Picture** in the bar opens a panel beside the video: brightness, shadows (lift dark areas), highlights (pull bright areas down), contrast, saturation, warmth and shadow tint (takes a colour cast such as blue out of dark areas), with presets that can be saved and deleted by name. Every new session starts as **Original** (H.264 SDR with no picture adjustment), so one game's correction never leaks into another game. Selecting **Original** later removes the display adjustment instantly. Stream codec is deliberately separate because changing H.264/H.265 requires a full Remote Play reconnect; changing a picture preset never reconnects. Choose the source range, adjust the sliders, then **Save** and type the game name. That preset stores the range and seven picture controls; select it only while playing that game. Add another preset later if a different game needs one. Only what the window shows changes; macros, OCR and screenshots get the console's original frames. Detail the console already clipped to pure white or black cannot come back. When a preset lifts dark tones, the window first smooths the compression blocks that hide there (a deband pass like mpv's, only on dark, nearly flat areas), so lifted shadows do not turn blotchy; H.265 leaves fewer such blocks than H.264.
 
+**Picture → Upscaling** chooses how the stream is scaled to a window larger than it (fullscreen on a Retina or 4K display): **Bilinear** (plain) or **FSR** (AMD FidelityFX Super Resolution 1: edge-aware scaling, then sharpening with a Sharpness slider; with a window no larger than the stream it only sharpens). Measured on an M2 Pro with a 1080p stream: 1.0 ms of GPU time per frame to 1440p, 2.1 ms to 4K. It makes edges and text crisper but cannot bring back detail the stream never had, and strong sharpening also brings out compression noise. (A small neural upscaler, FSRCNNX, was tried as well: at 4.4 ms per frame, and under the LGPL, it looked hardly different from FSR at these window sizes, so it was left out.) The setting applies to every game and is remembered. Like the picture controls, it changes only what the window shows.
+
 With the wgpu renderer, the seven picture controls run in a GPU shader; the CPU implementation remains as a fallback and for `picture_snap`. Both use the same integer lookup table so a saved preset keeps the same result when the render path changes. These controls provide live per-game correction, but a preset is not a reference-grade match to another game's colour grading unless it has been calibrated against suitable reference images or a LUT.
 
 ### Video performance
@@ -301,4 +303,4 @@ On macOS, the first run asks for local network access permission.
 
 ## License
 
-MIT
+MIT, except the patched `third_party/opus-decoder` (MIT OR Apache-2.0).

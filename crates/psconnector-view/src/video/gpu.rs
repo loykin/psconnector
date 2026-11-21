@@ -10,6 +10,7 @@ use eframe::wgpu::util::DeviceExt;
 use psconnector::Frame;
 
 use crate::video::picture::Lut;
+use crate::video::upscale::{self, Upscale, Upscaler};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -39,6 +40,7 @@ struct Pending {
 
 struct Shared {
     pending: Mutex<Option<Pending>>,
+    upscale: Mutex<Upscale>,
     target_is_srgb: bool,
     prepare_count: AtomicU32,
     prepare_nanos: AtomicU64,
@@ -57,6 +59,7 @@ impl GpuVideo {
         Self {
             shared: Arc::new(Shared {
                 pending: Mutex::new(None),
+                upscale: Mutex::new(Upscale::saved()),
                 target_is_srgb: render_state.target_format.is_srgb(),
                 prepare_count: AtomicU32::new(0),
                 prepare_nanos: AtomicU64::new(0),
@@ -70,7 +73,19 @@ impl GpuVideo {
     }
 
     pub(crate) fn paint_callback(&self, rect: egui::Rect) -> egui::PaintCallback {
-        eframe::egui_wgpu::Callback::new_paint_callback(rect, VideoCallback { shared: self.shared.clone() })
+        eframe::egui_wgpu::Callback::new_paint_callback(rect, VideoCallback { shared: self.shared.clone(), rect })
+    }
+
+    pub(crate) fn upscale(&self) -> Upscale {
+        *self.shared.upscale.lock().unwrap()
+    }
+
+    /// Changes the upscaling; `save` keeps it for the next run too.
+    pub(crate) fn set_upscale(&self, u: Upscale, save: bool) {
+        *self.shared.upscale.lock().unwrap() = u;
+        if save {
+            u.save();
+        }
     }
 
     pub(crate) fn take_prepare_stats(&self) -> (u32, f64) {
@@ -83,6 +98,8 @@ impl GpuVideo {
 
 struct VideoCallback {
     shared: Arc<Shared>,
+    /// where the video goes, in points
+    rect: egui::Rect,
 }
 
 impl CallbackTrait for VideoCallback {
@@ -90,19 +107,33 @@ impl CallbackTrait for VideoCallback {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _screen_descriptor: &ScreenDescriptor,
+        screen_descriptor: &ScreenDescriptor,
         egui_encoder: &mut wgpu::CommandEncoder,
         callback_resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let Some(pending) = self.shared.pending.lock().unwrap().take() else {
-            return Vec::new();
-        };
-        let started = Instant::now();
         let resources = callback_resources.get_mut::<Resources>().expect("GPU video resources");
-        resources.upload(device, queue, &pending, self.shared.target_is_srgb);
-        resources.correct(device, egui_encoder, pending.frame.width as u32, pending.frame.height as u32);
-        self.shared.prepare_count.fetch_add(1, Ordering::Relaxed);
-        self.shared.prepare_nanos.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let pending = self.shared.pending.lock().unwrap().take();
+        let new_frame = pending.is_some();
+        if let Some(pending) = pending {
+            let started = Instant::now();
+            resources.upload(device, queue, &pending, self.shared.target_is_srgb);
+            resources.correct(device, egui_encoder, pending.frame.width as u32, pending.frame.height as u32);
+            self.shared.prepare_count.fetch_add(1, Ordering::Relaxed);
+            self.shared.prepare_nanos.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        }
+        let Some(corrected) = &resources.corrected else { return Vec::new() };
+        let size = self.rect.size() * screen_descriptor.pixels_per_point;
+        let out_size = (size.x.round() as u32, size.y.round() as u32);
+        let present = upscale::Present {
+            layout: &resources.present_layout,
+            params: &resources.present_params,
+            sampler: &resources.sampler,
+        };
+        let upscale = *self.shared.upscale.lock().unwrap();
+        resources.show_upscaled = resources
+            .upscaler
+            .run(device, queue, egui_encoder, &corrected.texture, corrected.id, new_frame, out_size, upscale, &present)
+            .is_some();
         Vec::new()
     }
 
@@ -114,8 +145,9 @@ impl CallbackTrait for VideoCallback {
     ) {
         let resources = callback_resources.get::<Resources>().expect("GPU video resources");
         let Some(corrected) = &resources.corrected else { return };
+        let upscaled = resources.show_upscaled.then(|| resources.upscaler.present()).flatten();
         render_pass.set_pipeline(&resources.present_pipeline);
-        render_pass.set_bind_group(0, &corrected.bind_group, &[]);
+        render_pass.set_bind_group(0, upscaled.unwrap_or(&corrected.bind_group), &[]);
         render_pass.draw(0..3, 0..1);
     }
 }
@@ -177,12 +209,20 @@ struct Resources {
     sampler: wgpu::Sampler,
     /// the adjusted frame at the stream's size, scaled to the window by the present pass
     corrected: Option<Corrected>,
+    /// counts frame textures made, so the upscaler knows a new one
+    corrected_made: u64,
+    upscaler: Upscaler,
+    /// whether the present pass reads the upscaler's result this frame
+    show_upscaled: bool,
 }
 
-/// Adjusted frame: 8-bit sRGB so the window's scaling filter blends in linear light.
+/// Adjusted frame: 8-bit sRGB so the window's scaling filter blends in linear light. The upscalers read
+/// it through a plain view, as sRGB-encoded values.
 const CORRECTED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 struct Corrected {
+    texture: wgpu::Texture,
+    id: u64,
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     size: (u32, u32),
@@ -400,6 +440,9 @@ impl Resources {
             present_params,
             sampler,
             corrected: None,
+            corrected_made: 0,
+            upscaler: Upscaler::default(),
+            show_upscaled: false,
         }
     }
 
@@ -417,7 +460,7 @@ impl Resources {
                 dimension: wgpu::TextureDimension::D2,
                 format: CORRECTED_FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+                view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
             });
             let view = texture.create_view(&Default::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -429,7 +472,9 @@ impl Resources {
                     wgpu::BindGroupEntry { binding: 2, resource: self.present_params.as_entire_binding() },
                 ],
             });
-            self.corrected = Some(Corrected { view, bind_group, size: (width, height) });
+            self.corrected_made += 1;
+            self.corrected =
+                Some(Corrected { texture, id: self.corrected_made, view, bind_group, size: (width, height) });
         }
         let corrected = self.corrected.as_ref().expect("frame texture");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
