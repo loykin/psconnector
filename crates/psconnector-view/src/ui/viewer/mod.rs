@@ -99,9 +99,24 @@ impl Viewer {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        // full screen: ⌃⌘F or F11 (Esc leaves it); the window's own full-screen button works the same, as the
+        // bar follows the window's state
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let toggle = !typing
+            && ctx.input(|i| {
+                i.key_pressed(egui::Key::F11)
+                    || (i.key_pressed(egui::Key::F) && i.modifiers.mac_cmd && i.modifiers.ctrl)
+            });
+        let leave = fullscreen && !typing && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if toggle || leave {
+            set_fullscreen(&ctx, !fullscreen);
+        }
+
         let t = theme::tokens(ui);
-        let bar = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(8, 6));
-        egui::Panel::top("bar").frame(bar).show(ui, |ui| self.bar(ui));
+        if !fullscreen {
+            let bar = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(8, 6));
+            egui::Panel::top("bar").frame(bar).show(ui, |ui| self.bar(ui));
+        }
         if self.picture_open {
             self.picture_panel(ui);
         }
@@ -191,8 +206,11 @@ impl Viewer {
                 self.upload = (0, Duration::ZERO, Some(Instant::now()));
             }
         }
-        // draw into the remaining area at 16:9
+        // draw into the remaining area at 16:9; a double click goes in or out of full screen
         let area = ui.available_rect_before_wrap();
+        if ui.interact(area, ui.scope_id().with("video"), egui::Sense::click()).double_clicked() {
+            set_fullscreen(&ctx, !fullscreen);
+        }
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, egui::Color32::BLACK);
         let size = if area.width() / area.height() > 16.0 / 9.0 {
@@ -234,4 +252,9 @@ impl Viewer {
         // Frames wake the window immediately; this slower tick is for OSD, connection state and controls.
         ctx.request_repaint_after(Duration::from_millis(100));
     }
+}
+
+/// Puts the window in or out of full screen.
+pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
 }

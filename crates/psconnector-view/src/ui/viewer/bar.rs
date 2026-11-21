@@ -154,6 +154,13 @@ impl Viewer {
             if ui.button(format!("{}  Reload macro list", icon::RELOAD)).clicked() {
                 r.reload();
             }
+            if ui
+                .button(format!("{}  Full screen", icon::PICTURE))
+                .on_hover_text("⌃⌘F or F11, or double-click the picture; Esc leaves it")
+                .clicked()
+            {
+                super::set_fullscreen(ui.ctx(), true);
+            }
             ui.separator();
             if ui
                 .button(format!("{}  Disconnect", icon::DISCONNECT))
