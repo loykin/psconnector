@@ -36,6 +36,8 @@ pub(crate) struct Viewer {
     pub(crate) drawn_seq: u64,
     /// A finished recording waiting for a name (Save / Discard in the bar)
     pub(crate) rec_save: Option<RecSave>,
+    /// When the mouse last moved or clicked (full screen hides a still pointer)
+    pub(crate) pointer_moved: Instant,
 }
 
 pub(crate) struct RecSave {
@@ -80,6 +82,7 @@ impl Viewer {
             draw_delay: Vec::new(),
             drawn_seq: 0,
             rec_save: None,
+            pointer_moved: Instant::now(),
         }
     }
 
@@ -110,6 +113,15 @@ impl Viewer {
         let leave = fullscreen && !typing && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if toggle || leave {
             set_fullscreen(&ctx, !fullscreen);
+        }
+        if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_down()) {
+            self.pointer_moved = Instant::now();
+        }
+        let idle = self.pointer_moved.elapsed();
+        let hide_pointer = fullscreen && idle >= POINTER_HIDE_AFTER;
+        if fullscreen && !hide_pointer {
+            // repaint once the pointer has been still long enough to hide it
+            ctx.request_repaint_after(POINTER_HIDE_AFTER.saturating_sub(idle));
         }
 
         let t = theme::tokens(ui);
@@ -249,10 +261,17 @@ impl Viewer {
             );
             painter.galley(pos, galley, egui::Color32::WHITE);
         }
+        // last, so no widget sets the pointer back for this frame
+        if hide_pointer {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
         // Frames wake the window immediately; this slower tick is for OSD, connection state and controls.
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
+
+/// In full screen, a pointer left still this long is hidden until it moves.
+const POINTER_HIDE_AFTER: Duration = Duration::from_secs(2);
 
 /// Puts the window in or out of full screen.
 pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
