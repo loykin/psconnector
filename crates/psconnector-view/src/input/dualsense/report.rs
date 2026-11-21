@@ -1,78 +1,23 @@
-//! What the console sends for the controller (adaptive trigger effects, light bar, player LEDs, rumble),
-//! written to a local DualSense as its output report. The touchpad thread owns the open pad and writes the
-//! report between input reads; the session only updates [`PAD_OUT`].
+//! The DualSense output report: adaptive trigger effects, light bar, player LEDs and rumble.
 //!
 //! Report layout as the Linux driver (hid-playstation) writes it: USB report 0x02 is the 47-byte common
 //! part after the id; Bluetooth report 0x31 is a sequence/tag pair, the same common part, 24 reserved bytes
 //! and a CRC-32 over 0xA2 followed by everything before it.
 
-use std::sync::Mutex;
-
-use psconnector::PadFeedback;
-
 /// The DualSense's trigger mode for "no effect", which the console also sends for it.
-const TRIGGER_OFF: u8 = 0x05;
+pub(super) const TRIGGER_OFF: u8 = 0x05;
 /// Player LED patterns for players 1-5 (as the Linux driver lights them).
 const PLAYER_LEDS: [u8; 5] = [0x04, 0x0A, 0x15, 0x1B, 0x1F];
 
 /// What to show on the pad. `None` leaves that part to whoever set it last (the OS, or nothing).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Output {
+pub(super) struct Output {
     /// mode then 10 parameter bytes, left and right
-    pub(crate) triggers: Option<[[u8; 11]; 2]>,
-    pub(crate) light_bar: Option<[u8; 3]>,
-    pub(crate) player: Option<u8>,
+    pub(super) triggers: Option<[[u8; 11]; 2]>,
+    pub(super) light_bar: Option<[u8; 3]>,
+    pub(super) player: Option<u8>,
     /// heavy (left) and light (right) motor, 0-255
-    pub(crate) rumble: Option<(u8, u8)>,
-}
-
-/// The pad's output and whether it changed since the touchpad thread last wrote it.
-pub(crate) struct PadOut {
-    state: Mutex<(Output, bool)>,
-}
-
-pub(crate) static PAD_OUT: PadOut =
-    PadOut { state: Mutex::new((Output { triggers: None, light_bar: None, player: None, rumble: None }, false)) };
-
-impl PadOut {
-    /// Takes in one message from the console; returns whether it changed what the pad shows.
-    pub(crate) fn apply(&self, f: &PadFeedback) -> bool {
-        let mut st = self.state.lock().unwrap();
-        let before = st.0.clone();
-        let o = &mut st.0;
-        match f {
-            PadFeedback::TriggerEffects { left_mode, right_mode, left, right } => {
-                let mut l = [0u8; 11];
-                let mut r = [0u8; 11];
-                (l[0], r[0]) = (*left_mode, *right_mode);
-                l[1..].copy_from_slice(left);
-                r[1..].copy_from_slice(right);
-                o.triggers = Some([l, r]);
-            }
-            PadFeedback::PadInfo { player, light_bar, .. } => {
-                o.light_bar = Some(*light_bar);
-                o.player = Some(*player);
-            }
-            PadFeedback::Rumble { left, right } => o.rumble = Some((*left, *right)),
-        }
-        let changed = st.0 != before;
-        st.1 |= changed;
-        changed
-    }
-
-    /// The session ended: triggers and motors off, LEDs back to the pad.
-    pub(crate) fn reset(&self) {
-        let mut st = self.state.lock().unwrap();
-        let off = [TRIGGER_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        st.0 = Output { triggers: Some([off, off]), light_bar: None, player: None, rumble: Some((0, 0)) };
-        st.1 = true;
-    }
-
-    /// The output to write, if it changed.
-    pub(crate) fn take(&self) -> Option<Output> {
-        let mut st = self.state.lock().unwrap();
-        std::mem::take(&mut st.1).then(|| st.0.clone())
-    }
+    pub(super) rumble: Option<(u8, u8)>,
 }
 
 /// The 47 bytes USB and Bluetooth output reports share.
@@ -100,13 +45,13 @@ fn common(o: &Output) -> [u8; 47] {
 }
 
 /// The output report for a pad on USB or (`bluetooth`) Bluetooth; `seq` counts Bluetooth reports.
-pub(crate) fn report(bluetooth: bool, seq: u8, o: &Output) -> Vec<u8> {
+pub(super) fn report(bluetooth: bool, seq: u8, o: &Output) -> Vec<u8> {
     wrap(bluetooth, seq, common(o))
 }
 
 /// Takes the light bar over from the pad's own connection animation (fades it out); without this the pad
 /// can keep its default glow and ignore colours. The Linux driver sends it once when it opens a pad.
-pub(crate) fn init_report(bluetooth: bool, seq: u8) -> Vec<u8> {
+pub(super) fn init_report(bluetooth: bool, seq: u8) -> Vec<u8> {
     let mut c = [0u8; 47];
     c[38] = 0x02; // light bar setup control
     c[41] = 0x02; // light out
@@ -128,6 +73,30 @@ fn wrap(bluetooth: bool, seq: u8, c: [u8; 47]) -> Vec<u8> {
     r
 }
 
+/// Stereo haptic frames (8-bit, at 3000 Hz) in one Bluetooth haptics report: 10.67 ms.
+pub(super) const HAPTIC_FRAMES: usize = 32;
+
+/// Bluetooth haptics report 0x32: the actuators' waveform, which over USB goes through the pad's audio
+/// device. Layout as chiaki-ng (PR 858) and other community code write it: a sequence nibble, an audio
+/// control packet (0x11: flags, the pad's buffer length, a counter), a PCM packet (0x12) with 32 stereo
+/// frames of signed 8-bit samples, and the Bluetooth CRC.
+pub(super) fn bt_haptics_report(seq: u8, counter: u8, frames: &[i8; HAPTIC_FRAMES * 2]) -> Vec<u8> {
+    let mut r = vec![0u8; 142];
+    r[0] = 0x32;
+    r[1] = (seq & 0x0F) << 4;
+    // 0x11 audio control: flags 0x66 (apply the buffer length), buffer length 48 twice, counter
+    r[2..8].copy_from_slice(&[0x91, 0x04, 0x66, 0x30, 0x30, counter]);
+    // 0x12 PCM: one 64-byte block
+    r[8..10].copy_from_slice(&[0x92, 0x40]);
+    for (slot, &s) in r[10..10 + frames.len()].iter_mut().zip(frames) {
+        *slot = s as u8;
+    }
+    let mut crc_input = vec![0xA2];
+    crc_input.extend_from_slice(&r[..138]);
+    r[138..].copy_from_slice(&crc32(&crc_input).to_le_bytes());
+    r
+}
+
 /// CRC-32 (IEEE 802.3), as the DualSense checks Bluetooth reports.
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -143,6 +112,19 @@ fn crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_haptics_report_layout() {
+        let mut frames = [0i8; HAPTIC_FRAMES * 2];
+        (frames[0], frames[1], frames[63]) = (-1, 127, 5);
+        let r = bt_haptics_report(3, 7, &frames);
+        assert_eq!(r.len(), 142);
+        assert_eq!(&r[..10], &[0x32, 0x30, 0x91, 0x04, 0x66, 0x30, 0x30, 7, 0x92, 0x40]);
+        assert_eq!((r[10], r[11], r[73], r[74]), (0xFF, 127, 5, 0));
+        let mut seeded = vec![0xA2];
+        seeded.extend_from_slice(&r[..138]);
+        assert_eq!(r[138..], crc32(&seeded).to_le_bytes());
+    }
 
     #[test]
     fn crc_is_the_standard_crc32() {
@@ -167,21 +149,5 @@ mod tests {
         let mut seeded = vec![0xA2];
         seeded.extend_from_slice(&bt[..74]);
         assert_eq!(bt[74..], crc32(&seeded).to_le_bytes());
-    }
-
-    #[test]
-    fn only_changes_are_written() {
-        let out = PadOut { state: Mutex::new((Output::default(), false)) };
-        let info = PadFeedback::PadInfo {
-            player: 0,
-            light_bar: [0, 0, 255],
-            motion_reset: true,
-            haptic_intensity: 1,
-            trigger_intensity: 1,
-        };
-        assert!(out.apply(&info));
-        assert!(out.take().is_some());
-        assert!(!out.apply(&info), "the same again");
-        assert!(out.take().is_none());
     }
 }

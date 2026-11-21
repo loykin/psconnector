@@ -7,11 +7,11 @@
 
 use psconnector::Button;
 
-use super::pad::Sticks;
+use crate::input::pad::Sticks;
 
 /// Button state, sticks (0-255, 128 centred, y down) and triggers (0-255) in one report.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct State {
+pub(super) struct State {
     buttons: u32,
     sticks: [u8; 4],
     triggers: [u8; 2],
@@ -52,7 +52,7 @@ fn hat(v: u8) -> [bool; 4] {
 const DPAD: [Button; 4] = [Button::Up, Button::Right, Button::Down, Button::Left];
 
 /// A full input report (Bluetooth 0x31, or USB 0x01); `None` for the short Bluetooth report.
-pub(crate) fn parse(report: &[u8]) -> Option<State> {
+pub(super) fn parse(report: &[u8]) -> Option<State> {
     let base = match report.first()? {
         0x01 if report.len() >= 64 => 1,
         0x31 if report.len() >= 78 => 2,
@@ -79,7 +79,7 @@ fn button(i: usize) -> Button {
 
 /// What changed since the last report.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Change {
+pub(super) enum Change {
     Button(Button, bool),
     Stick { right: bool, x: f32, y: f32 },
     Trigger { right: bool, value: f32 },
@@ -87,13 +87,13 @@ pub(crate) enum Change {
 
 /// Turns successive reports into changes to send.
 #[derive(Default)]
-pub(crate) struct Tracker {
+pub(super) struct Tracker {
     last: Option<State>,
     sticks: Sticks,
 }
 
 impl Tracker {
-    pub(crate) fn update(&mut self, now: State) -> Vec<Change> {
+    pub(super) fn update(&mut self, now: State) -> Vec<Change> {
         let before = self.last.unwrap_or_default();
         self.last = Some(now);
         let mut out = Vec::new();
@@ -120,7 +120,7 @@ impl Tracker {
     }
 
     /// The pad went away: everything released.
-    pub(crate) fn release_all(&mut self) -> Vec<Change> {
+    pub(super) fn release_all(&mut self) -> Vec<Change> {
         let idle = State { buttons: 0, sticks: [128; 4], triggers: [0; 2] };
         let mut out = self.update(idle);
         self.last = None;

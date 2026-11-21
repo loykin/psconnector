@@ -26,9 +26,10 @@ It is a connection layer that lets game macros and AI assistants operate a PS5.
 | Button input (last 5 events sent together, plus one re-send of the same packet) | done |
 | Stick input (state re-sent every 200 ms) | done (verified with analog recording playback in Code Vein) |
 | Rest mode | done |
-| Local game controller (DualSense, ...) in psconnector-view | done (gilrs) |
+| Local game controller (DualSense, ...) in psconnector-view | done (gilrs for any pad; a DualSense also through its own HID reports) |
+| DualSense features | done: the console sees a DualSense; its adaptive trigger effects, light bar and player LEDs reach a local DualSense (USB or Bluetooth); haptics play on its actuators over USB (as rumble over Bluetooth); touchpad fingers, motion sensors (gyro aiming) and analog L2/R2 go to the console. The pad's speaker is not sent by the console in Remote Play |
 | Video (H.264/H.265, 360p / 720p / 1080p) | done (60 fps at 1080p on the tested Apple Silicon Mac). On macOS both codecs use VideoToolbox (hardware) and the decoded pictures go to the screen without a copy (Metal); openh264 (software) is used elsewhere. Lost units are rebuilt from the FEC units the console sends with every frame; only when that is not enough is a key frame requested |
-| Audio (Opus → PCM) | done (pure-Rust Opus decoder, with a faster transform patched in under `third_party/opus-decoder`; lost packets are filled from the copies in the next ones, then by concealment) |
+| Audio (Opus → PCM) | done (pure-Rust Opus decoder, patched under `third_party/opus-decoder` to use an FFT: 18 µs per 10 ms frame; lost packets are filled from the copies in the next ones, then by concealment) |
 | Finding consoles on the network | done (DDP broadcast) |
 | PSN login, PIN registration | done, in the psconnector-view start screen (earlier pyremoteplay registrations are still read) |
 
@@ -67,6 +68,10 @@ client.tap(Button::Cross, std::time::Duration::from_millis(80)).await;
 if let Some(frame) = client.frame() {
     println!("{}x{}", frame.width, frame.height); // frame.rgb: 8-bit RGB
 }
+// what the console sends for the controller (it sees a DualSense):
+let mut feedback = client.pad_feedback(); // PadFeedback: Rumble, TriggerEffects, PadInfo (light bar, player)
+let haptics = client.take_haptics(); // 16-bit stereo PCM at 3000 Hz for the DualSense's actuators
+client.trigger(true, 0.5); // R2 half pulled; client.motion(..) for gyro and accelerometer
 client.close().await;
 ```
 
@@ -117,6 +122,8 @@ Without an address it searches the network and reconnects to the console used la
 | `{"quality":"1080p"}` reconnect at `low` / `720p` / `1080p` (`""` only reports) | `ok {"quality", "width", "height", "reconnecting"}` |
 
 A game controller connected to the computer (DualSense over USB or Bluetooth, Xbox pads, ...) drives the PS5 directly, like the official Remote Play app. Its name shows in the status at the right of the bar. Sticks are only sent when they move, so a pad lying on the desk does not fight a running macro. Start with `--no-pad` to turn this off.
+
+A DualSense works as it does on the console: adaptive trigger effects, light bar and player LEDs, haptics (on its actuators over USB, as rumble over Bluetooth), the touchpad, gyro aiming and analog triggers. Its own HID reports are read alongside gilrs (`input/dualsense/`); everything the console sends for the controller goes through one interface, `input::PadOutput`, so another kind of pad would be another implementation of it.
 
 **Picture quality** is picked in the bar or with `--quality low|720p|1080p` (`--bitrate KBPS` to override the bit rate):
 

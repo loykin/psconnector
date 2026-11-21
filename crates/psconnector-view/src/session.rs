@@ -34,6 +34,8 @@ pub(crate) struct Shared {
     pub(crate) osd: Mutex<String>,
     /// Name of the game controller connected to this computer, if any
     pub(crate) pad: Arc<Mutex<Option<String>>>,
+    /// Where the console's output for the controller goes
+    pub(crate) pad_out: Arc<dyn crate::input::PadOutput>,
     pub(crate) recorder: Arc<record::Recorder>,
     /// Finger ids for swipes sent through the command port
     pub(crate) touch_ids: std::sync::atomic::AtomicU32,
@@ -106,23 +108,23 @@ impl Shared {
         }
     }
 
-    /// Passes what the console sends for the controller (trigger effects, light bar, player, rumble) to a
-    /// local DualSense, until the client goes away.
-    pub(crate) fn attach_pad_feedback(&self, c: &Client) {
+    /// Hands what the console sends for the controller (trigger effects, light bar, rumble, haptics) to
+    /// the local pad, until the client goes away.
+    pub(crate) fn attach_pad(&self, c: &Client) {
         let mut rx = c.pad_feedback();
+        let out = self.pad_out.clone();
         self.rt.spawn(async move {
             use psconnector::PadFeedback;
             use tokio::sync::broadcast::error::RecvError;
             let (mut rumbles, mut strongest, mut since) = (0u32, (0u8, 0u8), Instant::now());
             loop {
                 match rx.recv().await {
-                    Ok(f @ PadFeedback::Rumble { left, right }) => {
-                        crate::input::dualsense::PAD_OUT.apply(&f);
-                        rumbles += 1;
-                        strongest = (strongest.0.max(left), strongest.1.max(right));
-                    }
                     Ok(f) => {
-                        if crate::input::dualsense::PAD_OUT.apply(&f) {
+                        if let PadFeedback::Rumble { left, right } = f {
+                            rumbles += 1;
+                            strongest = (strongest.0.max(left), strongest.1.max(right));
+                        }
+                        if out.feedback(&f) && !matches!(f, PadFeedback::Rumble { .. }) {
                             log::debug!("pad feedback: {f:?}");
                         }
                     }
@@ -139,6 +141,10 @@ impl Shared {
                 }
             }
         });
+        if let Some(rx) = c.take_haptics() {
+            let out = self.pad_out.clone();
+            std::thread::Builder::new().name("haptics".into()).spawn(move || out.haptics(rx)).expect("haptics thread");
+        }
     }
 
     /// Reconnects at another quality (no-op if already there).
@@ -163,7 +169,8 @@ impl Shared {
             // while the previous stream is still draining, which produces long packet bursts and audio gaps.
             tokio::time::sleep(Duration::from_secs(3)).await;
             let note = |n: String| *sh.reconnecting.lock().unwrap() = Some(n);
-            let result = match connect(&sh.host, sh.options(q, codec), &note).await {
+            let never = AtomicBool::new(false);
+            let result = match connect(&sh.host, sh.options(q, codec), &note, &never).await {
                 Ok(c) => Ok((c, q, codec)),
                 Err(e) => {
                     log::warn!(
@@ -173,16 +180,13 @@ impl Shared {
                         old_q.label(),
                         old_codec.name()
                     );
-                    connect(&sh.host, sh.options(old_q, old_codec), &note).await.map(|c| (c, old_q, old_codec))
+                    connect(&sh.host, sh.options(old_q, old_codec), &note, &never).await.map(|c| (c, old_q, old_codec))
                 }
             };
             match result {
                 Ok((c, got, got_codec)) => {
                     sh.attach_audio(&c);
-                    sh.attach_pad_feedback(&c);
-                    if let Some(rx) = c.take_haptics() {
-                        crate::input::haptics::spawn(rx);
-                    }
+                    sh.attach_pad(&c);
                     *sh.client.write().unwrap() = Arc::new(c);
                     *sh.quality.lock().unwrap() = got;
                     *sh.video_codec.lock().unwrap() = got_codec;
@@ -231,6 +235,7 @@ pub(crate) fn start_session(
         runner: runner.clone(),
         osd: Mutex::new(String::new()),
         pad: out.pad.clone(),
+        pad_out: out.pad_out.clone(),
         recorder: out.recorder.clone(),
         touch_ids: std::sync::atomic::AtomicU32::new(0),
         sound: out.audio.is_some(),
@@ -245,10 +250,7 @@ pub(crate) fn start_session(
         picture_version: std::sync::atomic::AtomicU64::new(1),
     });
     shared.attach_audio(&client);
-    shared.attach_pad_feedback(&client);
-    if let Some(rx) = client.take_haptics() {
-        crate::input::haptics::spawn(rx);
-    }
+    shared.attach_pad(&client);
     let listener = rt
         .block_on(TcpListener::bind(("127.0.0.1", l.port)))
         .with_context(|| format!("cannot open the command port {}", l.port))?;
@@ -273,7 +275,7 @@ pub(crate) fn end_session(rt: &tokio::runtime::Handle, sh: &Arc<Shared>) {
     sh.stop_play.store(true, Ordering::SeqCst);
     sh.release_all();
     // no trigger resistance or rumble left on the local pad
-    crate::input::dualsense::PAD_OUT.reset();
+    sh.pad_out.reset();
     sh.ended.store(true, Ordering::SeqCst);
     if let Some(t) = sh.serve_task.lock().unwrap().take() {
         t.abort();
@@ -309,7 +311,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                     if quit_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
                         sh.runner.lock().unwrap().shutdown();
                         sh.release_all();
-                        crate::input::dualsense::PAD_OUT.reset();
+                        sh.pad_out.reset();
                         rt.block_on(sh.client().close());
                         println!("closed");
                         std::process::exit(0);
@@ -356,24 +358,45 @@ pub(crate) async fn wait_for_quit_signal() {
 }
 
 /// How long to wait before asking again after a refusal. A PS5 refuses a new session ("another Remote Play
-/// session is connected") for a while after the last one ended, and asking often makes that last longer
-/// (measured 2026-11: retries every 3 s kept it refused for 2-7 min and every 15 s for over 3 min; every
-/// 20-30 s it took a session after 45-60 s, every 60 s after about 90 s). How the last session was ended
-/// (the official app's end-of-session message, answering the console's Disconnect) and keeping the device
-/// id made no difference. While it is in that state it also resets some connections; once it has said busy,
-/// those wait as long. Other passing errors (a console still waking up) are tried again after 3 s.
+/// session is connected") for a while after the last one ended, and every refused request starts that
+/// again: measured 2026-11, a request 4-30 s after a refusal was refused again (so retrying every 30 s kept
+/// it refused for minutes), one 36 s or more after it was accepted. It also resets or refuses the TCP
+/// connection during that time; once it has said busy, those wait as long. Other passing errors (a
+/// console still waking up) are tried again after 3 s.
+const BUSY_RETRY: Duration = Duration::from_secs(45);
+
 fn retry_delay(e: &psconnector::Error, seen_busy: bool) -> Duration {
-    if seen_busy || matches!(e, psconnector::Error::Busy) { Duration::from_secs(30) } else { Duration::from_secs(3) }
+    if seen_busy || matches!(e, psconnector::Error::Busy) { BUSY_RETRY } else { Duration::from_secs(3) }
+}
+
+/// Sleeps `d`, or less if `cancel` is set meanwhile; false when cancelled.
+async fn wait_unless(d: Duration, cancel: &AtomicBool) -> bool {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        tokio::time::sleep((end - Instant::now()).min(Duration::from_millis(200))).await;
+    }
+    !cancel.load(Ordering::Relaxed)
 }
 
 /// Connects, trying again for up to 3 minutes while the console is still letting the previous session go or
 /// still waking up, so a quality change does not fall back just before the console is ready. `note` gets a
-/// line to show while it waits.
-pub(crate) async fn connect(host: &str, opts: Options, note: &(dyn Fn(String) + Sync)) -> Result<Client> {
+/// line to show while it waits; setting `cancel` stops it between tries (a try under way is finished).
+pub(crate) async fn connect(
+    host: &str,
+    opts: Options,
+    note: &(dyn Fn(String) + Sync),
+    cancel: &AtomicBool,
+) -> Result<Client> {
     let t0 = Instant::now();
     let (mut attempt, mut seen_busy) = (0, false);
     loop {
         attempt += 1;
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
         match Client::connect(host, opts.clone()).await {
             Ok(c) => {
                 log::info!("connected to {host} on attempt {attempt}, {:.0} s", t0.elapsed().as_secs_f64());
@@ -393,7 +416,9 @@ pub(crate) async fn connect(host: &str, opts: Options, note: &(dyn Fn(String) + 
                         t0.elapsed().as_secs_f64()
                     ));
                 }
-                tokio::time::sleep(delay).await;
+                if !wait_unless(delay, cancel).await {
+                    anyhow::bail!("cancelled");
+                }
             }
             Err(e) => return Err(e.into()),
         }
@@ -418,11 +443,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cancelled_wait_ends_early() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let cancel = AtomicBool::new(true);
+        let t = Instant::now();
+        assert!(!rt.block_on(wait_unless(Duration::from_secs(30), &cancel)));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        cancel.store(false, Ordering::Relaxed);
+        assert!(rt.block_on(wait_unless(Duration::from_millis(10), &cancel)));
+    }
+
+    #[test]
     fn busy_refusals_wait_longer_than_other_passing_errors() {
         let waking = psconnector::Error::Timeout("stream setup");
-        assert_eq!(retry_delay(&psconnector::Error::Busy, false), Duration::from_secs(30));
+        assert_eq!(retry_delay(&psconnector::Error::Busy, false), Duration::from_secs(45));
         assert_eq!(retry_delay(&waking, false), Duration::from_secs(3));
         // a reset while the console is still busy waits as long as a refusal
-        assert_eq!(retry_delay(&waking, true), Duration::from_secs(30));
+        assert_eq!(retry_delay(&waking, true), Duration::from_secs(45));
     }
 }

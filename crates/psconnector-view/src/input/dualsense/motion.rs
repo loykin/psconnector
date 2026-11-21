@@ -33,7 +33,7 @@ impl Axis {
 
 /// The pad's own calibration of its six sensor axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Calibration {
+pub(super) struct Calibration {
     gyro: [Axis; 3],
     accel: [Axis; 3],
 }
@@ -49,7 +49,7 @@ impl Default for Calibration {
 
 impl Calibration {
     /// From feature report 0x05 (41 bytes, report id first).
-    pub(crate) fn parse(b: &[u8]) -> Option<Self> {
+    pub(super) fn parse(b: &[u8]) -> Option<Self> {
         if b.len() < 35 || b[0] != 0x05 {
             return None;
         }
@@ -86,13 +86,13 @@ impl Calibration {
 
 /// Raw sensor values in one input report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Raw {
+pub(super) struct Raw {
     gyro: [i16; 3],
     accel: [i16; 3],
 }
 
 /// The sensor values in an input report (USB 0x01 or Bluetooth 0x31; the short Bluetooth report has none).
-pub(crate) fn parse(report: &[u8]) -> Option<Raw> {
+pub(super) fn parse(report: &[u8]) -> Option<Raw> {
     let base = match report.first()? {
         0x01 if report.len() >= 64 => 1,
         0x31 if report.len() >= 78 => 2,
@@ -103,19 +103,19 @@ pub(crate) fn parse(report: &[u8]) -> Option<Raw> {
 }
 
 /// Keeps the pad's orientation from its sensors.
-pub(crate) struct Tracker {
+pub(super) struct Tracker {
     calibration: Calibration,
     q: [f32; 4],
     last: Option<std::time::Instant>,
 }
 
 impl Tracker {
-    pub(crate) fn new(calibration: Calibration) -> Self {
+    pub(super) fn new(calibration: Calibration) -> Self {
         Self { calibration, q: [0.0, 0.0, 0.0, 1.0], last: None }
     }
 
     /// Takes one report's values; returns the motion to send.
-    pub(crate) fn update(&mut self, raw: Raw, at: std::time::Instant) -> Motion {
+    pub(super) fn update(&mut self, raw: Raw, at: std::time::Instant) -> Motion {
         let (gyro, accel) = self.calibration.apply(raw);
         // the first report, or one after a long pause, only sets the time
         let dt = self.last.map(|l| at.duration_since(l).as_secs_f32()).filter(|&dt| dt > 0.0 && dt < 0.1);

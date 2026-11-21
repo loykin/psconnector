@@ -10,7 +10,8 @@ use psconnector::{Audio, Options, VideoCodec, VideoRange};
 use psconnector_protocol::{RunOptions, settings};
 
 use crate::cli::Args;
-use crate::input::{pad, touch};
+use crate::input::dualsense::DualSense;
+use crate::input::pad;
 use crate::macros::{self, record};
 use crate::quality::{self, Quality};
 use crate::session::{Shared, end_session, spawn_frame_repaint, start_session};
@@ -90,22 +91,16 @@ pub(crate) fn run(args: Args) -> Result<()> {
     let muted = Arc::new(AtomicBool::new(launch.start_muted));
     let (audio_tx, audio_rx) = std::sync::mpsc::channel();
     let sound = launch.use_audio && sound::spawn(audio_rx, muted.clone());
-    let outputs = Outputs {
-        audio: sound.then_some(audio_tx),
-        muted,
-        pad: Arc::new(Mutex::new(None)),
-        recorder: Arc::new(record::Recorder::default()),
+    let (pad_name, recorder) = (Arc::new(Mutex::new(None)), Arc::new(record::Recorder::default()));
+    let pad_out: Arc<dyn crate::input::PadOutput> = if launch.use_pad {
+        let current = session.clone();
+        pad::spawn(move || current.lock().unwrap().as_ref().map(|s| s.client()), pad_name.clone(), recorder.clone());
+        let current = session.clone();
+        DualSense::spawn(move || current.lock().unwrap().as_ref().map(|s| s.client()), recorder.clone())
+    } else {
+        Arc::new(crate::input::NoPad)
     };
-    if launch.use_pad {
-        let current = session.clone();
-        pad::spawn(
-            move || current.lock().unwrap().as_ref().map(|s| s.client()),
-            outputs.pad.clone(),
-            outputs.recorder.clone(),
-        );
-        let current = session.clone();
-        touch::spawn(move || current.lock().unwrap().as_ref().map(|s| s.client()), outputs.recorder.clone());
-    }
+    let outputs = Outputs { audio: sound.then_some(audio_tx), muted, pad: pad_name, pad_out, recorder };
     let app_session = session.clone();
     let handle = rt.handle().clone();
     let result = eframe::run_native(
@@ -129,8 +124,8 @@ pub(crate) fn run(args: Args) -> Result<()> {
     if let Some(shared) = shared {
         shared.stop_play.store(true, Ordering::SeqCst);
         shared.release_all();
-        // no trigger resistance or rumble left on the local pad (written by the touchpad thread meanwhile)
-        crate::input::dualsense::PAD_OUT.reset();
+        // no trigger resistance or rumble left on the local pad (written by its thread meanwhile)
+        shared.pad_out.reset();
         rt.block_on(shared.client().close());
         println!("closed");
     }
@@ -181,6 +176,8 @@ pub(crate) struct Outputs {
     pub(crate) audio: Option<std::sync::mpsc::Sender<Audio>>,
     pub(crate) muted: Arc<AtomicBool>,
     pub(crate) pad: Arc<Mutex<Option<String>>>,
+    /// The local pad's output (trigger effects, light bar, rumble, haptics)
+    pub(crate) pad_out: Arc<dyn crate::input::PadOutput>,
     /// Records what the local pad sends (Record in the bar)
     pub(crate) recorder: Arc<record::Recorder>,
 }
@@ -211,7 +208,7 @@ impl eframe::App for App {
                     end_session(&self.rt, &v.shared);
                     *self.session.lock().unwrap() = None;
                     let opts = self.launch.options(*v.shared.quality.lock().unwrap());
-                    self.state = State::Setup(Box::new(setup::Setup::new(self.rt.clone(), opts, None)));
+                    self.state = State::Setup(Box::new(setup::Setup::after_disconnect(self.rt.clone(), opts)));
                 }
             }
             State::Setup(s) => {

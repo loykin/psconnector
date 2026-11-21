@@ -48,6 +48,8 @@ pub struct Setup {
     /// Pairing with this console: (address, PIN typed so far)
     pair: Option<(String, String)>,
     busy: Option<String>,
+    /// Set to stop the connection under way (Cancel on the start screen)
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Starting up: connect to the console with this id once the search finds it, else to this address
     resume: Option<(Option<String>, Option<String>)>,
     /// Id of the console being connected to, saved with its address once connected
@@ -112,24 +114,7 @@ impl Setup {
     /// searched and the console used last time is connected to at the address it has now (found by its
     /// id); only if the search does not find it is its saved address tried.
     pub fn new(rt: tokio::runtime::Handle, opts: Options, host: Option<String>) -> Self {
-        let (tx, rx) = channel();
-        let mut s = Self {
-            rt,
-            opts,
-            tx,
-            rx,
-            consoles: Vec::new(),
-            searching: false,
-            manual: String::new(),
-            account: first_account(),
-            confirm: None,
-            login: None,
-            pair: None,
-            busy: None,
-            resume: None,
-            connecting_id: None,
-            error: None,
-        };
+        let mut s = Self::idle(rt, opts);
         let saved = (psconnector_protocol::settings::last_host_id(), psconnector_protocol::settings::last_host());
         match host {
             Some(h) => s.connect(h),
@@ -142,6 +127,36 @@ impl Setup {
             }
         }
         s
+    }
+
+    /// Back from a session the user disconnected: lists the consoles but does not connect by itself (the
+    /// console is still letting that session go, and the user just chose to leave it).
+    pub fn after_disconnect(rt: tokio::runtime::Handle, opts: Options) -> Self {
+        let mut s = Self::idle(rt, opts);
+        s.search();
+        s
+    }
+
+    fn idle(rt: tokio::runtime::Handle, opts: Options) -> Self {
+        let (tx, rx) = channel();
+        Self {
+            rt,
+            opts,
+            tx,
+            rx,
+            consoles: Vec::new(),
+            searching: false,
+            manual: String::new(),
+            account: first_account(),
+            confirm: None,
+            login: None,
+            pair: None,
+            busy: None,
+            cancel: None,
+            resume: None,
+            connecting_id: None,
+            error: None,
+        }
     }
 
     fn search(&mut self) {
@@ -174,6 +189,9 @@ impl Setup {
         self.error = None;
         self.busy = Some(format!("connecting to {addr}..."));
         let (tx, opts) = (self.tx.clone(), self.opts.clone());
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.cancel = Some(cancel.clone());
+        let cancelled = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
         self.rt.spawn(async move {
             let st = match ddp::status(&addr).await {
                 Ok(st) => st,
@@ -201,6 +219,9 @@ impl Setup {
                 let mut last = 0;
                 loop {
                     tokio::time::sleep(Duration::from_secs(1)).await;
+                    if cancelled() {
+                        return;
+                    }
                     let code = ddp::status(&addr).await.map(|s| s.code).unwrap_or(0);
                     if code != last {
                         log::info!("after wake-up: status {code} at {:.0} s", t0.elapsed().as_secs_f64());
@@ -226,9 +247,37 @@ impl Setup {
             let note = move |n: String| {
                 let _ = note_tx.send(Msg::Note(n));
             };
-            let r = crate::session::connect(&addr, opts, &note).await.map(|c| (addr, c)).map_err(|e| format!("{e:#}"));
-            let _ = tx.send(Msg::Connected(r));
+            let flag = std::sync::atomic::AtomicBool::new(false);
+            let watch = async {
+                while !cancelled() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                std::future::pending::<()>().await;
+            };
+            let r = tokio::select! {
+                r = crate::session::connect(&addr, opts, &note, &flag) => r,
+                _ = watch => unreachable!("watch never ends"),
+            };
+            if cancelled() {
+                // cancelled while a try was under way and it got through: end that session properly
+                if let Ok(c) = r {
+                    c.close().await;
+                }
+                return;
+            }
+            let _ = tx.send(Msg::Connected(r.map(|c| (addr, c)).map_err(|e| format!("{e:#}"))));
         });
+    }
+
+    /// Stops the connection under way (a try already sent is finished and, if it got through, ended).
+    fn cancel_connect(&mut self) {
+        if let Some(c) = self.cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+            log::info!("connect cancelled");
+        }
+        self.busy = None;
+        self.error = None;
     }
 
     /// Signs in through the in-app window; falls back to the browser if it cannot open.
@@ -387,6 +436,7 @@ impl Setup {
             }
             Msg::Note(n) => self.busy = Some(n),
             Msg::Connected(Ok(c)) => {
+                self.cancel = None;
                 psconnector_protocol::settings::save_host(&c.0);
                 if let Some(id) = &self.connecting_id {
                     psconnector_protocol::settings::save_host_id(id);
@@ -395,6 +445,7 @@ impl Setup {
             }
             Msg::Connected(Err(e)) => {
                 self.busy = None;
+                self.cancel = None;
                 self.error = Some(e);
             }
         }
@@ -586,6 +637,9 @@ impl Setup {
                 ui.add_space(4.0);
                 ui.spinner();
                 ui.label(theme::muted(ui, b));
+                if self.cancel.is_some() && theme::ghost(ui, true, "Cancel").clicked() {
+                    *action = Some(Box::new(|s: &mut Setup| s.cancel_connect()));
+                }
             });
         }
         ui.add_space(8.0);
