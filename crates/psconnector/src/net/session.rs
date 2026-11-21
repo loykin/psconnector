@@ -29,11 +29,18 @@ mod msg {
     pub const HEARTBEAT_REQUEST: u16 = 0xFE;
     pub const HEARTBEAT_RESPONSE: u16 = 0x1FE;
     pub const STANDBY: u16 = 0x50;
+    /// Turns on the console's DualSense output (as chiaki-ng does, with the 0x11 message after it)
+    pub const ENABLE_DUALSENSE: u16 = 0x13;
+    pub const DUALSENSE_CONNECT: u16 = 0x11;
     /// Sent by the official PS Remote Play app when it ends a session, 1 s before the stream's Disconnect
     /// (24-byte payload; read from the macOS app, version 9.5.0). The console then closes this connection
     /// itself after about 3 s. What the payload holds is not known; zeros are accepted.
     pub const SESSION_END: u16 = 0x0E;
 }
+/// Payloads chiaki-ng sends to turn on DualSense features (meaning of the bytes not known).
+const DUALSENSE_ENABLE: [u8; 3] = [0x00, 0x40, 0x00];
+const DUALSENSE_CONNECT: [u8; 16] =
+    [0xa0, 0xab, 0x51, 0xbd, 0xd1, 0x7e, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00];
 const HEARTBEAT_RESPONSE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x01, 0xFE, 0x00, 0x00];
 
 pub enum CtrlCmd {
@@ -174,6 +181,8 @@ pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> R
         ("RP-ConPath", "1".into()),
         ("RP-StartBitrate", enc(&[0; 4])),
         ("RP-StreamingType", enc(&video_codec.streaming_type().to_le_bytes())),
+        // chiaki-ng: without it some adaptive trigger effects (Bow, for one) come in a form the pad ignores
+        ("RP-PadProcNo", "3".into()),
     ];
     let mut sock = TcpStream::connect((host, PORT)).await?;
     let resp = request(&mut sock, host, "/sie/ps5/rp/sess/ctrl", &headers).await?;
@@ -250,6 +259,16 @@ async fn ctrl_loop(
                 msg::SESSION_ID => {
                     if let Some(tx) = id_tx.take() {
                         let _ = tx.send(session_id_string(payload.get(2..).unwrap_or_default()));
+                    }
+                    // a DualSense: the console then sends rumble, trigger effects and light bar colour
+                    for (t, payload) in [
+                        (msg::ENABLE_DUALSENSE, &DUALSENSE_ENABLE[..]),
+                        (msg::DUALSENSE_CONNECT, &DUALSENSE_CONNECT[..]),
+                    ] {
+                        let out = build(t, payload, &mut cipher);
+                        if sock.write_all(&out).await.is_err() {
+                            return;
+                        }
                     }
                 }
                 msg::HEARTBEAT_REQUEST => {

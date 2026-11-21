@@ -71,6 +71,8 @@ pub(crate) struct Outputs {
     pub video: Option<(VideoTx, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     pub audio: Option<AudioTx>,
     pub video_codec: VideoCodec,
+    /// rumble, trigger effects and light bar colour from the console
+    pub pad: tokio::sync::broadcast::Sender<crate::controller::PadFeedback>,
 }
 
 struct AudioState {
@@ -97,9 +99,28 @@ struct VideoState {
 
 #[derive(Debug)]
 pub enum Cmd {
-    Button { button: Button, pressed: bool, queued_at: std::time::Instant },
-    Stick { right: bool, x: f32, y: f32, queued_at: std::time::Instant },
-    Touch { id: u8, down: bool, x: u16, y: u16 },
+    Button {
+        button: Button,
+        pressed: bool,
+        queued_at: std::time::Instant,
+    },
+    Stick {
+        right: bool,
+        x: f32,
+        y: f32,
+        queued_at: std::time::Instant,
+    },
+    Touch {
+        id: u8,
+        down: bool,
+        x: u16,
+        y: u16,
+    },
+    /// How far L2 (`right` false) or R2 is pulled, 0-255
+    Trigger {
+        right: bool,
+        value: u8,
+    },
     Stop,
 }
 
@@ -145,6 +166,7 @@ struct Stream {
     phase: watch::Sender<Phase>,
     video: Option<VideoState>,
     audio: Option<AudioState>,
+    pad: tokio::sync::broadcast::Sender<crate::controller::PadFeedback>,
 }
 
 impl Stream {
@@ -243,6 +265,13 @@ impl Stream {
         self.send_history(data).await
     }
 
+    /// Sends how far a trigger is pulled, in the same event history as the buttons.
+    async fn send_trigger(&mut self, right: bool, value: u8) -> Option<Vec<u8>> {
+        self.cipher.as_ref()?;
+        let data = self.events.push_raw(crate::controller::trigger_event(right, value).to_vec());
+        self.send_history(data).await
+    }
+
     async fn send_history(&mut self, data: Vec<u8>) -> Option<Vec<u8>> {
         let c = self.cipher.as_mut()?;
         let pkt = takion::feedback(header::FEEDBACK_EVENT, self.events.sequence, &data, c);
@@ -312,6 +341,7 @@ impl Stream {
                     v.assembler = Some(Assembler::new(header));
                 }
                 self.send_data(&proto::simple(PayloadType::StreamInfoAck), 9, true).await;
+                self.send_data(&proto::controller_connection(), 1, true).await;
             }
             Ok(PayloadType::Heartbeat) => {
                 self.send_data(&proto::simple(PayloadType::Heartbeat), 1, true).await;
@@ -435,6 +465,7 @@ pub async fn run(
             last_corrupt: None,
             arrival: ArrivalStats::default(),
         }),
+        pad: out.pad,
         audio: out.audio.map(|tx| AudioState {
             tx,
             reorder: Reorder::default(),
@@ -521,9 +552,17 @@ pub async fn run(
                         s.send_data(&big, 1, false).await;
                     }
                     chunk::DATA => {
-                        let Some((tsn, _channel, data)) = takion::parse_data(ctl.payload) else { continue };
+                        let Some((tsn, _channel, kind, data)) = takion::parse_data_typed(ctl.payload) else { continue };
                         let data = data.to_vec();
                         s.control(chunk::DATA_ACK, &takion::data_ack_payload(tsn), DATA_ACK_LENGTH).await;
+                        if kind != takion::data_type::PROTOBUF {
+                            match crate::controller::PadFeedback::parse(kind, &data) {
+                                // nobody listening is fine
+                                Some(f) => drop(s.pad.send(f)),
+                                None => debug!("data type {kind}, {} bytes: not understood", data.len()),
+                            }
+                            continue;
+                        }
                         match s.handle_proto(&data).await {
                             Ok(true) => {}
                             Ok(false) => return Ok(()),
@@ -555,6 +594,11 @@ pub async fn run(
                 }
                 Some(Cmd::Touch { id, down, x, y }) => {
                     if let Some(pkt) = s.send_touch(id, down, x, y).await {
+                        resend = Some((Instant::now() + EVENT_RESEND, pkt));
+                    }
+                }
+                Some(Cmd::Trigger { right, value }) => {
+                    if let Some(pkt) = s.send_trigger(right, value).await {
                         resend = Some((Instant::now() + EVENT_RESEND, pkt));
                     }
                 }

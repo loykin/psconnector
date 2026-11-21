@@ -90,6 +90,53 @@ impl Button {
     }
 }
 
+/// Analog trigger event: `0x80, 0x86 (L2) / 0x87 (R2), how far it is pulled (0-255)`.
+pub fn trigger_event(right: bool, value: u8) -> [u8; 3] {
+    [0x80, if right { Button::R2 } else { Button::L2 }.id(), value]
+}
+
+/// What the console sends for the controller (with a DualSense connected).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PadFeedback {
+    /// motor strengths, 0-255: left is the heavy (low-frequency) one
+    Rumble { left: u8, right: u8 },
+    /// adaptive trigger effects: a mode and 10 bytes of parameters per trigger, as the DualSense takes them
+    TriggerEffects { left_mode: u8, right_mode: u8, left: [u8; 10], right: [u8; 10] },
+    /// light bar colour, player number and related settings
+    PadInfo { player: u8, light_bar: [u8; 3], motion_reset: bool, haptic_intensity: u8, trigger_intensity: u8 },
+}
+
+impl PadFeedback {
+    /// Parses a non-protobuf DATA chunk (layouts as chiaki-ng reads them).
+    pub(crate) fn parse(data_type: u8, b: &[u8]) -> Option<Self> {
+        use crate::net::takion::data_type::*;
+        match data_type {
+            RUMBLE if b.len() >= 3 => Some(Self::Rumble { left: b[1], right: b[2] }),
+            TRIGGER_EFFECTS if b.len() >= 25 => Some(Self::TriggerEffects {
+                left_mode: b[1],
+                right_mode: b[2],
+                left: b[5..15].try_into().ok()?,
+                right: b[15..25].try_into().ok()?,
+            }),
+            PAD_INFO if b.len() == 0x19 => Some(Self::PadInfo {
+                player: b[8],
+                light_bar: [b[9], b[10], b[11]],
+                motion_reset: b[12] != 0,
+                haptic_intensity: b[20],
+                trigger_intensity: b[21],
+            }),
+            PAD_INFO if b.len() == 0x11 => Some(Self::PadInfo {
+                player: b[0],
+                light_bar: [b[1], b[2], b[3]],
+                motion_reset: b[4] != 0,
+                haptic_intensity: b[12],
+                trigger_intensity: b[13],
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Width and height of the touchpad in the coordinates touch events use (the DualSense's own).
 pub const TOUCHPAD_SIZE: (u16, u16) = (1920, 1080);
 
@@ -165,6 +212,38 @@ impl Sticks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analog_triggers_carry_how_far_they_are_pulled() {
+        assert_eq!(trigger_event(false, 0x40), [0x80, 0x86, 0x40]);
+        assert_eq!(trigger_event(true, 0xFF), [0x80, 0x87, 0xFF]);
+    }
+
+    #[test]
+    fn console_feedback_is_parsed_by_kind() {
+        assert_eq!(PadFeedback::parse(7, &[0, 200, 30]), Some(PadFeedback::Rumble { left: 200, right: 30 }));
+        let mut t = vec![0u8; 25];
+        (t[1], t[2], t[5], t[14], t[15], t[24]) = (0x21, 0x26, 1, 2, 3, 4);
+        let Some(PadFeedback::TriggerEffects { left_mode, right_mode, left, right }) = PadFeedback::parse(11, &t)
+        else {
+            panic!("trigger effects")
+        };
+        assert_eq!((left_mode, right_mode, left[0], left[9], right[0], right[9]), (0x21, 0x26, 1, 2, 3, 4));
+        let mut info = vec![0u8; 0x19];
+        (info[8], info[9], info[10], info[11], info[12]) = (1, 0, 0, 255, 1);
+        assert_eq!(
+            PadFeedback::parse(9, &info),
+            Some(PadFeedback::PadInfo {
+                player: 1,
+                light_bar: [0, 0, 255],
+                motion_reset: true,
+                haptic_intensity: 0,
+                trigger_intensity: 0
+            })
+        );
+        assert_eq!(PadFeedback::parse(9, &[0; 5]), None, "unknown sizes are ignored");
+        assert_eq!(PadFeedback::parse(7, &[0, 1]), None, "short");
+    }
 
     #[test]
     fn touch_events_pack_x_and_y_into_twelve_bits() {

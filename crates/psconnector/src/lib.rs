@@ -35,7 +35,7 @@ pub use error::{Error, Result};
 use tokio::sync::{mpsc, watch};
 
 pub use audio::Audio;
-pub use controller::{Button, TOUCHPAD_SIZE};
+pub use controller::{Button, PadFeedback, TOUCHPAD_SIZE};
 use std::sync::Arc;
 pub use stream::{Phase, StreamConfig};
 pub use video::VideoRange;
@@ -131,6 +131,7 @@ pub struct Client {
     stream_task: std::sync::Mutex<Option<tokio::task::JoinHandle<Result<()>>>>,
     ctrl_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     video_range: Arc<std::sync::atomic::AtomicU8>,
+    pad: tokio::sync::broadcast::Sender<PadFeedback>,
 }
 
 impl Client {
@@ -171,6 +172,8 @@ impl Client {
         } else {
             (None, None)
         };
+        // rumble comes many times a second; a slow listener only misses old values
+        let (pad, _) = tokio::sync::broadcast::channel(64);
         let stream_task = tokio::spawn(stream::run(
             host.to_string(),
             started.session_id,
@@ -178,7 +181,7 @@ impl Client {
             cfg,
             cmd_rx,
             phase_tx,
-            stream::Outputs { video: video_tx, audio: audio_tx, video_codec: opts.video_codec },
+            stream::Outputs { video: video_tx, audio: audio_tx, video_codec: opts.video_codec, pad: pad.clone() },
         ));
         let phase =
             match tokio::time::timeout(Duration::from_secs(15), phase_rx.wait_for(|p| *p != Phase::Connecting)).await {
@@ -200,7 +203,19 @@ impl Client {
             stream_task: std::sync::Mutex::new(Some(stream_task)),
             ctrl_task: std::sync::Mutex::new(Some(started.ctrl_task)),
             video_range,
+            pad,
         })
+    }
+
+    /// Rumble, adaptive trigger effects and light bar colour the console sends for the controller.
+    pub fn pad_feedback(&self) -> tokio::sync::broadcast::Receiver<PadFeedback> {
+        self.pad.subscribe()
+    }
+
+    /// How far L2 (`right` false) or R2 is pulled, 0.0-1.0.
+    pub fn trigger(&self, right: bool, value: f32) {
+        let value = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let _ = self.cmd.send(stream::Cmd::Trigger { right, value });
     }
 
     pub fn phase(&self) -> Phase {

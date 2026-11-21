@@ -17,6 +17,15 @@ const STEP: f32 = 0.01;
 /// How often the time from the pad's report to sending it is logged (only when there was input)
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
+/// L2 / R2 once the pad has reported how far they are pulled (sent as that instead of pressed / released).
+fn is_analog(b: Button, analog_trigger: &[bool; 2]) -> bool {
+    match b {
+        Button::L2 => analog_trigger[0],
+        Button::R2 => analog_trigger[1],
+        _ => false,
+    }
+}
+
 /// Time from the OS reporting a pad event to it being handed to the stream, in microseconds.
 #[derive(Default)]
 struct Delay {
@@ -143,6 +152,8 @@ pub fn spawn(
             *name.lock().unwrap() = first;
         };
         let mut sticks = Sticks::default();
+        // L2 / R2 go as how far they are pulled once the pad reports that; until then as pressed / released
+        let mut analog_trigger = [false; 2];
         let mut logged = std::collections::HashSet::new();
         let mut delay = Delay::default();
         loop {
@@ -173,15 +184,26 @@ pub fn spawn(
                         _ => {}
                     }
                 }
+                EventType::ButtonChanged(t @ (Pad::LeftTrigger2 | Pad::RightTrigger2), v, _) => {
+                    let right = t == Pad::RightTrigger2;
+                    analog_trigger[usize::from(right)] = true;
+                    if let Some(c) = client() {
+                        c.trigger(right, v);
+                    }
+                }
                 EventType::ButtonPressed(b, _) => {
                     if let (Some(b), Some(c)) = (map(b), client()) {
-                        c.press(b);
+                        if !is_analog(b, &analog_trigger) {
+                            c.press(b);
+                        }
                         recorder.button(b, true);
                     }
                 }
                 EventType::ButtonReleased(b, _) => {
                     if let (Some(b), Some(c)) = (map(b), client()) {
-                        c.release(b);
+                        if !is_analog(b, &analog_trigger) {
+                            c.release(b);
+                        }
                         recorder.button(b, false);
                     }
                 }

@@ -60,6 +60,22 @@ pub fn parse_init_ack(payload: &[u8]) -> Option<(u32, &[u8])> {
     (payload.len() >= 16).then(|| (u32_at(payload, 0), &payload[16..]))
 }
 
+/// Kind of a DATA chunk's contents (the byte before them).
+pub mod data_type {
+    /// a TakionMessage (protobuf)
+    pub const PROTOBUF: u8 = 0;
+    pub const RUMBLE: u8 = 7;
+    /// light bar colour, player number, motion reset, effect intensities
+    pub const PAD_INFO: u8 = 9;
+    pub const TRIGGER_EFFECTS: u8 = 11;
+}
+
+/// DATA payload → (tsn, channel, data type, data)
+pub fn parse_data_typed(payload: &[u8]) -> Option<(u32, u16, u8, &[u8])> {
+    (payload.len() >= 9)
+        .then(|| (u32_at(payload, 0), u16::from_be_bytes([payload[4], payload[5]]), payload[8], &payload[9..]))
+}
+
 /// DATA payload → (tsn, channel, data)
 pub fn parse_data(payload: &[u8]) -> Option<(u32, u16, &[u8])> {
     (payload.len() >= 9).then(|| (u32_at(payload, 0), u16::from_be_bytes([payload[4], payload[5]]), &payload[9..]))

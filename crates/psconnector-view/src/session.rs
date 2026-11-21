@@ -106,6 +106,36 @@ impl Shared {
         }
     }
 
+    /// Logs what the console sends for the controller (rumble, trigger effects, light bar), until the
+    /// client goes away. Passing it on to a local pad is still to come.
+    pub(crate) fn attach_pad_feedback(&self, c: &Client) {
+        let mut rx = c.pad_feedback();
+        self.rt.spawn(async move {
+            use psconnector::PadFeedback;
+            use tokio::sync::broadcast::error::RecvError;
+            let (mut rumbles, mut strongest, mut since) = (0u32, (0u8, 0u8), Instant::now());
+            loop {
+                match rx.recv().await {
+                    Ok(PadFeedback::Rumble { left, right }) => {
+                        rumbles += 1;
+                        strongest = (strongest.0.max(left), strongest.1.max(right));
+                    }
+                    Ok(f) => log::info!("pad feedback: {f:?}"),
+                    Err(RecvError::Lagged(n)) => log::debug!("pad feedback: {n} skipped"),
+                    Err(RecvError::Closed) => break,
+                }
+                if rumbles > 0 && since.elapsed() >= Duration::from_secs(10) {
+                    log::info!(
+                        "pad feedback: {rumbles} rumble updates in 10 s, strongest left {} right {}",
+                        strongest.0,
+                        strongest.1
+                    );
+                    (rumbles, strongest, since) = (0, (0, 0), Instant::now());
+                }
+            }
+        });
+    }
+
     /// Reconnects at another quality (no-op if already there).
     pub(crate) fn reconnect(self: &Arc<Self>, q: Quality, codec: VideoCodec) -> Result<(), String> {
         if *self.quality.lock().unwrap() == q && *self.video_codec.lock().unwrap() == codec {
@@ -144,6 +174,7 @@ impl Shared {
             match result {
                 Ok((c, got, got_codec)) => {
                     sh.attach_audio(&c);
+                    sh.attach_pad_feedback(&c);
                     *sh.client.write().unwrap() = Arc::new(c);
                     *sh.quality.lock().unwrap() = got;
                     *sh.video_codec.lock().unwrap() = got_codec;
@@ -206,6 +237,7 @@ pub(crate) fn start_session(
         picture_version: std::sync::atomic::AtomicU64::new(1),
     });
     shared.attach_audio(&client);
+    shared.attach_pad_feedback(&client);
     let listener = rt
         .block_on(TcpListener::bind(("127.0.0.1", l.port)))
         .with_context(|| format!("cannot open the command port {}", l.port))?;

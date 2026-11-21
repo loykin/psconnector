@@ -35,7 +35,24 @@ pub struct TakionMessage {
     pub disconnect_payload: Option<DisconnectPayload>,
     #[prost(message, optional, tag = "15")]
     pub stream_info_payload: Option<StreamInfoPayload>,
+    #[prost(message, optional, tag = "22")]
+    pub controller_connection_payload: Option<ControllerConnectionPayload>,
 }
+
+/// Which controller the client has. Sent once the stream is set up; a DualSense turns on the console's
+/// DualSense output (rumble as its own messages, adaptive trigger effects, light bar).
+#[derive(Clone, PartialEq, Message)]
+pub struct ControllerConnectionPayload {
+    #[prost(int32, optional, tag = "1")]
+    pub controller_id: Option<i32>,
+    #[prost(bool, optional, tag = "2")]
+    pub connected: Option<bool>,
+    #[prost(int32, optional, tag = "3")]
+    pub controller_type: Option<i32>,
+}
+
+/// `ControllerConnectionPayload.controller_type` value for a DualSense.
+pub const CONTROLLER_DUALSENSE: i32 = 6;
 
 #[derive(Clone, PartialEq, Message)]
 pub struct BigPayload {
@@ -101,6 +118,20 @@ pub struct StreamInfoPayload {
     pub resolution: Vec<ResolutionPayload>,
     #[prost(bytes = "vec", optional, tag = "2")]
     pub audio_header: Option<Vec<u8>>,
+}
+
+/// Tells the console a DualSense is connected.
+pub fn controller_connection() -> Vec<u8> {
+    TakionMessage {
+        r#type: PayloadType::ControllerConnection as i32,
+        controller_connection_payload: Some(ControllerConnectionPayload {
+            controller_id: None,
+            connected: Some(true),
+            controller_type: Some(CONTROLLER_DUALSENSE),
+        }),
+        ..Default::default()
+    }
+    .encode_to_vec()
 }
 
 pub fn simple(t: PayloadType) -> Vec<u8> {
