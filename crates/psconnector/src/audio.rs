@@ -45,6 +45,8 @@ pub(crate) struct AudioPacket<'a> {
     pub fec: u8,
     pub unit_size: usize,
     pub key_pos: u64,
+    /// DualSense haptics (raw 16-bit stereo PCM at 3000 Hz) rather than Opus audio
+    pub haptics: bool,
     /// Encrypted units, `unit_size * (src + fec)` bytes
     pub data: &'a [u8],
 }
@@ -58,8 +60,9 @@ pub(crate) fn parse(buf: &[u8]) -> Option<AudioPacket<'_>> {
     let frame = u16::from_be_bytes([buf[3], buf[4]]);
     let dword2 = u32::from_be_bytes(buf[5..9].try_into().ok()?);
     let key_pos = u32::from_be_bytes(buf[14..18].try_into().ok()?) as u64;
-    // 18-byte header + 1 + (3 when it carries a NALU) + 1 extra byte on PS5
+    // 18-byte header + 1 + (3 when it carries a NALU) + 1 byte on PS5 that marks haptics (0x02)
     let offset = 18 + 1 + if has_nalu { 3 } else { 0 } + 1;
+    let haptics = buf.get(offset - 1) == Some(&0x02);
     let src = (dword2 & 0x0F) as u8;
     let fec = ((dword2 >> 4) & 0x0F) as u8;
     let unit_size = ((dword2 >> 8) & 0xFF) as usize;
@@ -71,6 +74,7 @@ pub(crate) fn parse(buf: &[u8]) -> Option<AudioPacket<'_>> {
         fec,
         unit_size,
         key_pos,
+        haptics,
         data: &data[..need],
     })
 }
@@ -187,6 +191,9 @@ mod tests {
         buf.extend(std::iter::repeat_n(0xAA, 240));
         let p = parse(&buf).unwrap();
         assert_eq!((p.frame, p.src, p.fec, p.unit_size, p.key_pos, p.data.len()), (8, 1, 2, 80, 0x130, 240));
+        assert!(!p.haptics);
+        buf[19] = 0x02;
+        assert!(parse(&buf).unwrap().haptics, "the byte before the units marks haptics");
     }
 
     #[test]

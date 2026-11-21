@@ -187,11 +187,54 @@ impl Default for EventHistory {
 pub struct Sticks {
     pub left: (f32, f32),
     pub right: (f32, f32),
+    pub motion: Motion,
 }
 
-/// 17 bytes of idle motion sensor data (same as pyremoteplay).
-const MOTION_IDLE: [u8; 17] =
-    [0xA0, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0x99, 0x99, 0xFF, 0x7F, 0xFE, 0xF7, 0xEF, 0x1F];
+/// The pad's motion sensors, in the axes the DualSense reports them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    /// angular velocity, rad/s
+    pub gyro: [f32; 3],
+    /// acceleration, in g (gravity included)
+    pub accel: [f32; 3],
+    /// orientation quaternion x, y, z, w
+    pub orient: [f32; 4],
+}
+
+impl Default for Motion {
+    /// A pad lying still: no rotation, gravity along y.
+    fn default() -> Self {
+        Self { gyro: [0.0; 3], accel: [0.0, 1.0, 0.0], orient: [0.0, 0.0, 0.0, 1.0] }
+    }
+}
+
+impl Motion {
+    /// 17 bytes as the console takes them (chiaki's layout): 0xA0, gyro and accel as u16 little-endian
+    /// over -30..30 rad/s and -5..5 g, then the orientation packed into 32 bits.
+    fn bytes(&self) -> [u8; 17] {
+        let scale = |v: f32, max: f32| (65535.0 * ((v.clamp(-max, max) + max) / (2.0 * max))) as u16;
+        let mut b = [0u8; 17];
+        b[0] = 0xA0;
+        for i in 0..3 {
+            b[1 + i * 2..3 + i * 2].copy_from_slice(&scale(self.gyro[i], 30.0).to_le_bytes());
+            b[7 + i * 2..9 + i * 2].copy_from_slice(&scale(self.accel[i], 5.0).to_le_bytes());
+        }
+        b[13..17].copy_from_slice(&compress_quat(self.orient).to_le_bytes());
+        b
+    }
+}
+
+/// The largest component's index and sign, then the other three as 9 bits each (they lie within ±1/√2).
+fn compress_quat(q: [f32; 4]) -> u32 {
+    let largest = (1..4).fold(0, |l, i| if q[i].abs() > q[l].abs() { i } else { l });
+    let mut r = u32::from(q[largest] < 0.0) | ((largest as u32) << 1);
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    for (i, qi) in (0..4).filter(|&i| i != largest).enumerate() {
+        let v = (q[qi].clamp(-h, h) + h) * (0x1FF as f32 / (2.0 * h));
+        r |= (v as u32) << (3 + i * 9);
+    }
+    r
+}
 
 fn axis(v: f32) -> i16 {
     (v.clamp(-1.0, 1.0) * 0x7FFF as f32) as i16
@@ -200,7 +243,7 @@ fn axis(v: f32) -> i16 {
 impl Sticks {
     /// 28-byte PS5 state: 17 motion + 4 sticks (i16, big-endian) + 0 0 + 1 (report as DS4).
     pub fn state_data(&self) -> Vec<u8> {
-        let mut buf = MOTION_IDLE.to_vec();
+        let mut buf = self.motion.bytes().to_vec();
         for v in [self.left.0, self.left.1, self.right.0, self.right.1] {
             buf.extend_from_slice(&axis(v).to_be_bytes());
         }
@@ -212,6 +255,23 @@ impl Sticks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_pad_gives_the_idle_motion_bytes() {
+        // what was sent before motion was read (as pyremoteplay sends it)
+        let idle =
+            [0xA0, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0x99, 0x99, 0xFF, 0x7F, 0xFE, 0xF7, 0xEF, 0x1F];
+        assert_eq!(Motion::default().bytes(), idle);
+    }
+
+    #[test]
+    fn motion_is_scaled_and_clamped() {
+        let m = Motion { gyro: [30.0, -30.0, 99.0], accel: [5.0, -5.0, 0.0], orient: [0.0, 0.0, 0.0, -1.0] };
+        let b = m.bytes();
+        assert_eq!((&b[1..3], &b[3..5], &b[5..7]), (&[0xFF, 0xFF][..], &[0, 0][..], &[0xFF, 0xFF][..]));
+        assert_eq!((&b[7..9], &b[9..11]), (&[0xFF, 0xFF][..], &[0, 0][..]));
+        assert_eq!(u32::from_le_bytes(b[13..17].try_into().unwrap()) & 7, 0b111, "w largest and negative");
+    }
 
     #[test]
     fn analog_triggers_carry_how_far_they_are_pulled() {

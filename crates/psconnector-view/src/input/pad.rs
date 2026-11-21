@@ -89,12 +89,17 @@ fn unnamed(raw: u32) -> Option<Button> {
 
 /// Current stick position from the pad, and what was last sent to the PS5.
 #[derive(Default)]
-struct Sticks {
+pub(crate) struct Sticks {
     raw: [f32; 4],
     sent: [f32; 4],
 }
 
 impl Sticks {
+    /// Sets one axis directly: 0/1 left x/y, 2/3 right x/y, y pointing down as the PS5 expects.
+    pub(crate) fn set_raw(&mut self, i: usize, v: f32) {
+        self.raw[i] = v;
+    }
+
     fn set(&mut self, axis: Axis, v: f32) -> Option<bool> {
         // gilrs Y points up, the PS5 expects Y down
         let (i, v) = match axis {
@@ -109,7 +114,7 @@ impl Sticks {
     }
 
     /// Dead-zoned position of one stick if it changed enough since the last send.
-    fn changed(&mut self, right: bool) -> Option<(f32, f32)> {
+    pub(crate) fn changed(&mut self, right: bool) -> Option<(f32, f32)> {
         let i = if right { 2 } else { 0 };
         let (x, y) = (self.raw[i], self.raw[i + 1]);
         let (x, y) = if x.hypot(y) < DEAD_ZONE { (0.0, 0.0) } else { (x, y) };

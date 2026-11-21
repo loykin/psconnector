@@ -73,6 +73,16 @@ pub(crate) struct Outputs {
     pub video_codec: VideoCodec,
     /// rumble, trigger effects and light bar colour from the console
     pub pad: tokio::sync::broadcast::Sender<crate::controller::PadFeedback>,
+    /// DualSense haptics: 16-bit stereo PCM at 3000 Hz, a chunk per unit
+    pub haptics: std::sync::mpsc::SyncSender<Vec<i16>>,
+}
+
+/// Haptic units arrive like audio (with copies of the previous ones for loss); each new one goes out once.
+struct HapticsState {
+    tx: std::sync::mpsc::SyncSender<Vec<i16>>,
+    last: Option<u16>,
+    units: u32,
+    since: Instant,
 }
 
 struct AudioState {
@@ -121,6 +131,8 @@ pub enum Cmd {
         right: bool,
         value: u8,
     },
+    /// The pad's motion sensors
+    Motion(crate::controller::Motion),
     Stop,
 }
 
@@ -167,6 +179,7 @@ struct Stream {
     video: Option<VideoState>,
     audio: Option<AudioState>,
     pad: tokio::sync::broadcast::Sender<crate::controller::PadFeedback>,
+    haptics: HapticsState,
 }
 
 impl Stream {
@@ -360,8 +373,12 @@ impl Stream {
 
     /// Audio packet: decrypt → put frames in order → decoder.
     fn handle_audio(&mut self, pkt: &[u8]) {
-        let (Some(c), Some(a)) = (self.cipher.as_ref(), self.audio.as_mut()) else { return };
         let Some(p) = audio::parse(pkt) else { return };
+        if p.haptics {
+            self.handle_haptics(&p);
+            return;
+        }
+        let (Some(c), Some(a)) = (self.cipher.as_ref(), self.audio.as_mut()) else { return };
         let now = Instant::now();
         if let Some(prev) = a.last_packet {
             a.max_gap = a.max_gap.max(now - prev);
@@ -386,6 +403,30 @@ impl Stream {
                 );
             }
             (a.lost, a.frames, a.since, a.max_gap) = (0, 0, Instant::now(), Duration::ZERO);
+        }
+    }
+
+    /// Haptics packet: decrypt, pass each new source unit on as samples (nothing listening is fine).
+    fn handle_haptics(&mut self, p: &audio::AudioPacket<'_>) {
+        let Some(c) = self.cipher.as_ref() else { return };
+        let h = &mut self.haptics;
+        let mut data = p.data.to_vec();
+        c.remote.xor(p.key_pos, &mut data);
+        for i in 0..usize::from(p.src) {
+            let frame = p.frame.wrapping_add(i as u16);
+            // already passed on, or older (frame numbers wrap around)
+            if h.last.is_some_and(|l| frame.wrapping_sub(l).wrapping_sub(1) >= 0x8000) {
+                continue;
+            }
+            h.last = Some(frame);
+            h.units += 1;
+            let unit = &data[i * p.unit_size..(i + 1) * p.unit_size];
+            let samples = unit.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+            let _ = h.tx.try_send(samples);
+        }
+        if h.since.elapsed() >= Duration::from_secs(10) {
+            debug!("haptics: {} units in 10 s ({} bytes each)", h.units, p.unit_size);
+            (h.units, h.since) = (0, Instant::now());
         }
     }
 
@@ -466,6 +507,7 @@ pub async fn run(
             arrival: ArrivalStats::default(),
         }),
         pad: out.pad,
+        haptics: HapticsState { tx: out.haptics, last: None, units: 0, since: Instant::now() },
         audio: out.audio.map(|tx| AudioState {
             tx,
             reorder: Reorder::default(),
@@ -596,6 +638,25 @@ pub async fn run(
                     if let Some(pkt) = s.send_touch(id, down, x, y).await {
                         resend = Some((Instant::now() + EVENT_RESEND, pkt));
                     }
+                }
+                Some(Cmd::Motion(m)) => {
+                    s.sticks.motion = m;
+                    // the pad reports often; only the newest motion goes out
+                    loop {
+                        match cmd.try_recv() {
+                            Ok(Cmd::Motion(m)) => s.sticks.motion = m,
+                            Ok(other) => {
+                                pending_cmd = Some(other);
+                                break;
+                            }
+                            Err(mpsc::error::TryRecvError::Empty) => break,
+                            Err(mpsc::error::TryRecvError::Disconnected) => {
+                                pending_cmd = Some(Cmd::Stop);
+                                break;
+                            }
+                        }
+                    }
+                    s.send_state().await;
                 }
                 Some(Cmd::Trigger { right, value }) => {
                     if let Some(pkt) = s.send_trigger(right, value).await {

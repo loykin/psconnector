@@ -101,13 +101,26 @@ fn common(o: &Output) -> [u8; 47] {
 
 /// The output report for a pad on USB or (`bluetooth`) Bluetooth; `seq` counts Bluetooth reports.
 pub(crate) fn report(bluetooth: bool, seq: u8, o: &Output) -> Vec<u8> {
+    wrap(bluetooth, seq, common(o))
+}
+
+/// Takes the light bar over from the pad's own connection animation (fades it out); without this the pad
+/// can keep its default glow and ignore colours. The Linux driver sends it once when it opens a pad.
+pub(crate) fn init_report(bluetooth: bool, seq: u8) -> Vec<u8> {
+    let mut c = [0u8; 47];
+    c[38] = 0x02; // light bar setup control
+    c[41] = 0x02; // light out
+    wrap(bluetooth, seq, c)
+}
+
+fn wrap(bluetooth: bool, seq: u8, c: [u8; 47]) -> Vec<u8> {
     if !bluetooth {
         let mut r = vec![0x02];
-        r.extend_from_slice(&common(o));
+        r.extend_from_slice(&c);
         return r;
     }
     let mut r = vec![0x31, (seq & 0x0F) << 4, 0x10];
-    r.extend_from_slice(&common(o));
+    r.extend_from_slice(&c);
     r.extend_from_slice(&[0; 24]);
     let mut crc_input = vec![0xA2];
     crc_input.extend_from_slice(&r);

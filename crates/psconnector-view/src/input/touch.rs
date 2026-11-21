@@ -14,6 +14,9 @@ use psconnector::Client;
 const SONY: u16 = 0x054C;
 /// DualSense and DualSense Edge
 const PADS: [u16; 2] = [0x0CE6, 0x0DF2];
+/// Motion is sent at most this often (the pad reports up to 250 times a second; the orientation is still
+/// kept from every report).
+const MOTION_EVERY: Duration = Duration::from_millis(8);
 /// Moves are sent at most this often per finger (the pad reports up to 250 times a second).
 const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -121,9 +124,43 @@ pub fn spawn(
                 // Over Bluetooth the pad sends a short report until its calibration is read once
                 let mut feature = [0u8; 41];
                 feature[0] = 0x05;
-                let _ = dev.get_feature_report(&mut feature);
+                let got = dev.get_feature_report(&mut feature);
                 log::info!("touchpad: reading finger positions");
+                // the same read gives the motion sensors' calibration
+                let calibration = got.ok().and_then(|n| super::motion::Calibration::parse(&feature[..n]));
+                if calibration.is_none() {
+                    log::warn!("motion: no calibration from the pad; using nominal values");
+                }
+                let mut motion = super::motion::Tracker::new(calibration.unwrap_or_default());
+                let mut motion_sent: Option<Instant> = None;
                 let mut tracker = Tracker::default();
+                // on Bluetooth the buttons come from the full report (see hid_input)
+                let mut buttons = super::hid_input::Tracker::default();
+                let apply = |changes: Vec<super::hid_input::Change>| {
+                    use super::hid_input::Change;
+                    let c = client();
+                    for ch in changes {
+                        match ch {
+                            Change::Button(b, down) => {
+                                if let Some(c) = &c {
+                                    if down { c.press(b) } else { c.release(b) }
+                                }
+                                recorder.button(b, down);
+                            }
+                            Change::Stick { right, x, y } => {
+                                if let Some(c) = &c {
+                                    c.stick(right, x, y);
+                                }
+                                recorder.stick(right, x, y);
+                            }
+                            Change::Trigger { right, value } => {
+                                if let Some(c) = &c {
+                                    c.trigger(right, value);
+                                }
+                            }
+                        }
+                    }
+                };
                 let mut buf = [0u8; 128];
                 let (mut seen, mut touched) = (false, false);
                 // the console's trigger effects and light bar go out between input reads (which come every
@@ -165,7 +202,29 @@ pub fn spawn(
                         Ok(n) => {
                             // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
                             if bluetooth.is_none() {
-                                bluetooth = Some(buf[0] == 0x31 || n < 64);
+                                let bt = buf[0] == 0x31 || n < 64;
+                                bluetooth = Some(bt);
+                                let init = super::dualsense::init_report(bt, out_seq);
+                                out_seq = out_seq.wrapping_add(1);
+                                if let Err(e) = dev.write(&init) {
+                                    log::warn!("pad output: light bar setup: {e}");
+                                }
+                            }
+                            // motion goes out at most every MOTION_EVERY (the stream sends the newest)
+                            if let Some(raw) = super::motion::parse(&buf[..n]) {
+                                let now = Instant::now();
+                                let m = motion.update(raw, now);
+                                if motion_sent.is_none_or(|t| now.duration_since(t) >= MOTION_EVERY)
+                                    && let Some(c) = client()
+                                {
+                                    c.motion(m);
+                                    motion_sent = Some(now);
+                                }
+                            }
+                            if bluetooth == Some(true)
+                                && let Some(state) = super::hid_input::parse(&buf[..n])
+                            {
+                                apply(buttons.update(state));
                             }
                             let parsed = parse(&buf[..n]);
                             if !seen {
@@ -185,6 +244,9 @@ pub fn spawn(
                         Err(e) => {
                             log::info!("touchpad: pad gone ({e})");
                             send(tracker.lift_all());
+                            if bluetooth == Some(true) {
+                                apply(buttons.release_all());
+                            }
                             break;
                         }
                     }

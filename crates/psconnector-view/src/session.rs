@@ -180,6 +180,9 @@ impl Shared {
                 Ok((c, got, got_codec)) => {
                     sh.attach_audio(&c);
                     sh.attach_pad_feedback(&c);
+                    if let Some(rx) = c.take_haptics() {
+                        crate::input::haptics::spawn(rx);
+                    }
                     *sh.client.write().unwrap() = Arc::new(c);
                     *sh.quality.lock().unwrap() = got;
                     *sh.video_codec.lock().unwrap() = got_codec;
@@ -243,6 +246,9 @@ pub(crate) fn start_session(
     });
     shared.attach_audio(&client);
     shared.attach_pad_feedback(&client);
+    if let Some(rx) = client.take_haptics() {
+        crate::input::haptics::spawn(rx);
+    }
     let listener = rt
         .block_on(TcpListener::bind(("127.0.0.1", l.port)))
         .with_context(|| format!("cannot open the command port {}", l.port))?;

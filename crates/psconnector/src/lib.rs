@@ -35,7 +35,7 @@ pub use error::{Error, Result};
 use tokio::sync::{mpsc, watch};
 
 pub use audio::Audio;
-pub use controller::{Button, PadFeedback, TOUCHPAD_SIZE};
+pub use controller::{Button, Motion, PadFeedback, TOUCHPAD_SIZE};
 use std::sync::Arc;
 pub use stream::{Phase, StreamConfig};
 pub use video::VideoRange;
@@ -132,6 +132,7 @@ pub struct Client {
     ctrl_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     video_range: Arc<std::sync::atomic::AtomicU8>,
     pad: tokio::sync::broadcast::Sender<PadFeedback>,
+    haptics: std::sync::Mutex<Option<std::sync::mpsc::Receiver<Vec<i16>>>>,
 }
 
 impl Client {
@@ -174,6 +175,8 @@ impl Client {
         };
         // rumble comes many times a second; a slow listener only misses old values
         let (pad, _) = tokio::sync::broadcast::channel(64);
+        // haptic chunks are 10 ms; nobody taking them only loses them (a full queue drops new ones)
+        let (haptics_tx, haptics_rx) = std::sync::mpsc::sync_channel(32);
         let stream_task = tokio::spawn(stream::run(
             host.to_string(),
             started.session_id,
@@ -181,7 +184,13 @@ impl Client {
             cfg,
             cmd_rx,
             phase_tx,
-            stream::Outputs { video: video_tx, audio: audio_tx, video_codec: opts.video_codec, pad: pad.clone() },
+            stream::Outputs {
+                video: video_tx,
+                audio: audio_tx,
+                video_codec: opts.video_codec,
+                pad: pad.clone(),
+                haptics: haptics_tx,
+            },
         ));
         let phase =
             match tokio::time::timeout(Duration::from_secs(15), phase_rx.wait_for(|p| *p != Phase::Connecting)).await {
@@ -204,12 +213,24 @@ impl Client {
             ctrl_task: std::sync::Mutex::new(Some(started.ctrl_task)),
             video_range,
             pad,
+            haptics: std::sync::Mutex::new(Some(haptics_rx)),
         })
     }
 
     /// Rumble, adaptive trigger effects and light bar colour the console sends for the controller.
     pub fn pad_feedback(&self) -> tokio::sync::broadcast::Receiver<PadFeedback> {
         self.pad.subscribe()
+    }
+
+    /// DualSense haptics from the console: 16-bit stereo PCM at 3000 Hz, a chunk per received unit (10 ms).
+    /// Can be taken once.
+    pub fn take_haptics(&self) -> Option<std::sync::mpsc::Receiver<Vec<i16>>> {
+        self.haptics.lock().unwrap().take()
+    }
+
+    /// The pad's motion sensors (gyro aiming, tilting); sent with the stick state.
+    pub fn motion(&self, m: Motion) {
+        let _ = self.cmd.send(stream::Cmd::Motion(m));
     }
 
     /// How far L2 (`right` false) or R2 is pulled, 0.0-1.0.
