@@ -61,10 +61,13 @@ pub struct Setup {
 async fn wake_up(addr: &str, host_id: &str) -> Result<(), String> {
     let reg = profile::load_any(None, host_id).map_err(|e| e.to_string())?;
     ddp::wakeup(addr, &reg.regist_key).await.map_err(|e| e.to_string())?;
-    for _ in 0..45 {
+    for i in 0..45 {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if ddp::status(addr).await.is_ok_and(|s| s.is_on()) {
-            return Ok(());
+        match ddp::status(addr).await {
+            Ok(s) if s.is_on() => return Ok(()),
+            // a console still shutting down or starting up misses the packet: send it again
+            Err(_) if i % 5 == 4 => ddp::wakeup(addr, &reg.regist_key).await.map_err(|e| e.to_string())?,
+            _ => {}
         }
     }
     Err("the PS5 did not wake up within 90 s".into())
@@ -192,21 +195,34 @@ impl Setup {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.cancel = Some(cancel.clone());
         let cancelled = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
+        // the console known at this address, for waking it when it does not answer
+        let known_id = self.consoles.iter().find(|c| c.addr == addr).and_then(|c| c.host_id.clone()).or_else(|| {
+            (psconnector_protocol::settings::last_host().as_deref() == Some(addr.as_str()))
+                .then(psconnector_protocol::settings::last_host_id)
+                .flatten()
+        });
         self.rt.spawn(async move {
-            let st = match ddp::status(&addr).await {
-                Ok(st) => st,
+            let (on, host_id) = match ddp::status(&addr).await {
+                Ok(st) => {
+                    let (on, host_id) = (st.is_on(), st.host_id().map(str::to_string));
+                    let paired = registered(host_id.as_deref());
+                    let _ = tx.send(Msg::Status(addr.clone(), Ok(st)));
+                    if !paired {
+                        return;
+                    }
+                    (on, host_id)
+                }
+                // no answer at all: a paired console may be shutting down or starting up (e.g. right after a
+                // restart) and answers again once it is in rest mode, so it is sent the wake-up packet anyway
+                Err(e) if registered(known_id.as_deref()) => {
+                    log::info!("{addr} does not answer ({e}); waking it anyway");
+                    (false, known_id)
+                }
                 Err(e) => {
                     let _ = tx.send(Msg::Status(addr, Err(e.to_string())));
                     return;
                 }
             };
-            let on = st.is_on();
-            let host_id = st.host_id().map(str::to_string);
-            let paired = registered(host_id.as_deref());
-            let _ = tx.send(Msg::Status(addr.clone(), Ok(st)));
-            if !paired {
-                return;
-            }
             if !on {
                 let _ = tx.send(Msg::Note(format!("waking {addr} from rest mode...")));
                 if let Err(e) = wake_up(&addr, &host_id.unwrap_or_default()).await {
