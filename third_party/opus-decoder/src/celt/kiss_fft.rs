@@ -115,46 +115,35 @@ impl KissFft {
 /// Returns: nothing; writes the forward transform to `output`.
 pub(crate) fn flat_fft_forward(input: &[f32], output: &mut [f32], n: usize) {
     assert!(input.len() >= 2 * n && output.len() >= 2 * n);
-    // psconnector patch: the twiddle factors were recomputed with sin_cos for every (k, j) pair of every
-    // call, which made this the most expensive part of audio decoding. They depend only on (k * j) mod n,
-    // so one table per size (cached per thread) gives the same DFT.
-    TWIDDLES.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let at = match cache.iter().position(|(size, _)| *size == n) {
+    // psconnector patch: this was a direct O(n²) DFT (in f64), most of the audio decoding time (~87 %).
+    // An FFT plan per size (cached per thread) gives the same transform in O(n log n).
+    PLANS.with(|plans| {
+        let mut plans = plans.borrow_mut();
+        let at = match plans.iter().position(|(size, _, _)| *size == n) {
             Some(at) => at,
             None => {
-                let table = (0..n)
-                    .map(|m| (-2.0 * core::f64::consts::PI * (m as f64) / (n as f64)).sin_cos())
-                    .collect();
-                cache.push((n, table));
-                cache.len() - 1
+                let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(n);
+                let scratch = vec![rustfft::num_complex::Complex32::new(0.0, 0.0); fft.get_inplace_scratch_len()];
+                plans.push((n, fft, scratch));
+                plans.len() - 1
             }
         };
-        let table = &cache[at].1;
-        for k in 0..n {
-            let mut sum_re = 0.0f64;
-            let mut sum_im = 0.0f64;
-            let mut m = 0;
-            for j in 0..n {
-                let (sin_a, cos_a) = table[m];
-                let re = input[2 * j] as f64;
-                let im = input[2 * j + 1] as f64;
-                sum_re += re * cos_a - im * sin_a;
-                sum_im += re * sin_a + im * cos_a;
-                m += k;
-                if m >= n {
-                    m -= n;
-                }
-            }
-            output[2 * k] = sum_re as f32;
-            output[2 * k + 1] = sum_im as f32;
+        let (_, fft, scratch) = &mut plans[at];
+        let mut buf: Vec<rustfft::num_complex::Complex32> =
+            input[..2 * n].chunks_exact(2).map(|c| rustfft::num_complex::Complex32::new(c[0], c[1])).collect();
+        fft.process_with_scratch(&mut buf, scratch);
+        for (k, c) in buf.iter().enumerate() {
+            output[2 * k] = c.re;
+            output[2 * k + 1] = c.im;
         }
     });
 }
 
+/// (size, plan, scratch) for the sizes seen so far (a handful per stream).
+type Plans = Vec<(usize, std::sync::Arc<dyn rustfft::Fft<f32>>, Vec<rustfft::num_complex::Complex32>)>;
+
 std::thread_local! {
-    /// (size, [(sin, cos) of -2πm/size]) for the sizes seen so far (a handful per stream).
-    static TWIDDLES: std::cell::RefCell<Vec<(usize, Vec<(f64, f64)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PLANS: std::cell::RefCell<Plans> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]

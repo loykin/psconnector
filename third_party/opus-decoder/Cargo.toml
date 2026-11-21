@@ -60,6 +60,9 @@ path = "tests/conformance_rfc.rs"
 name = "multistream"
 path = "tests/multistream.rs"
 
+[dependencies.rustfft]
+version = "6.2"
+
 [dependencies.thiserror]
 version = "2.0.18"
 
