@@ -67,6 +67,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
     // an address given on the command line is connected to as it is; otherwise the start screen finds the
     // console used last time by its id (its address may have changed) and connects to it
     let host = args.host;
+    if crate::ui::present_time::enabled() {
+        crate::ui::present_time::install();
+    }
     let options = eframe::NativeOptions {
         viewport: {
             let v = egui::ViewportBuilder::default().with_title("PsConnector").with_inner_size([1280.0, 760.0]);
@@ -74,6 +77,11 @@ pub(crate) fn run(args: Args) -> Result<()> {
                 Some(icon) => v.with_icon(icon),
                 None => v,
             }
+        },
+        wgpu_options: {
+            let mut w = eframe::egui_wgpu::WgpuConfiguration::default();
+            w.surface.desired_maximum_frame_latency = Some(frame_latency());
+            w
         },
         ..Default::default()
     };
@@ -127,6 +135,14 @@ pub(crate) fn run(args: Args) -> Result<()> {
         println!("closed");
     }
     result.map_err(|e| anyhow!("window error: {e}"))
+}
+
+/// Frames the swap chain may hold ahead of the display. eframe's default is 2; each one more is a refresh
+/// later on screen. Measured with PSCONNECTOR_MEASURE_PRESENT on a 60 Hz display (1080p60): decoded to on
+/// screen p50 37-41 ms with 2, 21-28 ms with 1, both at a steady 60 fps. Showing frames without vsync
+/// (Immediate) was worse on macOS: fewer frames shown and later. PSCONNECTOR_FRAME_LATENCY overrides it.
+pub(crate) fn frame_latency() -> u32 {
+    std::env::var("PSCONNECTOR_FRAME_LATENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
 }
 
 /// Set by Ctrl+C / SIGTERM: close the window and end the session cleanly.

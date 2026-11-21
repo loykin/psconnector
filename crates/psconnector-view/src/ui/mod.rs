@@ -2,6 +2,7 @@
 
 pub(crate) mod gallery;
 pub(crate) mod login_window;
+pub(crate) mod present_time;
 pub(crate) mod setup;
 pub(crate) mod theme;
 pub(crate) mod viewer;

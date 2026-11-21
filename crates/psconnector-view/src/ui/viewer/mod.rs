@@ -30,6 +30,10 @@ pub(crate) struct Viewer {
     pub(crate) preset_name: String,
     /// Time spent turning frames into the window texture, logged every 10 s
     pub(crate) upload: (u32, Duration, Option<Instant>),
+    /// Time from the decoder finishing a frame to this window drawing it, ms (since the last report)
+    pub(crate) draw_delay: Vec<f32>,
+    /// Video frames drawn so far (tags them for the present-time measurement)
+    pub(crate) drawn_seq: u64,
     /// A finished recording waiting for a name (Save / Discard in the bar)
     pub(crate) rec_save: Option<RecSave>,
 }
@@ -73,6 +77,8 @@ impl Viewer {
             picture_open: false,
             preset_name: String::new(),
             upload: (0, Duration::ZERO, None),
+            draw_delay: Vec::new(),
+            drawn_seq: 0,
             rec_save: None,
         }
     }
@@ -112,6 +118,8 @@ impl Viewer {
             && (picture_changed || !self.shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &f)))
         {
             let new_frame = !self.shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &f));
+            let age = f.decoded_at.elapsed();
+            let delay_ms = age.as_secs_f32() * 1000.0;
             let t0 = Instant::now();
             if let Some(gpu) = &self.gpu_video {
                 let (_, lut) = self.lut.as_ref().expect("lut");
@@ -131,6 +139,9 @@ impl Viewer {
             self.shown = Some(f);
             if new_frame {
                 self.fps.frame();
+                self.draw_delay.push(delay_ms);
+                self.drawn_seq += 1;
+                crate::ui::present_time::frame_drawn(self.drawn_seq, age);
             }
             let (n, total, since) = &mut self.upload;
             *n += 1;
@@ -150,6 +161,31 @@ impl Viewer {
                         "window: {} frames shown in 10 s, {:.1} ms each to adjust and upload",
                         *n,
                         total.as_secs_f64() * 1000.0 / f64::from((*n).max(1))
+                    );
+                }
+                if !self.draw_delay.is_empty() {
+                    let d = &mut self.draw_delay;
+                    d.sort_by(f32::total_cmp);
+                    let at = |p: usize| d[(d.len() * p / 100).min(d.len() - 1)];
+                    log::info!(
+                        "window: decoded to drawn p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms (then up to {} frame(s) queued for the display)",
+                        at(50),
+                        at(95),
+                        d[d.len() - 1],
+                        crate::app::frame_latency()
+                    );
+                    d.clear();
+                }
+                let mut shown = crate::ui::present_time::take();
+                if !shown.is_empty() {
+                    shown.sort_by(f32::total_cmp);
+                    let at = |p: usize| shown[(shown.len() * p / 100).min(shown.len() - 1)];
+                    log::info!(
+                        "window: decoded to on screen p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} frames)",
+                        at(50),
+                        at(95),
+                        shown[shown.len() - 1],
+                        shown.len()
                     );
                 }
                 self.upload = (0, Duration::ZERO, Some(Instant::now()));
