@@ -16,8 +16,9 @@ mod report;
 mod touch;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use psconnector::{Client, PadFeedback};
 
@@ -35,54 +36,146 @@ enum Link {
 /// connected (haptics play differently over USB).
 #[derive(Default)]
 struct OutputState {
-    state: Mutex<(Output, bool)>,
+    state: Mutex<Wanted>,
     link: AtomicU8,
+    bt_detailed: AtomicBool,
     /// Haptic samples waiting to go out over Bluetooth (signed 8-bit, stereo interleaved, 3000 Hz)
     bt_haptics: Mutex<HapticQueue>,
+    /// wakes the writer thread: something to write
+    work: (Mutex<bool>, Condvar),
+}
+
+/// What the console wants the pad to show, and what the pad was last told.
+#[derive(Default)]
+struct Wanted {
+    /// (its rumble is made from the fields below when it is written)
+    now: Output,
+    written: Output,
+    /// The console's own rumble
+    rumble: (u8, u8),
+    /// Strength of the haptics waveform now, and the strongest since the last report: a report that could
+    /// only go out after a short effect still has it
+    strength: u8,
+    peak: u8,
+    /// The actuators stay motors, even at rest: the waveform does not go to the pad
+    motors: bool,
+}
+
+/// How the console's haptics play over Bluetooth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BtVibration {
+    /// As rumble that follows the waveform's strength, in the report that has the trigger effects. Reports
+    /// can be as slow as one every 15 ms (macOS with a few Bluetooth input devices) and it still keeps up.
+    #[default]
+    Simple,
+    /// The waveform itself, in reports of its own: it needs 94 a second, or parts of it are lost.
+    Detailed,
+}
+
+impl BtVibration {
+    const KEY: &str = "bt_vibration";
+
+    fn saved() -> Self {
+        match psconnector_protocol::settings::get(Self::KEY).as_ref().and_then(|v| v.as_str()) {
+            Some("detailed") => Self::Detailed,
+            _ => Self::Simple,
+        }
+    }
+
+    fn save(self) {
+        let name = match self {
+            Self::Simple => "simple",
+            Self::Detailed => "detailed",
+        };
+        psconnector_protocol::settings::set(Self::KEY, name.into());
+    }
 }
 
 /// Bluetooth haptics: filled by the haptics thread, emptied a report (32 frames) at a time by the device
-/// thread every 10.67 ms. Playback starts once PREFILL is in (so network jitter does not make it stutter)
-/// and a queue that grew past MAX drops its oldest samples back to PREFILL (so it does not lag behind).
+/// thread every 10.67 ms. Playback starts once PREFILL is in (so network jitter does not make it stutter),
+/// or when samples have waited PREFILL_TIME (an effect shorter than that has nothing more coming), and a
+/// queue that grew past MAX drops its oldest samples back to PREFILL (so it does not lag behind).
 #[derive(Default)]
 struct HapticQueue {
     samples: VecDeque<i8>,
     playing: bool,
+    /// when the first sample waiting to be played came in
+    waiting_since: Option<Instant>,
+    stats: HapticStats,
+}
+
+/// Since the last report in the log.
+#[derive(Default)]
+struct HapticStats {
+    /// samples taken in, and those dropped because the queue was too long
+    samples: usize,
+    dropped: usize,
+    /// playback starts with the prefill in, and starts because a short effect had waited long enough
+    starts: u32,
+    short_starts: u32,
+    /// silent blocks, which need no report
+    silent: u32,
+}
+
+/// One report's worth (10.67 ms) of haptics.
+enum Block {
+    Loud([i8; report::HAPTIC_FRAMES * 2]),
+    /// Nothing to feel: takes its time, but no report (macOS writes only about 32 of the 94 reports a
+    /// second this stream would need over Bluetooth, so none is spent on silence).
+    Silent,
 }
 
 impl HapticQueue {
     /// 32 ms and 96 ms of stereo samples at 3000 Hz (chiaki-ng's values).
     const PREFILL: usize = 2 * 96;
     const MAX: usize = 2 * 288;
+    const PREFILL_TIME: Duration = Duration::from_millis(32);
 
-    fn push(&mut self, pcm: &[i16]) {
+    fn push(&mut self, pcm: &[i16], now: Instant) {
+        self.stats.samples += pcm.len();
+        if !pcm.is_empty() {
+            self.waiting_since.get_or_insert(now);
+        }
         // 16-bit to signed 8-bit as chiaki-ng does it (dividing, so negatives round towards zero)
         self.samples.extend(pcm.iter().map(|&s| (i32::from(s) / 256).clamp(-128, 127) as i8));
         if self.samples.len() > Self::MAX {
             let excess = self.samples.len() - Self::PREFILL;
             self.samples.drain(..excess);
+            self.stats.dropped += excess;
         }
     }
 
     /// The next report's frames, or None while filling up (or when there is nothing to play).
-    fn take(&mut self) -> Option<[i8; report::HAPTIC_FRAMES * 2]> {
+    fn take(&mut self, now: Instant) -> Option<Block> {
         let block = report::HAPTIC_FRAMES * 2;
+        if self.samples.is_empty() {
+            self.playing = false;
+            self.waiting_since = None;
+            return None;
+        }
         if !self.playing {
-            if self.samples.len() < Self::PREFILL {
+            let full = self.samples.len() >= Self::PREFILL;
+            let waited = self.waiting_since.is_some_and(|t| now.duration_since(t) >= Self::PREFILL_TIME);
+            if !full && !waited {
                 return None;
             }
             self.playing = true;
-        }
-        if self.samples.is_empty() {
-            self.playing = false;
-            return None;
+            if full {
+                self.stats.starts += 1;
+            } else {
+                self.stats.short_starts += 1;
+            }
         }
         // a partial last block is padded with silence
         let mut out = [0i8; report::HAPTIC_FRAMES * 2];
         for (slot, s) in out.iter_mut().zip(self.samples.drain(..block.min(self.samples.len()))) {
             *slot = s;
         }
-        Some(out)
+        if out.iter().all(|&s| s == 0) {
+            self.stats.silent += 1;
+            return Some(Block::Silent);
+        }
+        Some(Block::Loud(out))
     }
 }
 
@@ -99,11 +192,19 @@ impl OutputState {
         }
     }
 
+    fn bt_vibration(&self) -> BtVibration {
+        if self.bt_detailed.load(Ordering::Relaxed) { BtVibration::Detailed } else { BtVibration::Simple }
+    }
+
+    fn set_bt_vibration(&self, v: BtVibration) {
+        self.bt_detailed.store(v == BtVibration::Detailed, Ordering::Relaxed);
+    }
+
     /// Takes in one message from the console; returns whether it changed what the pad shows.
     fn apply(&self, f: &PadFeedback) -> bool {
         let mut st = self.state.lock().unwrap();
-        let before = st.0.clone();
-        let o = &mut st.0;
+        let before = (st.now.clone(), st.rumble);
+        let o = &mut st.now;
         match f {
             PadFeedback::TriggerEffects { left_mode, right_mode, left, right } => {
                 let mut l = [0u8; 11];
@@ -113,50 +214,111 @@ impl OutputState {
                 r[1..].copy_from_slice(right);
                 o.triggers = Some([l, r]);
             }
-            PadFeedback::PadInfo { player, light_bar, .. } => {
+            PadFeedback::PadInfo { player, light_bar, haptic_intensity, trigger_intensity, .. } => {
                 o.light_bar = Some(*light_bar);
                 o.player = Some(*player);
+                let power = report::power_level(*haptic_intensity, *trigger_intensity);
+                if o.power.replace(power) != Some(power) {
+                    log::info!(
+                        "pad strength set on the console: vibration {haptic_intensity}, triggers {trigger_intensity} \
+                         (0 off, 1 strong, 2 medium, 3 weak)"
+                    );
+                }
             }
-            PadFeedback::Rumble { left, right } => o.rumble = Some((*left, *right)),
+            PadFeedback::Rumble { left, right } => st.rumble = (*left, *right),
         }
-        let changed = st.0 != before;
-        st.1 |= changed;
+        let changed = (&st.now, st.rumble) != (&before.0, before.1);
+        drop(st);
+        if changed {
+            self.wake();
+        }
         changed
+    }
+
+    fn wake(&self) {
+        *self.work.0.lock().unwrap() = true;
+        self.work.1.notify_one();
+    }
+
+    /// Waits until there may be something to write, at most `timeout`.
+    fn wait(&self, timeout: Duration) {
+        let guard = self.work.0.lock().unwrap();
+        let (mut ready, _) = self.work.1.wait_timeout_while(guard, timeout, |ready| !*ready).unwrap();
+        *ready = false;
     }
 
     /// Triggers and motors off, LEDs back to the pad.
     fn reset(&self) {
         let mut st = self.state.lock().unwrap();
         let off = [report::TRIGGER_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        st.0 = Output { triggers: Some([off, off]), light_bar: None, player: None, rumble: Some((0, 0)) };
-        st.1 = true;
+        st.now = Output { triggers: Some([off, off]), ..Output::default() };
+        (st.rumble, st.strength, st.peak) = ((0, 0), 0, 0);
+        drop(st);
+        self.wake();
     }
 
     fn push_bt_haptics(&self, pcm: &[i16]) {
-        self.bt_haptics.lock().unwrap().push(pcm);
+        self.bt_haptics.lock().unwrap().push(pcm, Instant::now());
+        self.wake();
     }
 
-    fn take_bt_haptics(&self) -> Option<[i8; report::HAPTIC_FRAMES * 2]> {
-        self.bt_haptics.lock().unwrap().take()
+    fn take_bt_haptics(&self) -> Option<Block> {
+        self.bt_haptics.lock().unwrap().take(Instant::now())
+    }
+
+    fn take_haptic_stats(&self) -> HapticStats {
+        std::mem::take(&mut self.bt_haptics.lock().unwrap().stats)
     }
 
     fn clear_bt_haptics(&self) {
         *self.bt_haptics.lock().unwrap() = HapticQueue::default();
     }
 
-    /// Leaves the actuators to the haptics audio: a report that sets the motors (even to 0) puts them in
-    /// rumble mode, which mutes haptics played on the pad's audio device.
-    fn release_rumble(&self) {
+    /// The haptics waveform's strength, felt as rumble (on top of the console's own).
+    fn set_strength(&self, strength: u8) {
         let mut st = self.state.lock().unwrap();
-        if st.0.rumble.take().is_some() {
-            st.1 = true;
-        }
+        st.strength = strength;
+        st.peak = st.peak.max(strength);
+        drop(st);
+        self.wake();
     }
 
-    /// The output to write, if it changed.
+    /// No rumble from the waveform; `motors`: the actuators are motors from now on, else the waveform has
+    /// them whenever the console's own rumble is off.
+    fn release_rumble(&self, motors: bool) {
+        let mut st = self.state.lock().unwrap();
+        (st.motors, st.strength, st.peak) = (motors, 0, 0);
+        drop(st);
+        self.wake();
+    }
+
+    /// A pad that was just opened knows nothing: everything goes out again.
+    fn resend(&self) {
+        self.state.lock().unwrap().written = Output::default();
+    }
+
+    /// What to write, if anything changed: only the parts that did (writing an unchanged trigger effect
+    /// starts it over), and the motors while they are used (see [`Output::rumble`]).
     fn take(&self) -> Option<Output> {
         let mut st = self.state.lock().unwrap();
-        std::mem::take(&mut st.1).then(|| st.0.clone())
+        let rumble = (st.rumble.0.max(st.peak), st.rumble.1.max(st.peak));
+        st.now.rumble = (st.motors || rumble != (0, 0)).then_some(rumble);
+        st.peak = st.strength;
+        if st.now == st.written {
+            return None;
+        }
+        let (now, old) = (&st.now, &st.written);
+        let changed = Output {
+            triggers: now.triggers.filter(|_| now.triggers != old.triggers),
+            light_bar: now.light_bar.filter(|_| now.light_bar != old.light_bar),
+            player: now.player.filter(|_| now.player != old.player),
+            rumble: now.rumble,
+            // in every report: it says nothing new to the pad, and leaves no report without anything in it
+            // (the one that stops the motors)
+            power: now.power,
+        };
+        st.written = st.now.clone();
+        Some(changed)
     }
 }
 
@@ -173,6 +335,7 @@ impl DualSense {
         recorder: Arc<crate::macros::record::Recorder>,
     ) -> Arc<Self> {
         let out = Arc::new(OutputState::default());
+        out.set_bt_vibration(BtVibration::saved());
         device::spawn(client, recorder, out.clone());
         Arc::new(Self { out })
     }
@@ -189,6 +352,15 @@ impl super::PadOutput for DualSense {
 
     fn reset(&self) {
         self.out.reset();
+    }
+
+    fn bt_vibration(&self) -> Option<BtVibration> {
+        (self.out.link() == Link::Bluetooth).then(|| self.out.bt_vibration())
+    }
+
+    fn set_bt_vibration(&self, v: BtVibration) {
+        self.out.set_bt_vibration(v);
+        v.save();
     }
 }
 
@@ -215,30 +387,101 @@ mod tests {
     #[test]
     fn bluetooth_haptics_wait_for_the_prefill_then_play_a_report_at_a_time() {
         let mut q = HapticQueue::default();
-        q.push(&[256; 2 * 60]); // 60 frames: under the 96-frame prefill
-        assert!(q.take().is_none());
-        q.push(&[-512; 2 * 40]);
-        let first = q.take().unwrap();
+        let t = Instant::now();
+        q.push(&[256; 2 * 60], t); // 60 frames: under the 96-frame prefill
+        assert!(q.take(t).is_none());
+        q.push(&[-512; 2 * 40], t);
+        let take = |q: &mut HapticQueue| loud(q.take(t));
+        let first = take(&mut q).unwrap();
         assert_eq!((first[0], first[63]), (1, 1));
-        let second = q.take().unwrap();
+        let second = take(&mut q).unwrap();
         assert_eq!((second[55], second[56]), (1, -2), "the second push follows the first");
-        assert_eq!(q.take().unwrap()[63], -2);
-        let last = q.take().unwrap();
+        assert_eq!(take(&mut q).unwrap()[63], -2);
+        let last = take(&mut q).unwrap();
         assert_eq!((last[7], last[8]), (-2, 0), "a partial last block is padded with silence");
-        assert!(q.take().is_none(), "empty: stops until the prefill is in again");
-        q.push(&[0; 2 * 500]);
+        assert!(q.take(t).is_none(), "empty: stops until the prefill is in again");
+        q.push(&[0; 2 * 500], t);
         assert_eq!(q.samples.len(), HapticQueue::PREFILL, "too far behind: back to the prefill");
     }
 
+    fn loud(b: Option<Block>) -> Option<[i8; report::HAPTIC_FRAMES * 2]> {
+        match b {
+            Some(Block::Loud(b)) => Some(b),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn releasing_rumble_leaves_the_motors_out_of_the_report() {
+    fn silence_takes_its_time_but_no_report() {
+        let mut q = HapticQueue::default();
+        let t = Instant::now();
+        q.push(&[200; 2 * 64], t); // under one step of the pad's 8 bits: nothing to feel
+        q.push(&[2560; 2 * 32], t);
+        assert!(matches!(q.take(t), Some(Block::Silent)));
+        assert!(matches!(q.take(t), Some(Block::Silent)));
+        assert_eq!(loud(q.take(t)).map(|b| b[0]), Some(10), "in its place after the silence");
+        assert_eq!(q.stats.silent, 2);
+    }
+
+    #[test]
+    fn an_effect_shorter_than_the_prefill_still_plays() {
+        let mut q = HapticQueue::default();
+        let t = Instant::now();
+        q.push(&[256; 2 * 30], t); // 10 ms, and nothing after it
+        assert!(q.take(t + Duration::from_millis(20)).is_none(), "more may still come");
+        let block = loud(q.take(t + HapticQueue::PREFILL_TIME)).expect("plays once it has waited");
+        assert_eq!((block[59], block[60]), (1, 0));
+        assert!(q.take(t + Duration::from_millis(60)).is_none());
+        // the next one waits from its own arrival
+        let later = t + Duration::from_secs(1);
+        q.push(&[256; 2 * 30], later);
+        assert!(q.take(later + Duration::from_millis(5)).is_none());
+        assert!(q.take(later + HapticQueue::PREFILL_TIME).is_some());
+    }
+
+    #[test]
+    fn only_the_changed_parts_are_written_but_running_motors_always() {
         let out = OutputState::default();
+        let effect = |m| PadFeedback::TriggerEffects { left_mode: m, right_mode: 5, left: [1; 10], right: [0; 10] };
+        out.apply(&effect(0x21));
+        assert!(out.take().unwrap().triggers.is_some());
+        out.apply(&PadFeedback::Rumble { left: 9, right: 0 });
+        let o = out.take().unwrap();
+        assert_eq!((o.triggers, o.rumble), (None, Some((9, 0))), "the trigger effect is not started over");
+        out.apply(&effect(0x26));
+        let o = out.take().unwrap();
+        assert!(o.triggers.is_some());
+        assert_eq!(o.rumble, Some((9, 0)), "a trigger change does not stop the motors");
         out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
-        out.take();
-        out.release_rumble();
-        assert_eq!(out.take().map(|o| o.rumble), Some(None), "written again, without motors");
-        out.release_rumble();
-        assert!(out.take().is_none(), "nothing left to change");
+        assert_eq!(out.take().map(|o| o.rumble), Some(None), "motors stop, haptics get the actuators back");
+        assert!(out.take().is_none());
+        out.resend();
+        assert!(out.take().unwrap().triggers.is_some(), "a pad opened again gets the effect");
+    }
+
+    #[test]
+    fn waveform_strength_rumbles_along_with_the_triggers() {
+        let out = OutputState::default();
+        out.release_rumble(true);
+        assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "the motors take over, at rest");
+        let effect = PadFeedback::TriggerEffects { left_mode: 0x21, right_mode: 5, left: [1; 10], right: [0; 10] };
+        out.set_strength(40);
+        out.apply(&effect);
+        let o = out.take().unwrap();
+        assert_eq!((o.triggers.is_some(), o.rumble), (true, Some((40, 40))), "in one report");
+        // a short effect between two reports
+        out.set_strength(200);
+        out.set_strength(0);
+        assert_eq!(out.take().unwrap().rumble, Some((200, 200)), "still felt");
+        assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "then over");
+        assert!(out.take().is_none());
+        // the console's own rumble, whichever is stronger
+        out.apply(&PadFeedback::Rumble { left: 90, right: 10 });
+        out.set_strength(50);
+        assert_eq!(out.take().unwrap().rumble, Some((90, 50)));
+        out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
+        out.release_rumble(false);
+        assert_eq!(out.take().unwrap().rumble, None, "back to the waveform");
     }
 
     #[test]
@@ -246,7 +489,7 @@ mod tests {
         let out = OutputState::default();
         out.reset();
         let o = out.take().unwrap();
-        assert_eq!(o.rumble, Some((0, 0)));
+        assert_eq!(o.rumble, None);
         assert_eq!(o.triggers.map(|[l, r]| (l[0], r[0])), Some((report::TRIGGER_OFF, report::TRIGGER_OFF)));
         assert_eq!(o.light_bar, None, "the light bar goes back to the pad");
     }

@@ -2,25 +2,33 @@
 //!
 //! A DualSense on USB is also a 4-channel audio device whose channels 3 and 4 drive its haptic actuators,
 //! so the waveform plays there as it would on the console (resampled to 48 kHz; what chiaki-ng does).
-//! Over Bluetooth the same waveform goes to the pad in its haptics report (0x32, written by the device
-//! thread). Only without either (no pad) does its strength turn into rumble.
+//! Over Bluetooth its strength becomes rumble (in the report with the trigger effects), or the waveform goes
+//! to the pad in its haptics report (0x32, written by the device thread): see [`BtVibration`].
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::{BtVibration, Link, OutputState};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
-use psconnector::PadFeedback;
-
-use super::{Link, OutputState};
 
 const IN_RATE: u32 = 3000;
 const OUT_RATE: u32 = 48_000;
 const STEP: usize = (OUT_RATE / IN_RATE) as usize;
-/// More than this waiting (60 ms) means the device fell behind: keep only the newest half.
-const MAX_QUEUED: usize = OUT_RATE as usize * 60 / 1000;
+/// More than this waiting (120 ms) means the device fell behind: keep only the newest half.
+const MAX_QUEUED: usize = MS * 120;
+/// Output frames in a millisecond.
+const MS: usize = OUT_RATE as usize / 1000;
+/// An effect starts this long after its first chunk came, however much has come by then: chunks come in
+/// bursts, and this is how late the next burst may be without cutting a hole into the effect. It grows by
+/// DELAY_STEP for each hole, up to DELAY_MAX.
+const DELAY: usize = MS * 20;
+const DELAY_STEP: usize = MS * 10;
+const DELAY_MAX: usize = MS * 60;
+/// More within this time after an effect ran dry: it was the same effect.
+const SAME_EFFECT: usize = MS * 60;
 /// Below this average strength (of 2 × |sample|) the motors stay still (chiaki-ng's threshold).
 const RUMBLE_MIN: u32 = 100;
 /// No haptics for this long: motors off.
@@ -31,60 +39,94 @@ const QUIET: Duration = Duration::from_millis(60);
 const RETRY: Duration = Duration::from_secs(1);
 
 /// Plays one session's haptics until its sender goes away: on the pad's audio device while the pad is on
-/// USB, else as rumble through the output report. Follows the pad being plugged in, unplugged or moved
+/// USB, over Bluetooth as [`BtVibration`] says, else as rumble through the output report. Follows the pad being plugged in, unplugged or moved
 /// between USB and Bluetooth during the session.
 pub(super) fn run(rx: Receiver<Vec<i16>>, out: &OutputState) {
     let mut audio: Option<(cpal::Stream, Queue)> = None;
     let mut upsampler = Upsampler::default();
     let (mut link, mut tried) = (None, None::<Instant>);
+    // rumble from the waveform, for the log: chunks, those with rumble, and the strongest
+    let (mut chunks, mut felt, mut strongest) = (0u32, 0u32, 0u8);
+    // over USB, for the log: samples that came, and the strongest sample in them
+    let (mut samples, mut peak, mut since) = (0usize, 0u16, Instant::now());
     loop {
         let chunk = match rx.recv_timeout(QUIET) {
             Ok(c) => Some(c),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        let now = out.link();
-        if link != Some(now) {
-            link = Some(now);
+        let (now, simple) = (out.link(), out.bt_vibration() == BtVibration::Simple);
+        if link != Some((now, simple)) {
+            link = Some((now, simple));
             tried = None;
             if audio.take().is_some() {
                 log::info!("haptics: pad no longer on USB");
             }
             out.clear_bt_haptics();
+            // rumble made from the waveform meanwhile ends; the console's own rumble still comes through
+            out.release_rumble(now == Link::Bluetooth && simple);
             if now == Link::Bluetooth {
-                log::info!("haptics: sending the waveform over Bluetooth");
+                log::info!("haptics: over Bluetooth as {}", if simple { "rumble" } else { "the waveform" });
             }
         }
         if audio.is_none() && now == Link::Usb && tried.is_none_or(|t| t.elapsed() >= RETRY) {
             tried = Some(Instant::now());
             if let Some((stream, queue, name)) = open_pad_audio() {
                 log::info!("haptics: playing on {name}");
-                out.release_rumble();
+                out.release_rumble(false);
                 upsampler = Upsampler::default();
                 audio = Some((stream, queue));
             }
         }
-        match (&audio, now, chunk) {
-            (Some((_, queue)), _, Some(chunk)) => upsampler.push(&chunk, queue),
+        let waveform = now == Link::Bluetooth && !simple;
+        match (&audio, waveform, chunk) {
+            (Some((_, queue)), _, Some(chunk)) => {
+                samples += chunk.len();
+                peak = chunk.iter().map(|s| s.unsigned_abs()).fold(peak, u16::max);
+                upsampler.push(&chunk, queue);
+            }
             (Some(_), _, None) => {}
             // Bluetooth: the waveform goes in the pad's haptics report (written by the device thread)
-            (None, Link::Bluetooth, Some(chunk)) => {
-                out.release_rumble();
-                out.push_bt_haptics(&chunk);
-            }
-            (None, Link::Bluetooth, None) => {}
-            // no pad, or USB before its audio device shows up: rumble from the waveform's strength
-            (None, _, Some(chunk)) => {
+            (None, true, Some(chunk)) => out.push_bt_haptics(&chunk),
+            (None, true, None) => {}
+            // rumble from the waveform's strength: simple over Bluetooth, or USB before its audio device
+            // shows up
+            (None, false, Some(chunk)) => {
                 let m = motor_strength(&chunk);
-                out.apply(&PadFeedback::Rumble { left: m, right: m });
+                (chunks, felt, strongest) = (chunks + 1, felt + u32::from(m > 0), strongest.max(m));
+                out.set_strength(m);
             }
-            (None, _, None) => {
-                out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
+            (None, false, None) => out.set_strength(0),
+        }
+        if since.elapsed() >= Duration::from_secs(10) {
+            if felt > 0 {
+                log::info!(
+                    "haptics as rumble in {:.0} s: {chunks} chunks, {felt} with rumble, strongest {strongest} of 255",
+                    since.elapsed().as_secs_f64()
+                );
             }
+            (chunks, felt, strongest) = (0, 0, 0);
+            if let Some((_, queue)) = &audio
+                && samples > 0
+            {
+                let mut q = queue.lock().unwrap();
+                log::info!(
+                    "haptics over USB in 10 s: {:.1} s received, strongest sample {:.0}% of full scale, {} holes, \
+                     {} ms dropped, {} starts, {} ms delay",
+                    samples as f64 / f64::from(2 * IN_RATE),
+                    f64::from(peak) / 327.68,
+                    q.holes,
+                    q.dropped * 1000 / OUT_RATE as usize,
+                    q.starts,
+                    q.delay / MS,
+                );
+                (q.holes, q.dropped, q.starts) = (0, 0, 0);
+            }
+            (samples, peak, since) = (0, 0, Instant::now());
         }
     }
     out.clear_bt_haptics();
-    out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
+    out.release_rumble(false);
 }
 
 /// 3 kHz stereo to 48 kHz, linear between samples, carried across chunks.
@@ -95,7 +137,7 @@ struct Upsampler {
 
 impl Upsampler {
     /// Appends one chunk to the device's queue; a queue that fell behind keeps only its newest half.
-    fn push(&mut self, chunk: &[i16], queue: &Mutex<VecDeque<[f32; 2]>>) {
+    fn push(&mut self, chunk: &[i16], queue: &Mutex<Playback>) {
         let mut out = Vec::with_capacity(chunk.len() / 2 * STEP);
         for s in chunk.as_chunks::<2>().0 {
             let next = [f32::from(s[0]) / 32768.0, f32::from(s[1]) / 32768.0];
@@ -105,12 +147,7 @@ impl Upsampler {
             }
             self.prev = next;
         }
-        let mut q = queue.lock().unwrap();
-        q.extend(out);
-        if q.len() > MAX_QUEUED {
-            let excess = q.len() - MAX_QUEUED / 2;
-            q.drain(..excess);
-        }
+        queue.lock().unwrap().push(out);
     }
 }
 
@@ -127,7 +164,80 @@ fn motor_strength(chunk: &[i16]) -> u8 {
     (strength.min(65535) / 256) as u8
 }
 
-type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
+type Queue = Arc<Mutex<Playback>>;
+
+/// What the pad's audio device plays next.
+struct Playback {
+    frames: VecDeque<[f32; 2]>,
+    playing: bool,
+    /// how long effects wait before they start, and output frames since the waiting one's first chunk came
+    delay: usize,
+    waited: usize,
+    /// for the log: times an effect ran dry in the middle (more came within 60 ms), frames dropped for being
+    /// late, times playback started
+    holes: u32,
+    dropped: usize,
+    starts: u32,
+    /// output frames since playback ran dry while not at rest
+    dry: Option<usize>,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            frames: VecDeque::new(),
+            playing: false,
+            delay: DELAY,
+            waited: 0,
+            holes: 0,
+            dropped: 0,
+            starts: 0,
+            dry: None,
+        }
+    }
+}
+
+impl Playback {
+    fn push(&mut self, frames: Vec<[f32; 2]>) {
+        // ran dry at a sample that was not rest, and more followed soon: a hole in an effect
+        if self.dry.take().is_some_and(|d| d < SAME_EFFECT) {
+            self.holes += 1;
+            self.delay = (self.delay + DELAY_STEP).min(DELAY_MAX);
+        }
+        if self.frames.is_empty() {
+            self.waited = 0;
+        }
+        self.frames.extend(frames);
+        if self.frames.len() > MAX_QUEUED {
+            let excess = self.frames.len() - MAX_QUEUED / 2;
+            self.frames.drain(..excess);
+            self.dropped += excess;
+        }
+    }
+
+    /// The next output frame (silence while waiting for more).
+    fn next(&mut self, last: &mut [f32; 2]) -> [f32; 2] {
+        self.waited += 1;
+        if !self.playing && !self.frames.is_empty() && self.waited > self.delay {
+            self.playing = true;
+            self.starts += 1;
+        }
+        let next = if self.playing { self.frames.pop_front() } else { None };
+        match next {
+            Some(f) => *last = f,
+            None => {
+                if std::mem::take(&mut self.playing) {
+                    self.dry = last.iter().any(|v| v.abs() > 0.01).then_some(0);
+                }
+                if let Some(d) = &mut self.dry {
+                    *d += 1;
+                }
+                *last = [0.0; 2];
+            }
+        }
+        *last
+    }
+}
 
 /// The DualSense's own audio output (4 channels at 48 kHz), playing from the returned queue.
 fn open_pad_audio() -> Option<(cpal::Stream, Queue, String)> {
@@ -145,7 +255,7 @@ fn open_pad_audio() -> Option<(cpal::Stream, Queue, String)> {
         .find(|c| c.channels() >= 4 && c.min_sample_rate() <= OUT_RATE && c.max_sample_rate() >= OUT_RATE)?
         .with_sample_rate(OUT_RATE);
     let config = supported.config();
-    let queue: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let queue = Queue::default();
     let stream = match supported.sample_format() {
         SampleFormat::F32 => build::<f32>(&device, &config, queue.clone()),
         SampleFormat::I16 => build::<i16>(&device, &config, queue.clone()),
@@ -175,12 +285,13 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let channels = usize::from(config.channels);
+    let mut last = [0.0; 2];
     device.build_output_stream(
         *config,
         move |data: &mut [T], _| {
             let mut q = queue.lock().unwrap();
             for frame in data.chunks_mut(channels) {
-                let [l, r] = q.pop_front().unwrap_or([0.0; 2]);
+                let [l, r] = q.next(&mut last);
                 for (i, slot) in frame.iter_mut().enumerate() {
                     *slot = T::from_sample(match i {
                         2 => l,
@@ -212,14 +323,39 @@ mod tests {
 
     #[test]
     fn upsampling_fills_sixteen_output_frames_per_input_frame() {
-        let q = Mutex::new(VecDeque::new());
+        let q = Mutex::new(Playback::default());
         let mut up = Upsampler::default();
         up.push(&[16384, -16384, 16384, -16384], &q);
-        let q = q.into_inner().unwrap();
+        let q = q.into_inner().unwrap().frames;
         assert_eq!(q.len(), 32);
         assert_eq!(q[STEP - 1], [0.5, -0.5], "reaches the first sample at the end of its step");
         assert_eq!(q[0], [0.5 / 16.0, -0.5 / 16.0], "ramps from silence");
         assert_eq!(q[31], [0.5, -0.5]);
+    }
+
+    #[test]
+    fn usb_playback_bridges_late_chunks_and_plays_short_effects() {
+        let chunk = || vec![[0.5, 0.5]; 480]; // 10 ms
+        let mut play = Playback::default();
+        let mut last = [0.0; 2];
+        play.push(chunk());
+        play.push(chunk());
+        // a burst of two chunks, and the next one 29 ms later
+        let sounding =
+            |play: &mut Playback, n: usize, last: &mut [f32; 2]| (0..n).filter(|_| play.next(last) != [0.0; 2]).count();
+        assert_eq!(sounding(&mut play, DELAY, &mut last), 0, "waits although 20 ms are in");
+        assert_eq!(sounding(&mut play, 9 * MS, &mut last), 9 * MS);
+        play.push(chunk());
+        play.push(chunk());
+        assert_eq!(sounding(&mut play, 31 * MS, &mut last), 31 * MS, "no hole");
+        // a single chunk with nothing after it
+        sounding(&mut play, OUT_RATE as usize, &mut last);
+        play.push(chunk());
+        assert_eq!(sounding(&mut play, 2 * DELAY, &mut last), 480, "a short effect plays in full");
+        assert_eq!((play.starts, play.holes, play.delay), (2, 0, DELAY));
+        // ran dry in the middle of an effect: counted, and the next effects wait longer
+        play.push(chunk());
+        assert_eq!((play.holes, play.delay), (1, DELAY + DELAY_STEP));
     }
 
     #[test]
@@ -230,6 +366,6 @@ mod tests {
         drop(tx);
         run(rx, &out);
         // the strong chunk became rumble, then the end of the stream turned it off
-        assert_eq!(out.take().and_then(|o| o.rumble), Some((0, 0)));
+        assert!(out.take().is_none(), "off again, which is what the pad was last told");
     }
 }

@@ -16,22 +16,76 @@ pub(super) struct Output {
     pub(super) triggers: Option<[[u8; 11]; 2]>,
     pub(super) light_bar: Option<[u8; 3]>,
     pub(super) player: Option<u8>,
-    /// heavy (left) and light (right) motor, 0-255
+    /// Heavy (left) and light (right) motor, 0-255, for a pad whose actuators play the part of motors. While
+    /// they do, every report must say so: one without gives the actuators back to the haptics waveform (as
+    /// SDL does it).
     pub(super) rumble: Option<(u8, u8)>,
+    /// how much the pad weakens its triggers (high nibble) and vibration (low nibble): see [`power_level`]
+    pub(super) power: Option<u8>,
+}
+
+/// The console's vibration and trigger strength settings (0 off, 1 strong, 2 medium, 3 weak) as the pad's
+/// power reduction byte (values as chiaki-ng uses them).
+pub(super) fn power_level(haptics: u8, triggers: u8) -> u8 {
+    let vibration = match haptics {
+        0 => 0x0F,
+        2 => 0x02,
+        3 => 0x03,
+        _ => 0x00,
+    };
+    let trigger = match triggers {
+        0 => 0xF0,
+        2 => 0x60,
+        3 => 0x90,
+        _ => 0x00,
+    };
+    vibration | trigger
+}
+
+/// How to write to the pad that is connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Wire {
+    pub(super) bluetooth: bool,
+    /// The newer way to ask for motors (firmware 2.21 on, and the Edge; see [`has_vibration_v2`])
+    pub(super) vibration_v2: bool,
+}
+
+/// Feature report with the pad's firmware versions, and its length.
+pub(super) const FIRMWARE_REPORT: (u8, usize) = (0x20, 64);
+
+/// The firmware's update version from the pad's firmware report (major.minor in the high and low byte).
+pub(super) fn firmware_version(feature: &[u8]) -> Option<u16> {
+    let v = feature.get(44..46)?;
+    Some(u16::from_le_bytes([v[0], v[1]])).filter(|&v| v != 0)
+}
+
+/// Whether the pad takes motors the newer way (as hid-playstation decides it). A pad that did not tell its
+/// version is taken to be up to date (as SDL does).
+pub(super) fn has_vibration_v2(edge: bool, firmware: Option<u16>) -> bool {
+    edge || firmware.is_none_or(|v| v >= 0x0215)
 }
 
 /// The 47 bytes USB and Bluetooth output reports share.
-fn common(o: &Output) -> [u8; 47] {
+fn common(vibration_v2: bool, o: &Output) -> [u8; 47] {
     let mut c = [0u8; 47];
     if let Some((left, right)) = o.rumble {
-        // compatible vibration (0x01) and haptics select (0x02): the motors as a DualShock 4's
-        c[0] |= 0x03;
+        // haptics select (the actuators as motors, not the waveform), and which kind of motors
+        c[0] |= 0x02;
+        if vibration_v2 {
+            c[38] |= 0x04;
+        } else {
+            c[0] |= 0x01;
+        }
         (c[2], c[3]) = (right, left);
     }
     if let Some([left, right]) = o.triggers {
         c[0] |= 0x04 | 0x08;
         c[10..21].copy_from_slice(&right);
         c[21..32].copy_from_slice(&left);
+    }
+    if let Some(p) = o.power {
+        c[1] |= 0x40;
+        c[36] = p;
     }
     if let Some(rgb) = o.light_bar {
         c[1] |= 0x04;
@@ -44,9 +98,9 @@ fn common(o: &Output) -> [u8; 47] {
     c
 }
 
-/// The output report for a pad on USB or (`bluetooth`) Bluetooth; `seq` counts Bluetooth reports.
-pub(super) fn report(bluetooth: bool, seq: u8, o: &Output) -> Vec<u8> {
-    wrap(bluetooth, seq, common(o))
+/// The output report for the pad; `seq` counts Bluetooth reports.
+pub(super) fn report(wire: Wire, seq: u8, o: &Output) -> Vec<u8> {
+    wrap(wire.bluetooth, seq, common(wire.vibration_v2, o))
 }
 
 /// Takes the light bar over from the pad's own connection animation (fades it out); without this the pad
@@ -113,6 +167,28 @@ fn crc32(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
 
+    const USB: Wire = Wire { bluetooth: false, vibration_v2: true };
+
+    #[test]
+    fn motors_are_asked_for_the_way_the_firmware_takes_it() {
+        let o = Output { rumble: Some((9, 4)), ..Output::default() };
+        let new = report(USB, 0, &o);
+        assert_eq!((new[1], new[3], new[4], new[39]), (0x02, 4, 9, 0x04));
+        let old = report(Wire { vibration_v2: false, ..USB }, 0, &o);
+        assert_eq!((old[1], old[3], old[4], old[39]), (0x03, 4, 9, 0x00));
+        let still = report(USB, 0, &Output { rumble: Some((0, 0)), ..Output::default() });
+        assert_eq!((still[1], still[39]), (0x02, 0x04), "still motors, at rest");
+        let none = report(USB, 0, &Output::default());
+        assert_eq!((none[1], none[39]), (0, 0), "the waveform has the actuators");
+
+        let mut feature = [0u8; 64];
+        assert_eq!(firmware_version(&feature), None);
+        (feature[44], feature[45]) = (0x15, 0x02);
+        assert_eq!(firmware_version(&feature), Some(0x0215));
+        assert!(has_vibration_v2(false, Some(0x0215)) && has_vibration_v2(true, Some(0)));
+        assert!(has_vibration_v2(false, None) && !has_vibration_v2(false, Some(0x0214)));
+    }
+
     #[test]
     fn bluetooth_haptics_report_layout() {
         let mut frames = [0i8; HAPTIC_FRAMES * 2];
@@ -127,6 +203,15 @@ mod tests {
     }
 
     #[test]
+    fn strength_settings_become_the_power_reduction_byte() {
+        assert_eq!(power_level(1, 1), 0x00, "strong: nothing taken off");
+        assert_eq!(power_level(3, 2), 0x63);
+        assert_eq!(power_level(0, 0), 0xFF);
+        let usb = report(USB, 0, &Output { power: Some(0x63), ..Output::default() });
+        assert_eq!((usb[2], usb[37]), (0x40, 0x63));
+    }
+
+    #[test]
     fn crc_is_the_standard_crc32() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
@@ -136,13 +221,19 @@ mod tests {
         let mut t = [0u8; 11];
         t[0] = 0x21;
         t[10] = 9;
-        let o = Output { triggers: Some([t, [5; 11]]), light_bar: Some([1, 2, 3]), player: Some(0), rumble: None };
-        let usb = report(false, 0, &o);
+        let o = Output {
+            triggers: Some([t, [5; 11]]),
+            light_bar: Some([1, 2, 3]),
+            player: Some(0),
+            rumble: None,
+            power: None,
+        };
+        let usb = report(USB, 0, &o);
         assert_eq!(usb.len(), 48);
         assert_eq!((usb[0], usb[1], usb[2]), (0x02, 0x0C, 0x14), "report id, trigger flags, LED flags");
         assert_eq!((usb[11], usb[22], usb[32]), (5, 0x21, 9), "right trigger first, then left");
         assert_eq!((usb[44], &usb[45..48]), (0x04, &[1, 2, 3][..]));
-        let bt = report(true, 3, &o);
+        let bt = report(Wire { bluetooth: true, ..USB }, 3, &o);
         assert_eq!(bt.len(), 78);
         assert_eq!((bt[0], bt[1], bt[2]), (0x31, 0x30, 0x10));
         assert_eq!(&bt[3..50], &usb[1..]);

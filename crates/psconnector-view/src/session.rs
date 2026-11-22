@@ -117,12 +117,21 @@ impl Shared {
             use psconnector::PadFeedback;
             use tokio::sync::broadcast::error::RecvError;
             let (mut rumbles, mut strongest, mut since) = (0u32, (0u8, 0u8), Instant::now());
+            // trigger effects, and the modes seen (left, right)
+            let (mut triggers, mut modes) = (0u32, std::collections::BTreeSet::new());
             loop {
                 match rx.recv().await {
                     Ok(f) => {
-                        if let PadFeedback::Rumble { left, right } = f {
-                            rumbles += 1;
-                            strongest = (strongest.0.max(left), strongest.1.max(right));
+                        match f {
+                            PadFeedback::Rumble { left, right } => {
+                                rumbles += 1;
+                                strongest = (strongest.0.max(left), strongest.1.max(right));
+                            }
+                            PadFeedback::TriggerEffects { left_mode, right_mode, .. } => {
+                                triggers += 1;
+                                modes.insert((left_mode, right_mode));
+                            }
+                            PadFeedback::PadInfo { .. } => {}
                         }
                         if out.feedback(&f) && !matches!(f, PadFeedback::Rumble { .. }) {
                             log::debug!("pad feedback: {f:?}");
@@ -131,13 +140,17 @@ impl Shared {
                     Err(RecvError::Lagged(n)) => log::debug!("pad feedback: {n} skipped"),
                     Err(RecvError::Closed) => break,
                 }
-                if rumbles > 0 && since.elapsed() >= Duration::from_secs(10) {
+                if rumbles + triggers > 0 && since.elapsed() >= Duration::from_secs(10) {
                     log::info!(
-                        "pad feedback: {rumbles} rumble updates in 10 s, strongest left {} right {}",
+                        "pad feedback: {rumbles} rumble updates (strongest left {} right {}), {triggers} trigger \
+                         effects (modes {modes:02x?}) in {:.0} s",
                         strongest.0,
-                        strongest.1
+                        strongest.1,
+                        since.elapsed().as_secs_f64(),
                     );
                     (rumbles, strongest, since) = (0, (0, 0), Instant::now());
+                    triggers = 0;
+                    modes.clear();
                 }
             }
         });

@@ -20,6 +20,13 @@ pub(crate) trait PadOutput: Send + Sync {
 
     /// The session ended: nothing left running on the pad (trigger resistance, rumble).
     fn reset(&self);
+
+    /// How haptics play over Bluetooth (None: the pad is not one that has the choice, or not on Bluetooth).
+    fn bt_vibration(&self) -> Option<dualsense::BtVibration> {
+        None
+    }
+
+    fn set_bt_vibration(&self, _: dualsense::BtVibration) {}
 }
 
 /// No local pad (`--no-pad`): the console's output is dropped.

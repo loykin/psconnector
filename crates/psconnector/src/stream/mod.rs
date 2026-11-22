@@ -80,9 +80,70 @@ pub(crate) struct Outputs {
 /// Haptic units arrive like audio (with copies of the previous ones for loss); each new one goes out once.
 struct HapticsState {
     tx: std::sync::mpsc::SyncSender<Vec<i16>>,
+    /// the newest frame passed on, and when the packet with it came
     last: Option<u16>,
+    arrived: Option<Instant>,
+    // since the last report in the log: frames passed on, those that were copies, jumps in the frame numbers
+    // and the frames they left out, frames in order that came late, the longest such wait, and frames the
+    // listener had no room for
     units: u32,
+    copies: u32,
+    jumps: u32,
+    missing: u32,
+    late: u32,
+    max_gap: Duration,
+    refused: u32,
     since: Instant,
+    /// The newest audio frame (10 ms each, sent without pauses, so it is the console's clock), and what it
+    /// was when the last haptics frame came
+    audio_frame: Option<u16>,
+    audio_at_last: Option<u16>,
+    /// Frames in order by how long after the one before they came (arrival, bounds in GAP_MS), those the
+    /// console sent right after the one before and those it sent after a pause (by its audio clock)
+    gaps_sent_on: [u32; GAP_MS.len() + 1],
+    gaps_paused: [u32; GAP_MS.len() + 1],
+}
+
+/// Upper bounds of the haptics gap counts, ms.
+const GAP_MS: [u128; 6] = [5, 15, 20, 25, 30, 60];
+
+impl HapticsState {
+    fn new(tx: std::sync::mpsc::SyncSender<Vec<i16>>) -> Self {
+        Self {
+            tx,
+            last: None,
+            arrived: None,
+            units: 0,
+            copies: 0,
+            jumps: 0,
+            missing: 0,
+            late: 0,
+            max_gap: Duration::ZERO,
+            refused: 0,
+            since: Instant::now(),
+            audio_frame: None,
+            audio_at_last: None,
+            gaps_sent_on: Default::default(),
+            gaps_paused: Default::default(),
+        }
+    }
+}
+
+/// The units of a haptics packet to pass on, oldest first, as (frame, unit in the packet, is a copy): the
+/// `fec` copies of the frames before `frame` (they follow the `src` new ones in the packet) fill what was
+/// lost, and whatever was passed on already, or is older, is left out. Frame numbers wrap around.
+fn haptic_units(last: Option<u16>, frame: u16, src: u8, fec: u8) -> Vec<(u16, usize, bool)> {
+    let (src, fec) = (u16::from(src), u16::from(fec));
+    let copies = (0..fec).map(|i| (frame.wrapping_sub(fec).wrapping_add(i), usize::from(src + i), true));
+    let new = (0..src).map(|i| (frame.wrapping_add(i), usize::from(i), false));
+    copies
+        .chain(new)
+        .filter(|&(f, _, copy)| match last {
+            Some(l) => f.wrapping_sub(l).wrapping_sub(1) < 0x8000,
+            // the first packet: nothing was lost yet
+            None => !copy,
+        })
+        .collect()
 }
 
 struct AudioState {
@@ -384,6 +445,7 @@ impl Stream {
             a.max_gap = a.max_gap.max(now - prev);
         }
         a.last_packet = Some(now);
+        self.haptics.audio_frame = Some(p.frame);
         let mut data = p.data.to_vec();
         c.remote.xor(p.key_pos, &mut data);
         for frame in a.reorder.push(p.frame, p.src, p.fec, p.unit_size, &data) {
@@ -406,27 +468,74 @@ impl Stream {
         }
     }
 
-    /// Haptics packet: decrypt, pass each new source unit on as samples (nothing listening is fine).
+    /// Haptics packet: decrypt, pass each new unit on as samples (nothing listening is fine).
     fn handle_haptics(&mut self, p: &audio::AudioPacket<'_>) {
         let Some(c) = self.cipher.as_ref() else { return };
         let h = &mut self.haptics;
         let mut data = p.data.to_vec();
         c.remote.xor(p.key_pos, &mut data);
-        for i in 0..usize::from(p.src) {
-            let frame = p.frame.wrapping_add(i as u16);
-            // already passed on, or older (frame numbers wrap around)
-            if h.last.is_some_and(|l| frame.wrapping_sub(l).wrapping_sub(1) >= 0x8000) {
-                continue;
+        let now = Instant::now();
+        let mut first = true;
+        for (frame, unit, copy) in haptic_units(h.last, p.frame, p.src, p.fec) {
+            if let Some(last) = h.last {
+                let jump = frame.wrapping_sub(last);
+                if jump > 1 {
+                    h.jumps += 1;
+                    h.missing += u32::from(jump - 1);
+                } else if first && let Some(at) = h.arrived {
+                    // the next frame in order: how late it came (a frame is 10 ms)
+                    let gap = now - at;
+                    h.late += u32::from(gap > Duration::from_millis(30));
+                    h.max_gap = h.max_gap.max(gap);
+                    let slot = GAP_MS.iter().position(|&ms| gap.as_millis() < ms).unwrap_or(GAP_MS.len());
+                    // audio and haptics go out side by side: up to two audio frames between is no pause
+                    let sent_after = match (h.audio_frame, h.audio_at_last) {
+                        (Some(now), Some(then)) => now.wrapping_sub(then),
+                        _ => 0,
+                    };
+                    let paused = (3..0x8000).contains(&sent_after);
+                    (if paused { &mut h.gaps_paused } else { &mut h.gaps_sent_on })[slot] += 1;
+                }
             }
+            first = false;
             h.last = Some(frame);
             h.units += 1;
-            let unit = &data[i * p.unit_size..(i + 1) * p.unit_size];
+            h.copies += u32::from(copy);
+            let unit = &data[unit * p.unit_size..(unit + 1) * p.unit_size];
             let samples = unit.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
-            let _ = h.tx.try_send(samples);
+            if matches!(h.tx.try_send(samples), Err(std::sync::mpsc::TrySendError::Full(_))) {
+                h.refused += 1;
+            }
+        }
+        if !first {
+            h.arrived = Some(now);
+            h.audio_at_last = h.audio_frame;
         }
         if h.since.elapsed() >= Duration::from_secs(10) {
-            debug!("haptics: {} units in 10 s ({} bytes each)", h.units, p.unit_size);
-            (h.units, h.since) = (0, Instant::now());
+            if h.units > 0 {
+                info!(
+                    "haptics: {} frames of {} bytes in 10 s ({} from copies); {} jumps in their numbers ({} missing); \
+                     {} in order but over 30 ms late (longest {} ms); {} not taken",
+                    h.units,
+                    p.unit_size,
+                    h.copies,
+                    h.jumps,
+                    h.missing,
+                    h.late,
+                    h.max_gap.as_millis(),
+                    h.refused,
+                );
+            }
+            if h.units > 0 {
+                info!(
+                    "haptics: frames by wait since the one before (under {GAP_MS:?} ms, longer): sent on {:?}, after \
+                     a pause of the console {:?}",
+                    h.gaps_sent_on, h.gaps_paused
+                );
+            }
+            (h.gaps_sent_on, h.gaps_paused) = Default::default();
+            (h.units, h.copies, h.jumps, h.missing, h.late, h.refused) = (0, 0, 0, 0, 0, 0);
+            (h.max_gap, h.since) = (Duration::ZERO, now);
         }
     }
 
@@ -507,7 +616,7 @@ pub async fn run(
             arrival: ArrivalStats::default(),
         }),
         pad: out.pad,
-        haptics: HapticsState { tx: out.haptics, last: None, units: 0, since: Instant::now() },
+        haptics: HapticsState::new(out.haptics),
         audio: out.audio.map(|tx| AudioState {
             tx,
             reorder: Reorder::default(),
@@ -718,5 +827,25 @@ pub async fn run(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::haptic_units;
+
+    #[test]
+    fn haptic_copies_fill_what_was_lost() {
+        // the first packet: its own frame only
+        assert_eq!(haptic_units(None, 10, 1, 2), [(10, 0, false)]);
+        // in order: the copies were passed on already
+        assert_eq!(haptic_units(Some(10), 11, 1, 2), [(11, 0, false)]);
+        // 12 and 13 lost: both are in 14's copies (after the new unit), oldest first
+        assert_eq!(haptic_units(Some(11), 14, 1, 2), [(12, 1, true), (13, 2, true), (14, 0, false)]);
+        // the same or an older packet again
+        assert_eq!(haptic_units(Some(14), 14, 1, 2), []);
+        assert_eq!(haptic_units(Some(14), 13, 1, 2), []);
+        // frame numbers wrap around
+        assert_eq!(haptic_units(Some(0xFFFE), 0, 1, 2), [(0xFFFF, 2, true), (0, 0, false)]);
     }
 }

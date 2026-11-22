@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
+use crate::input::dualsense::BtVibration;
 use crate::macros::record;
 use crate::macros::{After, Plan, Runner, hms};
 use crate::quality::Quality;
@@ -160,6 +161,21 @@ impl Viewer {
                 .clicked()
             {
                 super::set_fullscreen(ui.ctx(), true);
+            }
+            if let Some(mut v) = self.shared.pad_out.bt_vibration() {
+                ui.separator();
+                ui.label(theme::caption(ui, "Vibration over Bluetooth"));
+                let choices = [(BtVibration::Simple, "Simple"), (BtVibration::Detailed, "Detailed")];
+                if theme::segmented(ui, &mut v, &choices) {
+                    self.shared.pad_out.set_bt_vibration(v);
+                }
+                ui.label(theme::caption(
+                    ui,
+                    match v {
+                        BtVibration::Simple => "Plain rumble, in step with the triggers",
+                        BtVibration::Detailed => "The game's own haptics; parts can be lost",
+                    },
+                ));
             }
             ui.separator();
             if ui
