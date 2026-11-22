@@ -53,10 +53,10 @@ struct Wanted {
     written: Output,
     /// The console's own rumble
     rumble: (u8, u8),
-    /// Strength of the haptics waveform now, and the strongest since the last report: a report that could
+    /// Rumble made from the haptics waveform, and the strongest since the last report: a report that could
     /// only go out after a short effect still has it
-    strength: u8,
-    peak: u8,
+    haptic: (u8, u8),
+    peak: (u8, u8),
     /// The actuators stay motors, even at rest: the waveform does not go to the pad
     motors: bool,
 }
@@ -252,7 +252,7 @@ impl OutputState {
         let mut st = self.state.lock().unwrap();
         let off = [report::TRIGGER_OFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         st.now = Output { triggers: Some([off, off]), ..Output::default() };
-        (st.rumble, st.strength, st.peak) = ((0, 0), 0, 0);
+        (st.rumble, st.haptic, st.peak) = ((0, 0), (0, 0), (0, 0));
         drop(st);
         self.wake();
     }
@@ -274,11 +274,11 @@ impl OutputState {
         *self.bt_haptics.lock().unwrap() = HapticQueue::default();
     }
 
-    /// The haptics waveform's strength, felt as rumble (on top of the console's own).
-    fn set_strength(&self, strength: u8) {
+    /// The haptics waveform as rumble (on top of the console's own).
+    fn set_haptic_rumble(&self, (left, right): (u8, u8)) {
         let mut st = self.state.lock().unwrap();
-        st.strength = strength;
-        st.peak = st.peak.max(strength);
+        st.haptic = (left, right);
+        st.peak = (st.peak.0.max(left), st.peak.1.max(right));
         drop(st);
         self.wake();
     }
@@ -287,7 +287,7 @@ impl OutputState {
     /// them whenever the console's own rumble is off.
     fn release_rumble(&self, motors: bool) {
         let mut st = self.state.lock().unwrap();
-        (st.motors, st.strength, st.peak) = (motors, 0, 0);
+        (st.motors, st.haptic, st.peak) = (motors, (0, 0), (0, 0));
         drop(st);
         self.wake();
     }
@@ -301,9 +301,9 @@ impl OutputState {
     /// starts it over), and the motors while they are used (see [`Output::rumble`]).
     fn take(&self) -> Option<Output> {
         let mut st = self.state.lock().unwrap();
-        let rumble = (st.rumble.0.max(st.peak), st.rumble.1.max(st.peak));
+        let rumble = (st.rumble.0.max(st.peak.0), st.rumble.1.max(st.peak.1));
         st.now.rumble = (st.motors || rumble != (0, 0)).then_some(rumble);
-        st.peak = st.strength;
+        st.peak = st.haptic;
         if st.now == st.written {
             return None;
         }
@@ -465,19 +465,19 @@ mod tests {
         out.release_rumble(true);
         assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "the motors take over, at rest");
         let effect = PadFeedback::TriggerEffects { left_mode: 0x21, right_mode: 5, left: [1; 10], right: [0; 10] };
-        out.set_strength(40);
+        out.set_haptic_rumble((40, 0));
         out.apply(&effect);
         let o = out.take().unwrap();
-        assert_eq!((o.triggers.is_some(), o.rumble), (true, Some((40, 40))), "in one report");
+        assert_eq!((o.triggers.is_some(), o.rumble), (true, Some((40, 0))), "in one report");
         // a short effect between two reports
-        out.set_strength(200);
-        out.set_strength(0);
-        assert_eq!(out.take().unwrap().rumble, Some((200, 200)), "still felt");
+        out.set_haptic_rumble((200, 30));
+        out.set_haptic_rumble((0, 0));
+        assert_eq!(out.take().unwrap().rumble, Some((200, 30)), "still felt");
         assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "then over");
         assert!(out.take().is_none());
         // the console's own rumble, whichever is stronger
         out.apply(&PadFeedback::Rumble { left: 90, right: 10 });
-        out.set_strength(50);
+        out.set_haptic_rumble((50, 50));
         assert_eq!(out.take().unwrap().rumble, Some((90, 50)));
         out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
         out.release_rumble(false);

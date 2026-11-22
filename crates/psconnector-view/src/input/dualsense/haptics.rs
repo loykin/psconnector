@@ -46,7 +46,7 @@ pub(super) fn run(rx: Receiver<Vec<i16>>, out: &OutputState) {
     let mut upsampler = Upsampler::default();
     let (mut link, mut tried) = (None, None::<Instant>);
     // rumble from the waveform, for the log: chunks, those with rumble, and the strongest
-    let (mut chunks, mut felt, mut strongest) = (0u32, 0u32, 0u8);
+    let (mut chunks, mut felt, mut strongest) = (0u32, 0u32, (0u8, 0u8));
     // over USB, for the log: samples that came, and the strongest sample in them
     let (mut samples, mut peak, mut since) = (0usize, 0u16, Instant::now());
     loop {
@@ -92,20 +92,23 @@ pub(super) fn run(rx: Receiver<Vec<i16>>, out: &OutputState) {
             // rumble from the waveform's strength: simple over Bluetooth, or USB before its audio device
             // shows up
             (None, false, Some(chunk)) => {
-                let m = motor_strength(&chunk);
-                (chunks, felt, strongest) = (chunks + 1, felt + u32::from(m > 0), strongest.max(m));
-                out.set_strength(m);
+                let s = strength(&chunk);
+                (chunks, felt) = (chunks + 1, felt + u32::from(s != (0, 0)));
+                strongest = (strongest.0.max(s.0), strongest.1.max(s.1));
+                out.set_haptic_rumble(motors(s));
             }
-            (None, false, None) => out.set_strength(0),
+            (None, false, None) => out.set_haptic_rumble((0, 0)),
         }
         if since.elapsed() >= Duration::from_secs(10) {
             if felt > 0 {
                 log::info!(
-                    "haptics as rumble in {:.0} s: {chunks} chunks, {felt} with rumble, strongest {strongest} of 255",
-                    since.elapsed().as_secs_f64()
+                    "haptics as rumble in {:.0} s: {chunks} chunks, {felt} with rumble, strongest left {} right {} of 255",
+                    since.elapsed().as_secs_f64(),
+                    strongest.0,
+                    strongest.1,
                 );
             }
-            (chunks, felt, strongest) = (0, 0, 0);
+            (chunks, felt, strongest) = (0, 0, (0, 0));
             if let Some((_, queue)) = &audio
                 && samples > 0
             {
@@ -151,17 +154,31 @@ impl Upsampler {
     }
 }
 
-/// chiaki-ng's measure: per channel the mean of 2 × |sample|, below RUMBLE_MIN nothing, the stronger channel
-/// wins; on the 0-65535 scale it uses, so one motor byte is that over 256.
-fn motor_strength(chunk: &[i16]) -> u8 {
+/// How strongly each side's channel shakes: chiaki-ng's measure, the mean of 2 × |sample|, below RUMBLE_MIN
+/// nothing; on the 0-65535 scale it uses, so a byte is that over 256.
+fn strength(chunk: &[i16]) -> (u8, u8) {
     let frames = (chunk.len() / 2).max(1) as u32;
     let mut sum = [0u32; 2];
     for s in chunk.as_chunks::<2>().0 {
         sum[0] += 2 * u32::from(s[0].unsigned_abs());
         sum[1] += 2 * u32::from(s[1].unsigned_abs());
     }
-    let strength = sum.map(|s| s / frames).into_iter().filter(|&v| v > RUMBLE_MIN).max().unwrap_or(0);
-    (strength.min(65535) / 256) as u8
+    let [left, right] = sum.map(|s| s / frames).map(|v| if v > RUMBLE_MIN { (v.min(65535) / 256) as u8 } else { 0 });
+    (left, right)
+}
+
+/// The motors for a waveform of this strength on either side. The left one is the heavy motor and the right one
+/// the light motor, which shakes the pad about half as much at the same value, so it gets more: the value at
+/// which the pad's accelerometer reads as much as for the left motor (measured on a
+/// DualSense Edge; what the right motor cannot reach stays at its most).
+fn motors((left, right): (u8, u8)) -> (u8, u8) {
+    const RIGHT: [(u32, u32); 6] = [(0, 0), (10, 75), (30, 112), (60, 138), (100, 160), (200, 255)];
+    let x = u32::from(right);
+    let matched = RIGHT
+        .windows(2)
+        .find(|w| x <= w[1].0)
+        .map_or(255, |w| w[0].1 + (x - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0));
+    (left, matched as u8)
 }
 
 type Queue = Arc<Mutex<Playback>>;
@@ -311,14 +328,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn motor_strength_follows_the_louder_channel() {
-        assert_eq!(motor_strength(&[0; 60]), 0);
+    fn strength_is_per_side() {
+        assert_eq!(strength(&[0; 60]), (0, 0));
         // mean of 2 × |s| = 40: under the threshold
-        assert_eq!(motor_strength(&[20, -20, 20, -20]), 0);
+        assert_eq!(strength(&[20, -20, 20, -20]), (0, 0));
         // left at full scale: 65534 → 255
-        assert_eq!(motor_strength(&[i16::MAX, 0, -i16::MAX, 0]), 255);
+        assert_eq!(strength(&[i16::MAX, 0, -i16::MAX, 0]), (255, 0));
         // right at a quarter: 2 × 8192 = 16384 → 64
-        assert_eq!(motor_strength(&[0, 8192, 0, -8192]), 64);
+        assert_eq!(strength(&[0, 8192, 0, -8192]), (0, 64));
+    }
+
+    #[test]
+    fn the_light_motor_gets_more_for_the_same_strength() {
+        assert_eq!(motors((0, 0)), (0, 0));
+        assert_eq!(motors((100, 100)), (100, 160));
+        assert_eq!(motors((0, 20)), (0, 93), "between two measured values");
+        assert_eq!((motors((255, 200)).1, motors((255, 255)).1), (255, 255));
+        assert!((1..=255u8).all(|v| motors((0, v)).1 >= motors((0, v - 1)).1));
     }
 
     #[test]
