@@ -30,6 +30,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$repo/crates/psconnector-view/assets/icon.icns" "$app/Contents/Resources/PsConnector.icns"
 
+# Declared as a game, so macOS can turn Game Mode on in full screen (LSSupportsGameMode: macOS 26 and later;
+# GCSupportsGameMode: before).
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,6 +53,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<string>$version</string>
 	<key>CFBundleVersion</key>
 	<string>$version</string>
+	<key>GCSupportsGameMode</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
+	<key>LSSupportsGameMode</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -60,7 +68,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # Finder starts apps with a bare PATH; the launcher takes the login shell's so macros find python3, uv etc.
-# No address is passed: the viewer finds the console used last time by its id.
+# No address is passed: the viewer searches the network and lists the consoles.
 if [ -n "$bin" ]; then
     cp "$bin" "$app/Contents/MacOS/psconnector-view"
     target='"${0:A:h}/psconnector-view"'
