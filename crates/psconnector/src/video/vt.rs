@@ -231,6 +231,8 @@ pub(crate) enum HevcError {
 /// H.265 → BGRA, repairing slices that reference pictures lost on the way (like NVDEC's concealment):
 /// without it, one lost frame stops the picture until the next key frame.
 pub(crate) struct VtHevc {
+    /// 10-bit YUV (`x420`) instead of BGRA: HDR passed through untouched
+    ten_bit: bool,
     session: Option<Session>,
     params: Option<hevc::ParameterSets>,
     headers: Option<(hevc::SpsInfo, hevc::PpsInfo)>,
@@ -243,8 +245,9 @@ pub(crate) struct VtHevc {
 }
 
 impl VtHevc {
-    pub fn new() -> Self {
+    pub fn new(ten_bit: bool) -> Self {
         Self {
+            ten_bit,
             session: None,
             params: None,
             headers: None,
@@ -273,7 +276,12 @@ impl VtHevc {
             let sizes = [params.vps.len(), params.sps.len(), params.pps.len()];
             let format = cm::VideoFormatDesc::with_hevc_param_sets(3, &pointers, &sizes, 4, None)
                 .map_err(|e| HevcError::Frame(format!("HEVC format description: {e:?}")))?;
-            let session = Session::new(format, cv::PixelFormat::_32_BGRA).map_err(HevcError::Frame)?;
+            let pixel_format = if self.ten_bit {
+                cv::PixelFormat::_420_YP_CB_CR_10_BI_PLANAR_VIDEO_RANGE
+            } else {
+                cv::PixelFormat::_32_BGRA
+            };
+            let session = Session::new(format, pixel_format).map_err(HevcError::Frame)?;
             self.headers = hevc::parse_sps(&params.sps)
                 .and_then(|sps| Ok((sps, hevc::parse_pps(&params.pps)?)))
                 .inspect_err(|e| log::warn!("HEVC parameter sets not understood, no reference repair: {e:#}"))

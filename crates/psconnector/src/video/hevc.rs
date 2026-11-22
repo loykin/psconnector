@@ -8,13 +8,16 @@ pub(crate) fn spawn_hevc_decoder(
     out: watch::Sender<Option<Arc<Frame>>>,
     need_key: Arc<std::sync::atomic::AtomicBool>,
     hdr: bool,
+    passthrough: bool,
 ) -> std::thread::JoinHandle<()> {
+    // HDR passed through: 10-bit YUV as sent; otherwise BGRA, with VideoToolbox mapping HDR to the display
+    let passthrough = hdr && passthrough;
     use super::vt::{HevcError, VtHevc};
 
     std::thread::Builder::new()
         .name("psconnector-hevc".into())
         .spawn(move || {
-            let mut decoder = VtHevc::new();
+            let mut decoder = VtHevc::new(passthrough);
             let mut stats = DecodeStats::default();
             let mut next = rx.recv().ok();
             let mut announced = false;
@@ -29,14 +32,22 @@ pub(crate) fn spawn_hevc_decoder(
                     Ok(pb) if !behind => {
                         let t1 = std::time::Instant::now();
                         let (width, height) = (pb.width(), pb.height());
-                        // hand the decoder's buffer over as it is: the window maps HDR to SDR on the GPU
-                        let format = if hdr { PixelFormat::BgraHdr8 } else { PixelFormat::Bgra8 };
+                        // hand the decoder's buffer over as it is: the window maps HDR to its display on the GPU
+                        let format = match (hdr, passthrough) {
+                            (true, true) => PixelFormat::Hdr10,
+                            (true, false) => PixelFormat::BgraHdr8,
+                            _ => PixelFormat::Bgra8,
+                        };
                         if !announced {
                             log::info!(
-                                "HEVC decoded by VideoToolbox: {}x{} BGRA ({})",
+                                "HEVC decoded by VideoToolbox: {}x{} ({})",
                                 width,
                                 height,
-                                if hdr { "HDR mapped to SDR display" } else { "SDR" }
+                                match format {
+                                    PixelFormat::Hdr10 => "HDR10 passed through as 10-bit YUV",
+                                    PixelFormat::BgraHdr8 => "BGRA, HDR mapped to SDR display",
+                                    _ => "BGRA, SDR",
+                                }
                             );
                             announced = true;
                         }

@@ -41,6 +41,8 @@ struct Pending {
 struct Shared {
     pending: Mutex<Option<Pending>>,
     upscale: Mutex<Upscale>,
+    /// the display's headroom above SDR white (f32 bits), for HDR frames
+    headroom: AtomicU32,
     target_is_srgb: bool,
     prepare_count: AtomicU32,
     prepare_nanos: AtomicU64,
@@ -60,6 +62,7 @@ impl GpuVideo {
             shared: Arc::new(Shared {
                 pending: Mutex::new(None),
                 upscale: Mutex::new(Upscale::saved()),
+                headroom: AtomicU32::new(1.0_f32.to_bits()),
                 target_is_srgb: render_state.target_format.is_srgb(),
                 prepare_count: AtomicU32::new(0),
                 prepare_nanos: AtomicU64::new(0),
@@ -74,6 +77,11 @@ impl GpuVideo {
 
     pub(crate) fn paint_callback(&self, rect: egui::Rect) -> egui::PaintCallback {
         eframe::egui_wgpu::Callback::new_paint_callback(rect, VideoCallback { shared: self.shared.clone(), rect })
+    }
+
+    /// How many times SDR white the display can show now (HDR frames are fitted under it).
+    pub(crate) fn set_headroom(&self, headroom: f32) {
+        self.shared.headroom.store(headroom.max(1.0).to_bits(), Ordering::Relaxed);
     }
 
     pub(crate) fn upscale(&self) -> Upscale {
@@ -122,6 +130,18 @@ impl CallbackTrait for VideoCallback {
             self.shared.prepare_nanos.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
         let Some(corrected) = &resources.corrected else { return Vec::new() };
+        let present_params = PresentParams {
+            target_is_srgb: u32::from(self.shared.target_is_srgb),
+            hdr: u32::from(corrected.hdr),
+            headroom: f32::from_bits(self.shared.headroom.load(Ordering::Relaxed)),
+            _pad: 0,
+        };
+        queue.write_buffer(&resources.present_params, 0, bytemuck::bytes_of(&present_params));
+        if corrected.hdr {
+            // the upscalers work on 8-bit SDR values
+            resources.show_upscaled = false;
+            return Vec::new();
+        }
         let size = self.rect.size() * screen_descriptor.pixels_per_point;
         let out_size = (size.x.round() as u32, size.y.round() as u32);
         let present = upscale::Present {
@@ -189,6 +209,10 @@ fn tiny_texture(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Tex
 
 struct Resources {
     pipeline: wgpu::RenderPipeline,
+    /// the same pass writing an HDR frame texture
+    pipeline_hdr: wgpu::RenderPipeline,
+    /// whether the last uploaded frame is HDR10 (drawn into an HDR frame texture)
+    frame_hdr: bool,
     layout: wgpu::BindGroupLayout,
     rgb: wgpu::Buffer,
     lut: wgpu::Buffer,
@@ -220,7 +244,22 @@ struct Resources {
 /// it through a plain view, as sRGB-encoded values.
 const CORRECTED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// HDR frames: linear light, 1.0 = SDR white, above it for highlights.
+const CORRECTED_HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The present pass's uniform (gpu_present.wgsl).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PresentParams {
+    target_is_srgb: u32,
+    /// 1 when the frame texture holds HDR light to fit under `headroom`
+    hdr: u32,
+    headroom: f32,
+    _pad: u32,
+}
+
 struct Corrected {
+    hdr: bool,
     texture: wgpu::Texture,
     id: u64,
     view: wgpu::TextureView,
@@ -358,36 +397,44 @@ impl Resources {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("psconnector video pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: CORRECTED_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |format| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("psconnector video pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (pipeline, pipeline_hdr) = (make_pipeline(CORRECTED_FORMAT), make_pipeline(CORRECTED_HDR_FORMAT));
         let (present_pipeline, present_layout) = present_pipeline(device, target_format);
         let present_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("psconnector present params"),
-            contents: bytemuck::cast_slice(&[u32::from(target_format.is_srgb()), 0, 0, 0]),
-            usage: wgpu::BufferUsages::UNIFORM,
+            contents: bytemuck::bytes_of(&PresentParams {
+                target_is_srgb: u32::from(target_format.is_srgb()),
+                hdr: 0,
+                headroom: 1.0,
+                _pad: 0,
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("psconnector frame sampler"),
@@ -424,6 +471,8 @@ impl Resources {
         }
         Self {
             pipeline,
+            pipeline_hdr,
+            frame_hdr: false,
             layout,
             rgb,
             lut,
@@ -451,16 +500,18 @@ impl Resources {
         if width == 0 || height == 0 {
             return;
         }
-        if self.corrected.as_ref().is_none_or(|c| c.size != (width, height)) {
+        let hdr = self.frame_hdr;
+        if self.corrected.as_ref().is_none_or(|c| c.size != (width, height) || c.hdr != hdr) {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("psconnector corrected frame"),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: CORRECTED_FORMAT,
+                format: if hdr { CORRECTED_HDR_FORMAT } else { CORRECTED_FORMAT },
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+                // the upscalers read SDR frames as sRGB-encoded values
+                view_formats: if hdr { &[] } else { &[wgpu::TextureFormat::Rgba8Unorm] },
             });
             let view = texture.create_view(&Default::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -474,7 +525,7 @@ impl Resources {
             });
             self.corrected_made += 1;
             self.corrected =
-                Some(Corrected { texture, id: self.corrected_made, view, bind_group, size: (width, height) });
+                Some(Corrected { hdr, texture, id: self.corrected_made, view, bind_group, size: (width, height) });
         }
         let corrected = self.corrected.as_ref().expect("frame texture");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -490,7 +541,7 @@ impl Resources {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if hdr { &self.pipeline_hdr } else { &self.pipeline });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -552,6 +603,7 @@ impl Resources {
             psconnector::PixelFormat::Bgra8 => 1,
             psconnector::PixelFormat::BgraHdr8 => 2,
             psconnector::PixelFormat::Nv12 { .. } => 3,
+            psconnector::PixelFormat::Hdr10 => 6,
         };
         if native {
             format = match format {
@@ -577,6 +629,7 @@ impl Resources {
             queue.write_buffer(&self.lut, 0, bytemuck::cast_slice(&pending.table));
             self.picture_version = Some(pending.picture_version);
         }
+        self.frame_hdr = format == 6;
         let (full_range, bt709) = match frame.format {
             psconnector::PixelFormat::Nv12 { full_range, bt709 } => (full_range, bt709),
             _ => (false, false),

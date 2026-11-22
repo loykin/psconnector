@@ -20,6 +20,8 @@ png = "0.18.1"
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
-# Faster CELT transform; see third_party/opus-decoder/PSCONNECTOR_PATCH.md
 [patch.crates-io]
+# Faster CELT transform; see third_party/opus-decoder/PSCONNECTOR_PATCH.md
 opus-decoder = { path = "third_party/opus-decoder" }
+# HDR window surface; see third_party/egui-wgpu/PSCONNECTOR_PATCH.md
+egui-wgpu = { path = "third_party/egui-wgpu" }

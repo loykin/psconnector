@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 use eframe::egui;
-use psconnector::{Audio, Options, VideoCodec, VideoRange};
+use psconnector::{Audio, Options, VideoRange};
 use psconnector_protocol::{RunOptions, settings};
 
 use crate::cli::Args;
@@ -35,9 +35,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
         macro_sources = macros::default_macro_sources();
     }
     let quality = args.quality.or_else(quality::saved).unwrap_or(Quality::Hd720);
-    // Picture/range/codec are deliberately session-scoped. Most games should always start untouched;
-    // game-specific combinations live in named presets and are selected only when needed.
-    let video_codec = VideoCodec::H264;
+    // Picture and range are deliberately session-scoped. Most games should always start untouched;
+    // game-specific combinations live in named presets and are selected only when needed. The codec is
+    // picked before connecting (quality::saved_codec).
     let video_range = VideoRange::Auto;
     for legacy_global in ["picture", "video_codec", "video_range"] {
         settings::remove(legacy_global);
@@ -57,7 +57,6 @@ pub(crate) fn run(args: Args) -> Result<()> {
         start_muted: args.start_muted,
         quality,
         bitrate_kbps: args.bitrate_kbps,
-        video_codec,
         video_range,
     };
     let rt = tokio::runtime::Runtime::new()?;
@@ -82,6 +81,16 @@ pub(crate) fn run(args: Args) -> Result<()> {
         wgpu_options: {
             let mut w = eframe::egui_wgpu::WgpuConfiguration::default();
             w.surface.desired_maximum_frame_latency = Some(frame_latency());
+            w.surface.hdr = crate::video::hdr::decide();
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut w.wgpu_setup {
+                let base = setup.device_descriptor.clone();
+                setup.device_descriptor = Arc::new(move |adapter| {
+                    let mut d = base(adapter);
+                    // HDR10 frames are 16-bit planes
+                    d.required_features |= adapter.features() & eframe::wgpu::Features::TEXTURE_FORMAT_16BIT_NORM;
+                    d
+                });
+            }
             w
         },
         ..Default::default()
@@ -109,7 +118,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
         Box::new(move |cc| {
             setup_fonts(&cc.egui_ctx);
             theme::apply(&cc.egui_ctx);
-            let setup = setup::Setup::new(handle.clone(), launch.options(launch.quality), host);
+            // a macro to run starts by itself; otherwise the start screen waits, so the stream can be picked
+            let resume_last = launch.autorun.is_some();
+            let setup = setup::Setup::new(handle.clone(), launch.options(launch.quality), host, resume_last);
             Ok(Box::new(App {
                 rt: handle,
                 launch,
@@ -155,7 +166,6 @@ pub(crate) struct Launch {
     pub(crate) start_muted: bool,
     pub(crate) quality: Quality,
     pub(crate) bitrate_kbps: Option<u32>,
-    pub(crate) video_codec: VideoCodec,
     pub(crate) video_range: VideoRange,
 }
 
@@ -165,7 +175,8 @@ impl Launch {
             audio: self.use_audio,
             stream: q.stream(self.bitrate_kbps),
             video_range: self.video_range,
-            video_codec: self.video_codec,
+            video_codec: quality::saved_codec(),
+            hdr_passthrough: crate::video::hdr::enabled(),
             ..Options::default()
         }
     }

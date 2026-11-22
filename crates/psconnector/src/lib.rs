@@ -104,6 +104,9 @@ pub struct Options {
     pub video_range: VideoRange,
     /// H.264 SDR, H.265 SDR, or H.265 HDR (PS5 only).
     pub video_codec: VideoCodec,
+    /// H.265 HDR on macOS: hand the frames over as HDR10 ([`PixelFormat::Hdr10`]) for a window that shows
+    /// HDR, instead of VideoToolbox's SDR mapping ([`PixelFormat::BgraHdr8`]).
+    pub hdr_passthrough: bool,
 }
 
 impl Default for Options {
@@ -116,6 +119,7 @@ impl Default for Options {
             audio: false,
             video_range: VideoRange::Auto,
             video_codec: VideoCodec::H264,
+            hdr_passthrough: false,
         }
     }
 }
@@ -133,6 +137,7 @@ pub struct Client {
     video_range: Arc<std::sync::atomic::AtomicU8>,
     pad: tokio::sync::broadcast::Sender<PadFeedback>,
     haptics: std::sync::Mutex<Option<std::sync::mpsc::Receiver<Vec<i16>>>>,
+    video_codec: VideoCodec,
 }
 
 impl Client {
@@ -159,7 +164,14 @@ impl Client {
         let (video_tx, cfg) = if opts.video {
             let (tx, rx) = std::sync::mpsc::channel();
             let need_key = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            video::spawn_decoder(rx, frame_tx, need_key.clone(), video_range.clone(), opts.video_codec);
+            video::spawn_decoder(
+                rx,
+                frame_tx,
+                need_key.clone(),
+                video_range.clone(),
+                opts.video_codec,
+                opts.hdr_passthrough,
+            );
             (Some((tx, need_key)), opts.stream)
         } else {
             (None, StreamConfig::minimal())
@@ -214,7 +226,13 @@ impl Client {
             video_range,
             pad,
             haptics: std::sync::Mutex::new(Some(haptics_rx)),
+            video_codec: opts.video_codec,
         })
+    }
+
+    /// The codec this session was started with (it cannot change during a session).
+    pub fn video_codec(&self) -> VideoCodec {
+        self.video_codec
     }
 
     /// Rumble, adaptive trigger effects and light bar colour the console sends for the controller.

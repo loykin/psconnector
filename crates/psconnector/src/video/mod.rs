@@ -33,6 +33,7 @@ mod color;
 mod fec;
 mod frame;
 mod h264;
+mod hdr10;
 // H.265 and VideoToolbox are macOS-only; everything else reaches them through `hw`
 #[cfg(target_os = "macos")]
 mod hevc;
@@ -67,11 +68,12 @@ pub fn spawn_decoder(
     need_key: Arc<std::sync::atomic::AtomicBool>,
     range: Arc<std::sync::atomic::AtomicU8>,
     codec: VideoCodec,
+    hdr_passthrough: bool,
 ) -> std::thread::JoinHandle<()> {
     match codec {
         VideoCodec::H264 => spawn_h264_decoder(rx, out, need_key, range),
-        VideoCodec::H265 => hw::spawn_hevc_decoder(rx, out, need_key, false),
-        VideoCodec::H265Hdr => hw::spawn_hevc_decoder(rx, out, need_key, true),
+        VideoCodec::H265 => hw::spawn_hevc_decoder(rx, out, need_key, false, false),
+        VideoCodec::H265Hdr => hw::spawn_hevc_decoder(rx, out, need_key, true, hdr_passthrough),
     }
 }
 

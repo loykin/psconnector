@@ -178,10 +178,15 @@ impl Viewer {
                 if let Some(gpu) = &self.gpu_video {
                     let (prepared, ms) = gpu.take_prepare_stats();
                     log::info!(
-                        "window: {} frames shown in 10 s, {} GPU uploads ({:.2} ms CPU each; picture adjustment on GPU)",
+                        "window: {} frames shown in 10 s, {} GPU uploads ({:.2} ms CPU each; picture adjustment on GPU){}",
                         *n,
                         prepared,
                         ms,
+                        if crate::video::hdr::enabled() {
+                            format!("; HDR headroom {:.2}", crate::video::hdr::headroom())
+                        } else {
+                            String::new()
+                        },
                     );
                 } else {
                     log::info!(
@@ -234,6 +239,9 @@ impl Viewer {
         if let Some(gpu) = &self.gpu_video
             && self.shown.is_some()
         {
+            if crate::video::hdr::enabled() {
+                gpu.set_headroom(crate::video::hdr::headroom());
+            }
             painter.add(gpu.paint_callback(rect));
         } else if let Some(t) = &self.texture {
             painter.image(

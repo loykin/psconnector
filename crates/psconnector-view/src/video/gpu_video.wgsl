@@ -3,7 +3,8 @@ struct Params {
     height: u32,
     target_is_srgb: u32,
     // buffer: 0 = packed RGB, 1 = BGRA, 2 = BGRA from an HDR stream
-    // textures (zero-copy): 3 = NV12, 4 = BGRA, 5 = BGRA from an HDR stream
+    // textures (zero-copy): 3 = NV12, 4 = BGRA, 5 = BGRA from an HDR stream,
+    // 6 = HDR10 (10-bit YUV in 16-bit planes, BT.2020, PQ), written as linear light into an HDR frame texture
     format: u32,
     red: i32,
     blue: i32,
@@ -199,6 +200,37 @@ fn deband_delta(p: vec2<i32>) -> vec3<f32> {
     return col + vec3<f32>(grain) - vec3<f32>(c);
 }
 
+// PQ (SMPTE ST 2084) signal to nits.
+fn pq_to_nits(e: f32) -> f32 {
+    let m1 = 2610.0 / 16384.0;
+    let m2 = 2523.0 / 4096.0 * 128.0;
+    let c1 = 3424.0 / 4096.0;
+    let c2 = 2413.0 / 4096.0 * 32.0;
+    let c3 = 2392.0 / 4096.0 * 32.0;
+    let p = pow(clamp(e, 0.0, 1.0), 1.0 / m2);
+    return 10000.0 * pow(max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
+}
+
+// HDR10 to linear BT.709 light, 1.0 = SDR white (203 nits, BT.2408); highlights above 1, colours outside
+// BT.709 below 0. Same math as the library's video/hdr10.rs.
+fn hdr10_linear(p: vec2<i32>) -> vec3<f32> {
+    let xy = clamp(p, vec2<i32>(0), vec2<i32>(i32(params.width) - 1, i32(params.height) - 1));
+    // 10-bit values in the high bits of 16-bit samples
+    let y = textureLoad(plane0, xy, 0).r * 65535.0 / 64.0;
+    let c = textureLoad(plane1, xy / 2, 0).rg * 65535.0 / 64.0;
+    let yn = (y - 64.0) / 876.0;
+    let cb = (c.r - 512.0) / 896.0;
+    let cr = (c.g - 512.0) / 896.0;
+    // BT.2020 non-constant luminance
+    let e = vec3<f32>(yn + 1.4746 * cr, yn - 0.16455 * cb - 0.57135 * cr, yn + 1.8814 * cb);
+    let lin = vec3<f32>(pq_to_nits(e.r), pq_to_nits(e.g), pq_to_nits(e.b)) / 203.0;
+    return vec3<f32>(
+        dot(vec3<f32>(1.6605, -0.5876, -0.0728), lin),
+        dot(vec3<f32>(-0.1246, 1.1329, -0.0083), lin),
+        dot(vec3<f32>(-0.0182, -0.1006, 1.1187), lin),
+    );
+}
+
 fn shifted(c: vec3<i32>, delta: vec3<f32>) -> vec3<i32> {
     return clamp(vec3<i32>(round(vec3<f32>(c) + delta)), vec3<i32>(0), vec3<i32>(255));
 }
@@ -209,6 +241,10 @@ fn shifted(c: vec3<i32>, delta: vec3<f32>) -> vec3<i32> {
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(position.xy));
+    if params.format == 6u {
+        // HDR: no picture adjustment (its tables are 8-bit SDR); the present pass fits it to the display
+        return vec4<f32>(hdr10_linear(p), 1.0);
+    }
     var c = source_colour(p.x, p.y);
     if params.deband != 0u {
         c = shifted(c, deband_delta(p));

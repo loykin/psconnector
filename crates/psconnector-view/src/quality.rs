@@ -1,7 +1,8 @@
-//! Picture quality presets. The resolution is agreed with the console when connecting, so changing it
-//! reconnects. The last choice is remembered in the settings file.
+//! Picture quality presets and the stream's codec. Both are agreed with the console when connecting, so
+//! changing them reconnects; they are picked before connecting too. The last choice is remembered in the
+//! settings file.
 
-use psconnector::StreamConfig;
+use psconnector::{StreamConfig, VideoCodec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
@@ -60,6 +61,18 @@ pub fn saved() -> Option<Quality> {
 /// Remembers the quality for the next run.
 pub fn save(q: Quality) {
     psconnector_protocol::settings::set("quality", q.name().into());
+}
+
+/// The codec to connect with: the last one chosen, else H.265 HDR when the window shows HDR, else H.264.
+pub fn saved_codec() -> VideoCodec {
+    psconnector_protocol::settings::get("codec")
+        .and_then(|v| VideoCodec::parse(v.as_str()?))
+        .unwrap_or(if crate::video::hdr::enabled() { VideoCodec::H265Hdr } else { VideoCodec::H264 })
+}
+
+/// Remembers the codec for the next connection.
+pub fn save_codec(c: VideoCodec) {
+    psconnector_protocol::settings::set("codec", c.name().into());
 }
 
 #[cfg(test)]

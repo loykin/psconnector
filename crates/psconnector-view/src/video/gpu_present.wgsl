@@ -1,11 +1,15 @@
 // Second pass: scales the corrected frame (made at the stream's resolution by gpu_video.wgsl) to the
-// window. The frame texture is sRGB, so the hardware filter blends in linear light.
+// window. The frame texture is sRGB (or 16-bit float for HDR), so the hardware filter blends in linear
+// light. An HDR frame is fitted under the display's headroom; an HDR window (16-bit float, extended sRGB)
+// shows values above 1.0 brighter than SDR white.
 
 struct Present {
     target_is_srgb: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    // 1: the frame is HDR light (1.0 = SDR white) to fit under `headroom`
+    hdr: u32,
+    // how many times SDR white the display can show now
+    headroom: f32,
+    _pad: u32,
 }
 
 @group(0) @binding(0) var frame: texture_2d<f32>;
@@ -33,16 +37,34 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOut {
     return out;
 }
 
+// sRGB encoding, extended to values above 1 and mirrored below 0 (extended sRGB)
 fn linear_to_srgb(v: f32) -> f32 {
-    if v <= 0.0031308 {
+    let a = abs(v);
+    if a <= 0.0031308 {
         return v * 12.92;
     }
-    return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+    return sign(v) * (1.055 * pow(a, 1.0 / 2.4) - 0.055);
+}
+
+// Light above 60% of the headroom is brought smoothly under it, keeping hue (the curve is applied to the
+// brightest channel; the library's hdr10::tone_map is the same).
+fn fit(c: vec3<f32>, peak: f32) -> vec3<f32> {
+    let knee = 0.6 * peak;
+    let m = max(c.r, max(c.g, c.b));
+    if m <= knee {
+        return c;
+    }
+    let span = peak - knee;
+    let mapped = knee + span * (1.0 - exp(-(m - knee) / span));
+    return c * (mapped / m);
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let linear = textureSample(frame, frame_sampler, in.uv).rgb;
+    var linear = textureSample(frame, frame_sampler, in.uv).rgb;
+    if present.hdr != 0u {
+        linear = fit(linear, max(present.headroom, 1.0));
+    }
     if present.target_is_srgb != 0u {
         return vec4<f32>(linear, 1.0);
     }

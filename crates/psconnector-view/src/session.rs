@@ -91,6 +91,7 @@ impl Shared {
             stream: q.stream(self.bitrate_kbps),
             video_range: *self.video_range.lock().unwrap(),
             video_codec: codec,
+            hdr_passthrough: crate::video::hdr::enabled(),
             ..Options::default()
         }
     }
@@ -204,6 +205,7 @@ impl Shared {
                     *sh.quality.lock().unwrap() = got;
                     *sh.video_codec.lock().unwrap() = got_codec;
                     quality::save(got);
+                    quality::save_codec(got_codec);
                     log::info!("connected at {} / {}", got.label(), got_codec.name());
                     *sh.reconnecting.lock().unwrap() = None;
                 }
@@ -238,7 +240,7 @@ pub(crate) fn start_session(
         client: std::sync::RwLock::new(client.clone()),
         host,
         quality: Mutex::new(l.quality),
-        video_codec: Mutex::new(l.video_codec),
+        video_codec: Mutex::new(client.video_codec()),
         video_range: Mutex::new(l.video_range),
         bitrate_kbps: l.bitrate_kbps,
         use_audio: l.use_audio,

@@ -2,6 +2,7 @@
 //! upscaling to the window.
 
 pub(crate) mod gpu;
+pub(crate) mod hdr;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
 pub(crate) mod native;

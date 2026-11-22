@@ -79,6 +79,22 @@ impl MetalFrames {
                     height: h.div_ceil(2),
                 },
             ],
+            PixelFormat::Hdr10 => vec![
+                Plane {
+                    index: 0,
+                    mtl: mtl::PixelFormat::R16UNorm,
+                    wgpu: wgpu::TextureFormat::R16Unorm,
+                    width: w,
+                    height: h,
+                },
+                Plane {
+                    index: 1,
+                    mtl: mtl::PixelFormat::Rg16UNorm,
+                    wgpu: wgpu::TextureFormat::Rg16Unorm,
+                    width: w.div_ceil(2),
+                    height: h.div_ceil(2),
+                },
+            ],
             PixelFormat::Bgra8 | PixelFormat::BgraHdr8 => vec![Plane {
                 index: 0,
                 mtl: mtl::PixelFormat::Bgra8UNorm,

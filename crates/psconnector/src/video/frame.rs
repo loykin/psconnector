@@ -16,6 +16,10 @@ pub enum PixelFormat {
     /// 8-bit YUV 4:2:0, a Y plane and an interleaved CbCr plane (hardware H.264). Only in a native frame
     /// ([`Frame::native_buffer`]); `full_range` and `bt709` say how to turn it into RGB.
     Nv12 { full_range: bool, bt709: bool },
+    /// HDR10 as the console sent it (H.265 HDR with [`crate::Options::hdr_passthrough`]): 10-bit YUV 4:2:0,
+    /// video range, BT.2020, PQ, in a Y plane and an interleaved CbCr plane of 16-bit samples (the value in
+    /// the high 10 bits). Only in a native frame; [`Frame::rgb`] maps it to SDR.
+    Hdr10,
 }
 
 /// One decoded frame (row-major, no padding between rows).
@@ -79,7 +83,7 @@ impl Frame {
             match self.format {
                 PixelFormat::Bgra8 => bgra_to_rgb(&self.data, &mut out),
                 PixelFormat::BgraHdr8 => hdr_bgra_to_sdr_rgb(&self.data, &mut out, &hdr_sdr_curve()),
-                PixelFormat::Rgb8 | PixelFormat::Nv12 { .. } => {}
+                PixelFormat::Rgb8 | PixelFormat::Nv12 { .. } | PixelFormat::Hdr10 => {}
             }
             out
         })

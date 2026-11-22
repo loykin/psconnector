@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use eframe::egui;
-use psconnector::{Client, Options, ddp, profile, psn, register};
+use psconnector::{Client, Options, VideoCodec, ddp, profile, psn, register};
 
 use crate::ui::theme;
 
@@ -114,15 +114,16 @@ fn open_browser(url: &str) {
 
 impl Setup {
     /// `host`: an address from the command line, connected to right away. Without one, the network is
-    /// searched and the console used last time is connected to at the address it has now (found by its
-    /// id); only if the search does not find it is its saved address tried.
-    pub fn new(rt: tokio::runtime::Handle, opts: Options, host: Option<String>) -> Self {
+    /// searched and the consoles listed, so the stream can be picked before connecting; with `resume_last`
+    /// (a macro to run unattended) the console used last time is connected to at the address it has now
+    /// (found by its id), and only if the search does not find it is its saved address tried.
+    pub fn new(rt: tokio::runtime::Handle, opts: Options, host: Option<String>, resume_last: bool) -> Self {
         let mut s = Self::idle(rt, opts);
         let saved = (psconnector_protocol::settings::last_host_id(), psconnector_protocol::settings::last_host());
         match host {
             Some(h) => s.connect(h),
             None => {
-                if saved.0.is_some() || saved.1.is_some() {
+                if resume_last && (saved.0.is_some() || saved.1.is_some()) {
                     s.busy = Some("looking for the PS5 used last time...".into());
                     s.resume = Some(saved);
                 }
@@ -557,6 +558,29 @@ impl Setup {
             });
             ui.add_space(12.0);
         }
+
+        // ---- the stream's codec: agreed when connecting, so it is picked here (changing it later reconnects)
+        ui.horizontal(|ui| {
+            ui.label("Stream");
+            let mut codec = self.opts.video_codec;
+            let options = [(VideoCodec::H264, "H.264"), (VideoCodec::H265, "H.265"), (VideoCodec::H265Hdr, "HDR")];
+            if ui.add_enabled_ui(idle, |ui| theme::segmented(ui, &mut codec, &options)).inner {
+                self.opts.video_codec = codec;
+                crate::quality::save_codec(codec);
+            }
+        });
+        let hint = match self.opts.video_codec {
+            VideoCodec::H264 => "Picture controls and FSR apply. Most compression blocks.",
+            VideoCodec::H265 => "Cleaner picture at the same bit rate. Picture controls and FSR apply.",
+            VideoCodec::H265Hdr if crate::video::hdr::enabled() => {
+                "HDR as the console sends it, brighter highlights on this display. Picture controls and FSR do not apply."
+            }
+            VideoCodec::H265Hdr => {
+                "HDR fitted to this SDR display (turn HDR on for the display in System Settings to see it brighter)."
+            }
+        };
+        ui.label(theme::caption(ui, hint));
+        ui.add_space(8.0);
 
         // ---- consoles: one card each
         if self.consoles.is_empty() {
