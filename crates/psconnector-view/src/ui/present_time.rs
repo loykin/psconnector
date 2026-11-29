@@ -8,8 +8,6 @@
 
 use std::sync::Mutex;
 
-/// The newest video frame the window drew: (sequence number, when it was decoded on the media clock).
-static DRAWN: Mutex<Option<(u64, f64)>> = Mutex::new(None);
 /// Decoded-to-shown times in ms since the last report.
 static SHOWN: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
@@ -23,7 +21,7 @@ pub(crate) fn frame_drawn(seq: u64, age: std::time::Duration) {
     #[cfg(target_os = "macos")]
     {
         let decoded = imp::media_time() - age.as_secs_f64();
-        *DRAWN.lock().unwrap() = Some((seq, decoded));
+        *imp::DRAWN.lock().unwrap() = Some((seq, decoded));
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (seq, age);
@@ -48,7 +46,12 @@ mod imp {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{msg_send, sel};
 
-    use super::{DRAWN, SHOWN};
+    use std::sync::Mutex;
+
+    use super::SHOWN;
+
+    /// The newest video frame the window drew: (sequence number, when it was decoded on the media clock).
+    pub(super) static DRAWN: Mutex<Option<(u64, f64)>> = Mutex::new(None);
 
     #[link(name = "QuartzCore", kind = "framework")]
     unsafe extern "C" {
