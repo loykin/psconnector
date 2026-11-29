@@ -123,7 +123,7 @@ Without an address it searches the network and lists the consoles; pick the stre
 
 A game controller connected to the computer (DualSense over USB or Bluetooth, Xbox pads, ...) drives the PS5 directly, like the official Remote Play app. Its name shows in the status at the right of the bar. Sticks are only sent when they move, so a pad lying on the desk does not fight a running macro. Start with `--no-pad` to turn this off.
 
-A DualSense works as it does on the console: adaptive trigger effects, light bar and player LEDs, haptics, the touchpad, gyro aiming and analog triggers. Its own HID reports are read alongside gilrs (`input/dualsense/`); everything the console sends for the controller goes through one interface, `input::PadOutput`, so another kind of pad would be another implementation of it.
+A DualSense works as it does on the console: adaptive trigger effects, light bar and player LEDs, haptics, the touchpad, gyro aiming and analog triggers. Each kind of controller is a driver in `input/drivers/` (`generic` for any pad through gilrs, `dualsense` for what only a DualSense has, read from its own HID reports), started by `input/registry.rs`; everything the console sends for the controller goes through one interface, `input::PadOutput`, so another kind of pad is another driver (see `docs/architecture.md`).
 
 Over USB the game's haptics play as they are. Over Bluetooth macOS gives the pad one exchange every 15 ms when a few Bluetooth input devices are connected, which is less than the waveform needs, so by default its strength is played as rumble, in the same report as the trigger effects. The ⋯ menu's "Vibration over Bluetooth" switches to Detailed (the waveform itself, of which parts can be lost) while playing.
 

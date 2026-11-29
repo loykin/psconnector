@@ -5,7 +5,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
-use crate::input::dualsense::BtVibration;
 use crate::macros::record;
 use crate::macros::{After, Plan, Runner, hms};
 use crate::quality::Quality;
@@ -162,20 +161,18 @@ impl Viewer {
             {
                 super::set_fullscreen(ui.ctx(), true);
             }
-            if let Some(mut v) = self.shared.pad_out.bt_vibration() {
+            // the connected pad's own settings (none for most pads)
+            for setting in self.shared.pad_out.settings() {
                 ui.separator();
-                ui.label(theme::caption(ui, "Vibration over Bluetooth"));
-                let choices = [(BtVibration::Simple, "Simple"), (BtVibration::Detailed, "Detailed")];
-                if theme::segmented(ui, &mut v, &choices) {
-                    self.shared.pad_out.set_bt_vibration(v);
+                ui.label(theme::caption(ui, setting.label));
+                let mut value = setting.value;
+                let choices: Vec<_> = setting.choices.iter().map(|c| (c.value, c.label)).collect();
+                if theme::segmented(ui, &mut value, &choices) {
+                    self.shared.pad_out.set_setting(setting.id, value);
                 }
-                ui.label(theme::caption(
-                    ui,
-                    match v {
-                        BtVibration::Simple => "Plain rumble, in step with the triggers",
-                        BtVibration::Detailed => "The game's own haptics; parts can be lost",
-                    },
-                ));
+                if let Some(c) = setting.choices.iter().find(|c| c.value == value) {
+                    ui.label(theme::caption(ui, c.hint));
+                }
             }
             ui.separator();
             if ui

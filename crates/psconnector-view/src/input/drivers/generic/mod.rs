@@ -10,10 +10,8 @@ use std::time::Duration;
 use gilrs::{Axis, Button as Pad, EventType, Gilrs, GilrsBuilder};
 use psconnector::{Button, Client};
 
-/// Stick values inside this radius count as centered (pads rest slightly off zero).
-const DEAD_ZONE: f32 = 0.08;
-/// Smallest stick change worth sending.
-const STEP: f32 = 0.01;
+use crate::input::sticks::Sticks;
+
 /// How often the time from the pad's report to sending it is logged (only when there was input)
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
@@ -87,52 +85,38 @@ fn unnamed(raw: u32) -> Option<Button> {
     (cfg!(target_os = "macos") && raw == MACOS_TOUCHPAD).then_some(Button::Touchpad)
 }
 
-/// Current stick position from the pad, and what was last sent to the PS5.
-#[derive(Default)]
-pub(crate) struct Sticks {
-    raw: [f32; 4],
-    sent: [f32; 4],
+/// The stick slot (0/1 left x/y, 2/3 right x/y) and value, y pointing down as the PS5 expects, for a gilrs
+/// axis; None for an axis that is not a stick.
+fn stick_axis(axis: Axis, v: f32) -> Option<(usize, f32)> {
+    // gilrs Y points up, the PS5 expects Y down
+    match axis {
+        Axis::LeftStickX => Some((0, v)),
+        Axis::LeftStickY => Some((1, -v)),
+        Axis::RightStickX => Some((2, v)),
+        Axis::RightStickY => Some((3, -v)),
+        _ => None,
+    }
 }
 
-impl Sticks {
-    /// Sets one axis directly: 0/1 left x/y, 2/3 right x/y, y pointing down as the PS5 expects.
-    pub(crate) fn set_raw(&mut self, i: usize, v: f32) {
-        self.raw[i] = v;
+/// Any pad gilrs knows: buttons and sticks. Plays nothing of the console's output.
+pub(crate) struct Driver;
+
+impl crate::input::ControllerDriver for Driver {
+    fn name(&self) -> &'static str {
+        "any gamepad (gilrs)"
     }
 
-    fn set(&mut self, axis: Axis, v: f32) -> Option<bool> {
-        // gilrs Y points up, the PS5 expects Y down
-        let (i, v) = match axis {
-            Axis::LeftStickX => (0, v),
-            Axis::LeftStickY => (1, -v),
-            Axis::RightStickX => (2, v),
-            Axis::RightStickY => (3, -v),
-            _ => return None,
-        };
-        self.raw[i] = v;
-        Some(i >= 2)
-    }
-
-    /// Dead-zoned position of one stick if it changed enough since the last send.
-    pub(crate) fn changed(&mut self, right: bool) -> Option<(f32, f32)> {
-        let i = if right { 2 } else { 0 };
-        let (x, y) = (self.raw[i], self.raw[i + 1]);
-        let (x, y) = if x.hypot(y) < DEAD_ZONE { (0.0, 0.0) } else { (x, y) };
-        let [sx, sy] = [self.sent[i], self.sent[i + 1]];
-        let centered_now = x == 0.0 && y == 0.0 && (sx != 0.0 || sy != 0.0);
-        if (x - sx).abs() < STEP && (y - sy).abs() < STEP && !centered_now {
-            return None;
-        }
-        self.sent[i] = x;
-        self.sent[i + 1] = y;
-        Some((x, y))
+    fn start(&self, ctx: &crate::input::DriverContext) -> Option<Arc<dyn crate::input::PadOutput>> {
+        let client = ctx.client.clone();
+        spawn(move || client(), ctx.pad_name.clone(), ctx.recorder.clone());
+        None
     }
 }
 
 /// Starts the controller thread. `name` holds the connected pad's name for the window.
 /// `client` gives the current connection (it changes when the viewer reconnects; None = not connected,
 /// input is dropped). Runs for the whole program.
-pub fn spawn(
+fn spawn(
     client: impl Fn() -> Option<Arc<Client>> + Send + 'static,
     name: Arc<Mutex<Option<String>>>,
     recorder: Arc<crate::macros::record::Recorder>,
@@ -213,8 +197,12 @@ pub fn spawn(
                     }
                 }
                 EventType::AxisChanged(axis, v, _) => {
-                    if let Some(right) = sticks.set(axis, v)
-                        && let Some((x, y)) = sticks.changed(right)
+                    if let Some((i, v)) = stick_axis(axis, v)
+                        && let right = i >= 2
+                        && let Some((x, y)) = {
+                            sticks.set_raw(i, v);
+                            sticks.changed(right)
+                        }
                         && let Some(c) = client()
                     {
                         c.stick(right, x, y);
@@ -255,13 +243,17 @@ mod tests {
     #[test]
     fn idle_pad_sends_nothing_and_centering_is_sent_once() {
         let mut s = Sticks::default();
-        s.set(Axis::LeftStickX, 0.03);
+        let set = |s: &mut Sticks, axis, v| {
+            let (i, v) = stick_axis(axis, v).unwrap();
+            s.set_raw(i, v);
+        };
+        set(&mut s, Axis::LeftStickX, 0.03);
         assert_eq!(s.changed(false), None, "drift inside the dead zone is ignored");
-        s.set(Axis::LeftStickY, 1.0);
+        set(&mut s, Axis::LeftStickY, 1.0);
         assert_eq!(s.changed(false), Some((0.03, -1.0)), "up on the pad is negative Y on the PS5");
         assert_eq!(s.changed(false), None);
-        s.set(Axis::LeftStickX, 0.0);
-        s.set(Axis::LeftStickY, 0.02);
+        set(&mut s, Axis::LeftStickX, 0.0);
+        set(&mut s, Axis::LeftStickY, 0.02);
         assert_eq!(s.changed(false), Some((0.0, 0.0)));
         assert_eq!(s.changed(false), None);
     }

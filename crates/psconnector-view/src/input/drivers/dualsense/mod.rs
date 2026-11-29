@@ -5,7 +5,7 @@
 //! - out: the console's adaptive trigger effects, light bar, player LEDs and rumble (`report`), and its
 //!   haptics (`haptics`)
 //!
-//! [`DualSense`] is the [`PadOutput`](super::PadOutput) the session talks to; the device thread writes
+//! [`DualSense`] is the [`PadOutput`](crate::input::PadOutput) the session talks to; the device thread writes
 //! what changed to the pad.
 
 mod buttons;
@@ -63,7 +63,7 @@ struct Wanted {
 
 /// How the console's haptics play over Bluetooth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum BtVibration {
+enum BtVibration {
     /// As rumble that follows the waveform's strength, in the report that has the trigger effects. Reports
     /// can be as slow as one every 15 ms (macOS with a few Bluetooth input devices) and it still keeps up.
     #[default]
@@ -75,19 +75,28 @@ pub(crate) enum BtVibration {
 impl BtVibration {
     const KEY: &str = "bt_vibration";
 
-    fn saved() -> Self {
-        match psconnector_protocol::settings::get(Self::KEY).as_ref().and_then(|v| v.as_str()) {
-            Some("detailed") => Self::Detailed,
-            _ => Self::Simple,
+    fn name(self) -> &'static str {
+        match self {
+            Self::Simple => "simple",
+            Self::Detailed => "detailed",
         }
     }
 
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "simple" => Some(Self::Simple),
+            "detailed" => Some(Self::Detailed),
+            _ => None,
+        }
+    }
+
+    fn saved() -> Self {
+        let saved = psconnector_protocol::settings::get(Self::KEY);
+        saved.as_ref().and_then(|v| v.as_str()).and_then(Self::from_name).unwrap_or_default()
+    }
+
     fn save(self) {
-        let name = match self {
-            Self::Simple => "simple",
-            Self::Detailed => "detailed",
-        };
-        psconnector_protocol::settings::set(Self::KEY, name.into());
+        psconnector_protocol::settings::set(Self::KEY, self.name().into());
     }
 }
 
@@ -341,7 +350,22 @@ impl DualSense {
     }
 }
 
-impl super::PadOutput for DualSense {
+/// A DualSense or DualSense Edge, through its own HID reports: touchpad, motion, haptics, trigger effects,
+/// light bar (its buttons and sticks come through `generic`, or on Bluetooth from its reports).
+pub(crate) struct Driver;
+
+impl crate::input::ControllerDriver for Driver {
+    fn name(&self) -> &'static str {
+        "DualSense"
+    }
+
+    fn start(&self, ctx: &crate::input::DriverContext) -> Option<Arc<dyn crate::input::PadOutput>> {
+        let client = ctx.client.clone();
+        Some(DualSense::spawn(move || client(), ctx.recorder.clone()))
+    }
+}
+
+impl crate::input::PadOutput for DualSense {
     fn feedback(&self, f: &PadFeedback) -> bool {
         self.out.apply(f)
     }
@@ -354,13 +378,30 @@ impl super::PadOutput for DualSense {
         self.out.reset();
     }
 
-    fn bt_vibration(&self) -> Option<BtVibration> {
-        (self.out.link() == Link::Bluetooth).then(|| self.out.bt_vibration())
+    fn settings(&self) -> Vec<crate::input::Setting> {
+        use crate::input::{Choice, Setting};
+        if self.out.link() != Link::Bluetooth {
+            return Vec::new();
+        }
+        const CHOICES: &[Choice] = &[
+            Choice { value: "simple", label: "Simple", hint: "Plain rumble, in step with the triggers" },
+            Choice { value: "detailed", label: "Detailed", hint: "The game's own haptics; parts can be lost" },
+        ];
+        vec![Setting {
+            id: BtVibration::KEY,
+            label: "Vibration over Bluetooth",
+            choices: CHOICES,
+            value: self.out.bt_vibration().name(),
+        }]
     }
 
-    fn set_bt_vibration(&self, v: BtVibration) {
-        self.out.set_bt_vibration(v);
-        v.save();
+    fn set_setting(&self, id: &str, value: &str) {
+        if id == BtVibration::KEY
+            && let Some(v) = BtVibration::from_name(value)
+        {
+            self.out.set_bt_vibration(v);
+            v.save();
+        }
     }
 }
 

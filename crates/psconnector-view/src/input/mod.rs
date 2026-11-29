@@ -1,11 +1,56 @@
-//! The game controller connected to this computer: its input goes to the PS5 (`pad` through gilrs for any
-//! pad, `dualsense` for what only a DualSense has), and what the PS5 sends back for the controller goes to
-//! it through a [`PadOutput`].
+//! Game controllers connected to this computer. Each kind is a driver (`drivers/`) behind the same
+//! interface: what it sends to the PS5, and where the console's output for the controller goes
+//! ([`PadOutput`]). `registry` starts the drivers; nothing else knows which ones there are.
+//!
+//! Drivers add to each other: `generic` (gilrs) drives the buttons and sticks of any pad, and a driver for
+//! one kind of pad (`dualsense`) adds what only that pad has (touchpad, motion, haptics, trigger effects).
 
-pub(crate) mod dualsense;
-pub(crate) mod pad;
+pub(crate) mod drivers;
+pub(crate) mod registry;
+pub(crate) mod sticks;
 
-use psconnector::PadFeedback;
+use std::sync::{Arc, Mutex};
+
+use psconnector::{Client, PadFeedback};
+
+use crate::macros::record::Recorder;
+
+/// What a driver is given when it starts.
+pub(crate) struct DriverContext {
+    /// The current connection (it changes when the viewer reconnects; None: not connected, input is dropped)
+    pub(crate) client: Arc<dyn Fn() -> Option<Arc<Client>> + Send + Sync>,
+    /// The connected pad's name, shown in the window
+    pub(crate) pad_name: Arc<Mutex<Option<String>>>,
+    /// Everything sent while Record is on is also handed here
+    pub(crate) recorder: Arc<Recorder>,
+}
+
+/// One kind of controller.
+pub(crate) trait ControllerDriver: Sync {
+    /// For the log.
+    fn name(&self) -> &'static str;
+
+    /// Starts the driver for the whole program (it waits for its pads to be connected). Returns where the
+    /// console's output for its pads goes, if it plays any.
+    fn start(&self, ctx: &DriverContext) -> Option<Arc<dyn PadOutput>>;
+}
+
+/// A setting only some pads have (the DualSense's vibration over Bluetooth, say). The window lists them
+/// without knowing what they are.
+pub(crate) struct Setting {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) choices: &'static [Choice],
+    /// The chosen value (one of `choices`)
+    pub(crate) value: &'static str,
+}
+
+pub(crate) struct Choice {
+    pub(crate) value: &'static str,
+    pub(crate) label: &'static str,
+    /// One line on what it does
+    pub(crate) hint: &'static str,
+}
 
 /// Where the console's output for the controller goes. A session hands everything here; which pad (if any)
 /// plays it, and how, is up to the implementation.
@@ -21,15 +66,16 @@ pub(crate) trait PadOutput: Send + Sync {
     /// The session ended: nothing left running on the pad (trigger resistance, rumble).
     fn reset(&self);
 
-    /// How haptics play over Bluetooth (None: the pad is not one that has the choice, or not on Bluetooth).
-    fn bt_vibration(&self) -> Option<dualsense::BtVibration> {
-        None
+    /// Settings the connected pad has right now.
+    fn settings(&self) -> Vec<Setting> {
+        Vec::new()
     }
 
-    fn set_bt_vibration(&self, _: dualsense::BtVibration) {}
+    /// Changes one of [`settings`](Self::settings) (and keeps it for next time).
+    fn set_setting(&self, _id: &str, _value: &str) {}
 }
 
-/// No local pad (`--no-pad`): the console's output is dropped.
+/// No local pad (`--no-pad`), or none that plays the console's output: it is dropped.
 pub(crate) struct NoPad;
 
 impl PadOutput for NoPad {
@@ -42,4 +88,37 @@ impl PadOutput for NoPad {
     }
 
     fn reset(&self) {}
+}
+
+/// Several drivers' outputs as one: feedback, reset and settings go to all of them, the haptic stream to
+/// the first (it is one stream, played on one pad).
+pub(crate) struct AllOutputs(pub(crate) Vec<Arc<dyn PadOutput>>);
+
+impl PadOutput for AllOutputs {
+    fn feedback(&self, f: &PadFeedback) -> bool {
+        self.0.iter().fold(false, |changed, o| o.feedback(f) | changed)
+    }
+
+    fn haptics(&self, rx: std::sync::mpsc::Receiver<Vec<i16>>) {
+        match self.0.first() {
+            Some(o) => o.haptics(rx),
+            None => NoPad.haptics(rx),
+        }
+    }
+
+    fn reset(&self) {
+        for o in &self.0 {
+            o.reset();
+        }
+    }
+
+    fn settings(&self) -> Vec<Setting> {
+        self.0.iter().flat_map(|o| o.settings()).collect()
+    }
+
+    fn set_setting(&self, id: &str, value: &str) {
+        for o in &self.0 {
+            o.set_setting(id, value);
+        }
+    }
 }

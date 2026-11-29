@@ -10,8 +10,6 @@ use psconnector::{Audio, Options, VideoRange};
 use psconnector_protocol::{RunOptions, settings};
 
 use crate::cli::Args;
-use crate::input::dualsense::DualSense;
-use crate::input::pad;
 use crate::macros::{self, record};
 use crate::quality::{self, Quality};
 use crate::session::{Shared, end_session, spawn_frame_repaint, start_session};
@@ -100,9 +98,11 @@ pub(crate) fn run(args: Args) -> Result<()> {
     let (pad_name, recorder) = (Arc::new(Mutex::new(None)), Arc::new(record::Recorder::default()));
     let pad_out: Arc<dyn crate::input::PadOutput> = if launch.use_pad {
         let current = session.clone();
-        pad::spawn(move || current.lock().unwrap().as_ref().map(|s| s.client()), pad_name.clone(), recorder.clone());
-        let current = session.clone();
-        DualSense::spawn(move || current.lock().unwrap().as_ref().map(|s| s.client()), recorder.clone())
+        crate::input::registry::start(&crate::input::DriverContext {
+            client: Arc::new(move || current.lock().unwrap().as_ref().map(|s| s.client())),
+            pad_name: pad_name.clone(),
+            recorder: recorder.clone(),
+        })
     } else {
         Arc::new(crate::input::NoPad)
     };

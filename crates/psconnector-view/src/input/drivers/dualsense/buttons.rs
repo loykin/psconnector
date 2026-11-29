@@ -7,7 +7,7 @@
 
 use psconnector::Button;
 
-use crate::input::pad::Sticks;
+use crate::input::sticks::Sticks;
 
 /// Button state, sticks (0-255, 128 centred, y down) and triggers (0-255) in one report.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
