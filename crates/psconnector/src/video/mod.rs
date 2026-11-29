@@ -33,6 +33,8 @@ mod color;
 mod fec;
 mod frame;
 mod h264;
+// only the macOS decoder hands over HDR10 pictures
+#[cfg(any(target_os = "macos", test))]
 mod hdr10;
 // H.265 and VideoToolbox are macOS-only; everything else reaches them through `hw`
 #[cfg(target_os = "macos")]
