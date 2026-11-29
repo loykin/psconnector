@@ -20,10 +20,11 @@ threaded through the code that uses it.
 `main` (with `app.rs`) is the composition root. It does no work of its own:
 
 1. reads the settings and the command line,
-2. asks each purpose's registry what is available here (devices, display, GPU, platform features),
-3. builds the chosen implementations and hands each one the interfaces it needs
-   (the session gets a `PadOutput`, the pipeline gets a decoder and a presenter, and so on),
-4. runs them, and shuts them down in order (session closed with the console before the program ends).
+2. builds what lives for the whole program (`app::outputs`: sound, and the controllers through
+   `input::registry`) and hands each one the interfaces it needs (the session gets a `PadOutput`),
+3. opens the window, which starts sessions,
+4. and ends in order: `session::watch_quit_signal` for Ctrl+C / SIGTERM, `session::end_at_exit` once the
+   window is gone (the session closed with the console before the program ends).
 
 Nothing below `main` builds another purpose's implementation itself; it is given an interface.
 
@@ -71,25 +72,27 @@ pad adds what only it has. Each driver finds its own devices (by vendor and prod
 ### Rendering (`psconnector-view/src/video`, decoders in `psconnector/src/video/hw`)
 
 ```text
-decoder → frame supply → colour (HDR / SDR) → upscale → present → display control
+decoder → frame supply → picture pass (colour, adjustment) → upscale → present → display control
 ```
 
-| Stage | Interface | Implementations |
+| Stage | Where | Implementations |
 |---|---|---|
-| Decoder | compressed unit to frame | VideoToolbox (H.264, H.265, HDR10), software H.264 (openh264); later Media Foundation / D3D11 |
-| Frame supply | decoder buffer to GPU texture | Metal zero-copy; CPU copy; later D3D11 shared textures |
-| Colour | stream colour space to the display's | HDR pass-through (EDR), SDR tone mapping; later Windows HDR (scRGB) |
-| Upscale | stream size to window size | linear, FSR |
-| Present | surface format, drawable count, vsync | CAMetalLayer (one more drawable in full screen); later DXGI swap chain |
-| Display control | HDR available, headroom, refresh rate, when a frame reached the screen | macOS EDR and `presentedTime`; others: not available |
+| Decoder | `psconnector/src/video/hw` | VideoToolbox (H.264, H.265, HDR10), software H.264 (openh264); later Media Foundation / D3D11 |
+| Frame supply | `video/gpu/supply.rs`, textures from `platform::video_surface` | Metal zero-copy; copy into a buffer; later D3D11 shared textures |
+| Picture pass | `video/gpu/picture.rs` (picture.wgsl) | any format to the frame texture: 8-bit sRGB for SDR, linear float for HDR10 |
+| Upscale | `video/upscale` (`Method`) | linear, FSR (SDR frames) |
+| Present | `video/gpu/present.rs` (present.wgsl) | into the window, HDR fitted under the display's headroom |
+| Display control | `platform::display` | macOS: EDR headroom, one more drawable in full screen, `presentedTime`; others: not available |
 
-`pipeline.rs` asks the display and GPU once what they can do and picks each stage's implementation.
+`video/gpu/mod.rs` only connects the stages. Each choice is made once, where its stage is set up: HDR
+output from the display (`video::hdr::decide`, before the window), zero-copy when the platform gives
+native frames (`FrameSupply::new`), the upscaler from the setting.
 
 ### Sound and haptics
 
 | Part | Interface | Implementations |
 |---|---|---|
-| Sound output | PCM in, played out | cpal |
+| Sound output | PCM in, played out (`sound.rs`) | cpal (on every system) |
 | Haptics | the PS5's haptic stream, played on the pad | DualSense (USB and Bluetooth), rumble from haptics for pads without |
 
 ### Other purposes
@@ -127,9 +130,10 @@ psconnector/src/video/hw/
 Each step keeps behaviour as it is, is checked on macOS (build, tests, clippy, a real session) and on
 Windows through CI, and is its own commit.
 
-1. Controllers: `Controller` and the registry; the DualSense and gilrs code become drivers.
-2. `platform/`: signals, processes, files, desktop and HID quirks; the CI check for rule 1.
-3. Rendering: `video/hw` in the library; the pipeline and its stages in the app; Metal, EDR and drawables
-   into `platform/macos`.
-4. Text recognition and the sign-in window.
-5. New drivers (DualSense Edge back buttons, Xbox Elite), each tried on the device.
+1. Controllers: `ControllerDriver` and the registry; the DualSense and gilrs code become drivers. Done.
+2. `platform/`: signals, processes, files, desktop and HID quirks; the CI check for rule 1. Done.
+3. Rendering: `video/hw` in the library; the renderer's stages in the app; Metal, EDR and drawables
+   into `platform/macos`. Done.
+4. Text recognition and the sign-in window. Done.
+5. `main` only composes: outputs, quit handling and the end of the program out of `app.rs`. Done.
+6. New drivers (DualSense Edge back buttons, Xbox Elite) and `mapping.rs`, each tried on the device.

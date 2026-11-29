@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use psconnector::Frame;
 
-use crate::app::QUIT;
 use crate::macros::{Runner, record};
+use crate::session::QUIT;
 use crate::session::Shared;
 use crate::ui::theme;
 use crate::video::{gpu, picture};

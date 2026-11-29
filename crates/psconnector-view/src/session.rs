@@ -9,7 +9,7 @@ use eframe::egui;
 use psconnector::{Audio, Button, Client, Options, VideoCodec, VideoRange};
 use tokio::net::TcpListener;
 
-use crate::app::{Launch, Outputs, QUIT};
+use crate::app::{Launch, Outputs};
 use crate::commands::serve;
 use crate::macros::record;
 use crate::macros::{Runner, load_macros};
@@ -385,6 +385,63 @@ pub(crate) fn spawn_frame_repaint(sh: Arc<Shared>) {
             }
         })
         .expect("frame repaint thread");
+}
+
+/// Set by Ctrl+C / SIGTERM: close the window and end the session cleanly.
+pub(crate) static QUIT: AtomicBool = AtomicBool::new(false);
+/// Set once the window has closed and the main thread is ending the session.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// Ends the session for good (the program is ending): input released, nothing left running on the local
+/// pad, closed with the console.
+async fn end_for_exit(sh: &Shared) {
+    sh.stop_play.store(true, Ordering::SeqCst);
+    sh.release_all();
+    // no trigger resistance or rumble left on the local pad (written by its thread meanwhile)
+    sh.pad_out.reset();
+    sh.client().close().await;
+}
+
+/// The window has closed: ends the session it had and waits for any still being ended.
+pub(crate) async fn end_at_exit(session: &Mutex<Option<Arc<Shared>>>) {
+    CLOSING.store(true, Ordering::SeqCst);
+    let shared = session.lock().unwrap().take();
+    if let Some(shared) = shared {
+        let t0 = Instant::now();
+        end_for_exit(&shared).await;
+        log::info!("session closed in {} ms", t0.elapsed().as_millis());
+        println!("closed");
+    }
+    // a session ended with Disconnect just before quitting is still being ended
+    closes_done(Duration::from_secs(10)).await;
+}
+
+/// Ctrl+C / SIGTERM: the window closes on its next frame (`wake` makes sure there is one). A window that is
+/// not drawing (hidden, or the start screen waiting between attempts) may never get one, so the session is
+/// closed and the program ends here if the window has not done it in a few seconds.
+pub(crate) fn watch_quit_signal(
+    rt: &tokio::runtime::Runtime,
+    session: Arc<Mutex<Option<Arc<Shared>>>>,
+    wake: impl Fn() + Send + 'static,
+) {
+    rt.spawn(async move {
+        wait_for_quit_signal().await;
+        QUIT.store(true, Ordering::SeqCst);
+        wake();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if CLOSING.load(Ordering::SeqCst) {
+            // the window closed and its thread is ending the session: cutting that short leaves the console
+            // holding the session, refusing new ones as in use
+            return;
+        }
+        log::info!("quit: the window did not close, ending here");
+        let shared = session.lock().unwrap().take();
+        if let Some(shared) = shared {
+            end_for_exit(&shared).await;
+        }
+        closes_done(Duration::from_secs(10)).await;
+        std::process::exit(0);
+    });
 }
 
 /// Waits for Ctrl+C (and SIGTERM where there is one).

@@ -83,48 +83,11 @@ pub(crate) fn run(args: Args) -> Result<()> {
         ..Default::default()
     };
     let session: Arc<Mutex<Option<Arc<Shared>>>> = Arc::new(Mutex::new(None));
-    // sound output and the local pad live for the whole program, across connections
-    let muted = Arc::new(AtomicBool::new(launch.start_muted));
-    let (audio_tx, audio_rx) = std::sync::mpsc::channel();
-    let sound = launch.use_audio && sound::spawn(audio_rx, muted.clone());
-    let (pad_name, recorder) = (Arc::new(Mutex::new(None)), Arc::new(record::Recorder::default()));
-    let pad_out: Arc<dyn crate::input::PadOutput> = if launch.use_pad {
-        let current = session.clone();
-        crate::input::registry::start(&crate::input::DriverContext {
-            client: Arc::new(move || current.lock().unwrap().as_ref().map(|s| s.client())),
-            pad_name: pad_name.clone(),
-            recorder: recorder.clone(),
-        })
-    } else {
-        Arc::new(crate::input::NoPad)
-    };
-    let outputs = Outputs { audio: sound.then_some(audio_tx), muted, pad: pad_name, pad_out, recorder };
-    // Ctrl+C / SIGTERM: the window closes on its next frame. A window that is not drawing (hidden, or the start
-    // screen waiting between attempts) may never get one, so the session is closed and the program ends here
-    // if the window has not done it in a few seconds.
-    let quit_session = session.clone();
-    rt.spawn(async move {
-        session::wait_for_quit_signal().await;
-        QUIT.store(true, Ordering::SeqCst);
+    let outputs = outputs(&launch, &session);
+    session::watch_quit_signal(&rt, session.clone(), || {
         if let Some(ctx) = UI_CTX.get() {
             ctx.request_repaint();
         }
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        if CLOSING.load(Ordering::SeqCst) {
-            // the window closed and its thread is ending the session: cutting that short leaves the console
-            // holding the session, refusing new ones as in use
-            return;
-        }
-        log::info!("quit: the window did not close, ending here");
-        let shared = quit_session.lock().unwrap().take();
-        if let Some(shared) = shared {
-            shared.stop_play.store(true, Ordering::SeqCst);
-            shared.release_all();
-            shared.pad_out.reset();
-            shared.client().close().await;
-        }
-        session::closes_done(std::time::Duration::from_secs(10)).await;
-        std::process::exit(0);
     });
     let app_session = session.clone();
     let handle = rt.handle().clone();
@@ -148,21 +111,28 @@ pub(crate) fn run(args: Args) -> Result<()> {
             }))
         }),
     );
-    CLOSING.store(true, Ordering::SeqCst);
-    let shared = session.lock().unwrap().take();
-    if let Some(shared) = shared {
-        let t0 = std::time::Instant::now();
-        shared.stop_play.store(true, Ordering::SeqCst);
-        shared.release_all();
-        // no trigger resistance or rumble left on the local pad (written by its thread meanwhile)
-        shared.pad_out.reset();
-        rt.block_on(shared.client().close());
-        log::info!("session closed in {} ms", t0.elapsed().as_millis());
-        println!("closed");
-    }
-    // a session ended with Disconnect just before quitting is still being ended
-    rt.block_on(session::closes_done(std::time::Duration::from_secs(10)));
+    rt.block_on(session::end_at_exit(&session));
     result.map_err(|e| anyhow!("window error: {e}"))
+}
+
+/// Sound output and the local pads: they live for the whole program, across connections, and follow the
+/// current session.
+fn outputs(launch: &Launch, session: &Arc<Mutex<Option<Arc<Shared>>>>) -> Outputs {
+    let muted = Arc::new(AtomicBool::new(launch.start_muted));
+    let (audio_tx, audio_rx) = std::sync::mpsc::channel();
+    let sound = launch.use_audio && sound::spawn(audio_rx, muted.clone());
+    let (pad_name, recorder) = (Arc::new(Mutex::new(None)), Arc::new(record::Recorder::default()));
+    let pad_out: Arc<dyn crate::input::PadOutput> = if launch.use_pad {
+        let current = session.clone();
+        crate::input::registry::start(&crate::input::DriverContext {
+            client: Arc::new(move || current.lock().unwrap().as_ref().map(|s| s.client())),
+            pad_name: pad_name.clone(),
+            recorder: recorder.clone(),
+        })
+    } else {
+        Arc::new(crate::input::NoPad)
+    };
+    Outputs { audio: sound.then_some(audio_tx), muted, pad: pad_name, pad_out, recorder }
 }
 
 /// Frames the swap chain may hold ahead of the display. eframe's default is 2; each one more is a refresh
@@ -174,10 +144,6 @@ pub(crate) fn frame_latency() -> u32 {
     std::env::var("PSCONNECTOR_FRAME_LATENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
 }
 
-/// Set by Ctrl+C / SIGTERM: close the window and end the session cleanly.
-pub(crate) static QUIT: AtomicBool = AtomicBool::new(false);
-/// Set once the window has closed and the main thread is ending the session.
-static CLOSING: AtomicBool = AtomicBool::new(false);
 /// The window's context, so the quit signal can wake it.
 static UI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 
@@ -252,7 +218,7 @@ impl eframe::App for App {
                 }
             }
             State::Setup(s) => {
-                if QUIT.load(Ordering::SeqCst) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if session::QUIT.load(Ordering::SeqCst) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 if let Some((host, client)) = s.ui(ui) {
