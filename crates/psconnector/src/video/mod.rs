@@ -12,7 +12,7 @@
 //! rebuilt from the FEC units (`fec.rs`); only when that is not enough is the frame dropped and a key frame
 //! requested.
 //!
-//! Modules: `packet` (unit assembly), `fec`, `h264` (openh264), `hw` / `vt` / `hevc` (VideoToolbox),
+//! Modules: `packet` (unit assembly), `fec`, `h264` (openh264), `hw` (the system's hardware decoder: VideoToolbox in `hw/macos`),
 //! `frame` (decoded frames → RGB), `color` (YUV → RGB from the SPS), `bits` (bitstream reading), `stats`.
 
 use std::collections::BTreeMap;
@@ -21,9 +21,6 @@ use std::sync::Arc;
 use log::{debug, warn};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
-// rayon and the frame helpers below are only used by the macOS decoder path (`hw`) through `use super::*`
-#[cfg(target_os = "macos")]
-use rayon::prelude::*;
 use tokio::sync::watch;
 
 use crate::VideoCodec;
@@ -33,22 +30,13 @@ mod color;
 mod fec;
 mod frame;
 mod h264;
-// only the macOS decoder hands over HDR10 pictures
-#[cfg(target_os = "macos")]
-mod hdr10;
-// H.265 and VideoToolbox are macOS-only; everything else reaches them through `hw`
-#[cfg(target_os = "macos")]
-mod hevc;
+// the hardware decoder for this system (VideoToolbox on macOS, none elsewhere)
 mod hw;
 mod packet;
 mod stats;
-#[cfg(target_os = "macos")]
-mod vt;
 
 pub use color::VideoRange;
 pub(crate) use color::*;
-#[cfg(target_os = "macos")]
-pub(crate) use frame::*;
 pub use frame::{Frame, PixelFormat, hdr_sdr_curve};
 pub(crate) use stats::*;
 

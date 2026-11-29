@@ -53,9 +53,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
     // an address given on the command line is connected to as it is; otherwise the start screen finds the
     // console used last time by its id (its address may have changed) and connects to it
     let host = args.host;
-    crate::ui::drawables::install();
-    if crate::ui::present_time::enabled() {
-        crate::ui::present_time::install();
+    crate::platform::display::install_drawables();
+    if crate::platform::display::measure_present_times() {
+        crate::platform::display::install_present_times();
     }
     let options = eframe::NativeOptions {
         viewport: {
@@ -169,7 +169,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
 /// later on screen. Measured with PSCONNECTOR_MEASURE_PRESENT on a 60 Hz display (1080p60): decoded to on
 /// screen p50 37-41 ms with 2, 21-28 ms with 1, both at a steady 60 fps. Showing frames without vsync
 /// (Immediate) was worse on macOS: fewer frames shown and later. PSCONNECTOR_FRAME_LATENCY overrides it.
-/// In full screen the layer keeps one drawable more (`ui::drawables`).
+/// In full screen the layer keeps one drawable more (`platform::display::install_drawables`).
 pub(crate) fn frame_latency() -> u32 {
     std::env::var("PSCONNECTOR_FRAME_LATENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
 }
@@ -240,7 +240,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // before this frame's paint, which configures the surface again after the resize that comes with it
-        crate::ui::drawables::set_fullscreen(ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)));
+        crate::platform::display::set_fullscreen(ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)));
         match &mut self.state {
             State::Viewer(v) => {
                 v.ui(ui, frame);

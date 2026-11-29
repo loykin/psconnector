@@ -168,7 +168,7 @@ impl Viewer {
                 self.fps.frame();
                 self.draw_delay.push(delay_ms);
                 self.drawn_seq += 1;
-                crate::ui::present_time::frame_drawn(self.drawn_seq, age);
+                crate::platform::display::frame_drawn(self.drawn_seq, age);
             }
             let (n, total, since) = &mut self.upload;
             *n += 1;
@@ -208,7 +208,7 @@ impl Viewer {
                     );
                     d.clear();
                 }
-                let mut shown = crate::ui::present_time::take();
+                let mut shown = crate::platform::display::take_present_times();
                 if !shown.is_empty() {
                     shown.sort_by(f32::total_cmp);
                     let at = |p: usize| shown[(shown.len() * p / 100).min(shown.len() - 1)];

@@ -11,20 +11,10 @@ use std::sync::Mutex;
 /// Decoded-to-shown times in ms since the last report.
 static SHOWN: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
-/// Whether the measurement is on.
-pub(crate) fn enabled() -> bool {
-    std::env::var("PSCONNECTOR_MEASURE_PRESENT").as_deref() == Ok("1")
-}
-
 /// The window drew video frame `seq`, decoded `age` ago.
 pub(crate) fn frame_drawn(seq: u64, age: std::time::Duration) {
-    #[cfg(target_os = "macos")]
-    {
-        let decoded = imp::media_time() - age.as_secs_f64();
-        *imp::DRAWN.lock().unwrap() = Some((seq, decoded));
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (seq, age);
+    let decoded = imp::media_time() - age.as_secs_f64();
+    *imp::DRAWN.lock().unwrap() = Some((seq, decoded));
 }
 
 /// Decoded-to-shown times (ms) since the last call.
@@ -32,13 +22,8 @@ pub(crate) fn take() -> Vec<f32> {
     std::mem::take(&mut *SHOWN.lock().unwrap())
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) use imp::install;
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn install() {}
-
-#[cfg(target_os = "macos")]
 mod imp {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};

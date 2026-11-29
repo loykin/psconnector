@@ -1,10 +1,22 @@
 //! macOS.
 
+mod display;
+mod drawables;
+mod metal;
+mod present_time;
+
 use std::path::{Path, PathBuf};
 
 use psconnector::Button;
 
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
+
+pub(super) use display::{current_headroom, potential_headroom};
+pub(super) use drawables::{install as install_drawables, set_fullscreen};
+pub(crate) use metal::MetalFrames as NativeFrames;
+pub(super) use present_time::{frame_drawn, install as install_present_times, take as take_present_times};
+
+pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 
 pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
     Some(home.join(".Trash")).filter(|p| p.is_dir())

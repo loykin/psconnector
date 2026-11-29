@@ -21,13 +21,8 @@ pub(crate) fn set_fullscreen(on: bool) {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) use imp::install;
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn install() {}
-
-#[cfg(target_os = "macos")]
 mod imp {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};

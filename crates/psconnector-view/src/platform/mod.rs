@@ -4,6 +4,8 @@
 //! `macos/`, `windows/` and `other.rs` each implement the same items; `unix.rs` is what macOS and other
 //! Unixes share. A system gets an implementation by having its module here.
 
+#[cfg(not(target_os = "macos"))]
+mod fallback;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -86,4 +88,58 @@ pub(crate) mod hid {
     pub(crate) fn unnamed_button(raw: u32) -> Option<Button> {
         super::imp::unnamed_button(raw)
     }
+}
+
+/// The display the window is on, and how frames reach it.
+pub(crate) mod display {
+    use std::time::Duration;
+
+    /// The most any display could show above SDR white (1.0: no HDR).
+    pub(crate) fn potential_headroom() -> f32 {
+        super::imp::potential_headroom()
+    }
+
+    /// How far above SDR white the window's display can show right now (1.0: none). Main thread only.
+    pub(crate) fn current_headroom() -> f32 {
+        super::imp::current_headroom()
+    }
+
+    /// Sets up the window's swap chain to keep one drawable more in full screen, where that helps.
+    pub(crate) fn install_drawables() {
+        super::imp::install_drawables()
+    }
+
+    /// Tells whether the window is in full screen (before the frame that follows the change is painted).
+    pub(crate) fn set_fullscreen(on: bool) {
+        super::imp::set_fullscreen(on)
+    }
+
+    /// Whether to measure when frames reach the screen (PSCONNECTOR_MEASURE_PRESENT=1).
+    pub(crate) fn measure_present_times() -> bool {
+        std::env::var("PSCONNECTOR_MEASURE_PRESENT").as_deref() == Ok("1")
+    }
+
+    /// Starts measuring when frames reach the screen, where the system can tell.
+    pub(crate) fn install_present_times() {
+        super::imp::install_present_times()
+    }
+
+    /// The window drew video frame `seq`, decoded `age` ago.
+    pub(crate) fn frame_drawn(seq: u64, age: Duration) {
+        super::imp::frame_drawn(seq, age)
+    }
+
+    /// Decoded-to-shown times (ms) since the last call (empty where the system cannot tell).
+    pub(crate) fn take_present_times() -> Vec<f32> {
+        super::imp::take_present_times()
+    }
+}
+
+/// Decoder buffers drawn as GPU textures without a copy, where the system has a way.
+pub(crate) mod video_surface {
+    /// Wraps decoder buffers as textures (`new` gives None where the system has no way).
+    pub(crate) use super::imp::NativeFrames;
+
+    /// How frames reach the GPU, for the log.
+    pub(crate) const KIND: &str = super::imp::NATIVE_FRAMES;
 }
