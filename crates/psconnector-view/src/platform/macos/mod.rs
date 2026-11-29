@@ -4,6 +4,8 @@ mod display;
 mod drawables;
 mod metal;
 mod present_time;
+mod vision;
+mod web_login;
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +17,9 @@ pub(super) use display::{current_headroom, potential_headroom};
 pub(super) use drawables::{install as install_drawables, set_fullscreen};
 pub(crate) use metal::MetalFrames as NativeFrames;
 pub(super) use present_time::{frame_drawn, install as install_present_times, take as take_present_times};
+
+pub(super) use vision::read_text;
+pub(super) use web_login::run as run_web_login;
 
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 

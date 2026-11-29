@@ -39,6 +39,10 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: cargo fmt --all --check
 
+      - name: Platform checks only in platform modules
+        if: matrix.os == 'macos-latest'
+        run: ./scripts/check-platform.sh
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 

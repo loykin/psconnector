@@ -12,6 +12,9 @@ mod macos;
 mod other;
 #[cfg(unix)]
 mod unix;
+// the sign-in window, for the systems with a web view
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod web_view;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -142,4 +145,20 @@ pub(crate) mod video_surface {
 
     /// How frames reach the GPU, for the log.
     pub(crate) const KIND: &str = super::imp::NATIVE_FRAMES;
+}
+
+/// Text recognition.
+pub(crate) mod text {
+    /// Recognized lines of text in a PNG image (Err where the system has no text recognition).
+    pub(crate) fn read_text(png: &[u8]) -> Result<Vec<String>, String> {
+        super::imp::read_text(png)
+    }
+}
+
+/// The in-app PSN sign-in window.
+pub(crate) mod web_login {
+    /// Runs the sign-in window (its own process) and exits; where the system has no web view, says so.
+    pub(crate) fn run() -> ! {
+        super::imp::run_web_login()
+    }
 }

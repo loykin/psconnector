@@ -23,6 +23,10 @@ pub(super) fn take_present_times() -> Vec<f32> {
     Vec::new()
 }
 
+pub(super) fn read_text(_png: &[u8]) -> Result<Vec<String>, String> {
+    Err("OCR is only supported on macOS for now".into())
+}
+
 pub(super) const NATIVE_FRAMES: &str = "copied (no native frames on this platform)";
 
 use std::sync::Arc;

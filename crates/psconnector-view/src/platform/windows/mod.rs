@@ -6,6 +6,7 @@ use std::process::{Child, Command};
 use psconnector::Button;
 
 pub(crate) use super::fallback::NativeFrames;
+pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
     NATIVE_FRAMES, current_headroom, frame_drawn, install_drawables, install_present_times, potential_headroom,
     set_fullscreen, take_present_times,
@@ -48,4 +49,8 @@ pub(super) fn share_hid_devices(_api: &mut hidapi::HidApi) {}
 
 pub(super) fn unnamed_button(_raw: u32) -> Option<Button> {
     None
+}
+
+pub(super) fn run_web_login() -> ! {
+    super::web_view::run(|| (), |_| {})
 }

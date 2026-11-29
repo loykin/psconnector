@@ -30,8 +30,8 @@ Nothing below `main` builds another purpose's implementation itself; it is given
 ## Rules
 
 1. **No platform checks outside `platform/` and `video/hw/`.** `cfg(target_os)`, `cfg(unix)`,
-   `cfg(windows)` and `cfg!(...)` appear only there (tests excepted). CI fails otherwise
-   (`scripts/check-platform.sh`).
+   `cfg(windows)` and `cfg!(...)` appear only there and in the library's `platform.rs` (tests excepted).
+   CI fails otherwise (`scripts/check-platform.sh`).
 2. **Drivers do not know the OS.** A DualSense driver asks `platform::hid` to open a device shared; how
    macOS or Windows does that is the platform's business.
 3. **Interfaces carry common ideas only.** Something only one device has (the DualSense's Bluetooth
@@ -106,12 +106,16 @@ decoder → frame supply → colour (HDR / SDR) → upscale → present → disp
 
 ```text
 psconnector-view/src/platform/
-  mod.rs        the OS-facing interface, and the one place that picks an implementation
-  macos/        hid, display (EDR, CAMetalLayer, present times), metal, vision, web_login, desktop
-  windows/      hid, web_login, process, desktop
-  unix.rs       shared by macOS and other Unixes: signals, sh, file permissions
-  other.rs      everything a platform does not have: answers "not available"
+  mod.rs        the OS-facing interface (process, files, desktop, hid, display, video_surface, text,
+                web_login) and the one place that picks an implementation
+  macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, vision.rs, web_login.rs
+  windows/      shell, signals, font, browser, sign-in window
+  other.rs      other systems (Linux and other Unixes)
+  unix.rs       shared by macOS and other Unixes: signals, sh, stopping a macro
+  fallback.rs   what a system without a feature answers ("not available"), shared
+  web_view.rs   the sign-in window (tao + wry) for systems with a web view
 
+psconnector/src/platform.rs   file permissions
 psconnector/src/video/hw/
   mod.rs        decoder interface
   macos/        vt.rs, hevc.rs, hdr10.rs (VideoToolbox)
