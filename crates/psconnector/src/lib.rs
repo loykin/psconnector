@@ -343,9 +343,9 @@ impl Client {
         }
         let task = self.ctrl_task.lock().unwrap().take();
         if let Some(mut t) = task {
-            // the console closes the control connection itself about 3 s after the session-end message;
-            // waiting for that is what the official app does, but nothing depends on it, so not for long
-            if tokio::time::timeout(Duration::from_millis(500), &mut t).await.is_err() {
+            // the official app closes the control connection itself, 1.0 s after the console's Disconnect
+            // (2.9 s after the session-end message); the console does not close it
+            if tokio::time::timeout(Duration::from_millis(1000), &mut t).await.is_err() {
                 let _ = self.ctrl.send(session::CtrlCmd::Close);
                 if tokio::time::timeout(Duration::from_secs(1), &mut t).await.is_err() {
                     log::warn!("control task did not stop in time; aborting it");

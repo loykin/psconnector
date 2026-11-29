@@ -266,9 +266,11 @@ impl Stream {
     }
 
     /// After our Disconnect is confirmed the console sends its own ("Client Shutdown", about 0.3-1 s later).
-    /// Acknowledges it, as the official client does, so the console does not keep resending it to a client
-    /// that has gone. Waits at most 1.5 s.
-    async fn answer_console_disconnect(&mut self, buf: &mut [u8]) {
+    /// Waits for it (at most 1.5 s) and does not answer it: in a capture of the official app the console's
+    /// Disconnect came 0.87 s after ours was confirmed, the app sent nothing more on the stream, and the
+    /// console did not send it again. Other messages still in flight are acknowledged, or the console resends
+    /// them every 200 ms until it gives up (seen in a capture of ours).
+    async fn wait_console_disconnect(&mut self, buf: &mut [u8]) {
         let end = Instant::now() + Duration::from_millis(1500);
         while let Ok(Ok(n)) = tokio::time::timeout_at(end, self.sock.recv(buf)).await {
             let Some(ctl) = takion::parse_control(&buf[..n]) else { continue };
@@ -277,11 +279,12 @@ impl Stream {
             }
             let Some((tsn, _, data)) = takion::parse_data(ctl.payload) else { continue };
             let disconnect = TakionMessage::decode(data).is_ok_and(|m| m.r#type == PayloadType::Disconnect as i32);
-            self.control(chunk::DATA_ACK, &takion::data_ack_payload(tsn), DATA_ACK_LENGTH).await;
-            if disconnect {
-                debug!("console sent its Disconnect");
-                return;
+            if !disconnect {
+                self.control(chunk::DATA_ACK, &takion::data_ack_payload(tsn), DATA_ACK_LENGTH).await;
+                continue;
             }
+            log::info!("console sent its Disconnect");
+            return;
         }
     }
 
@@ -310,7 +313,7 @@ impl Stream {
                         "console confirmed the disconnect after {} ms (attempt {attempt})",
                         started.elapsed().as_millis()
                     );
-                    self.answer_console_disconnect(buf).await;
+                    self.wait_console_disconnect(buf).await;
                     return;
                 }
             }

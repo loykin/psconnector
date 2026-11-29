@@ -60,10 +60,6 @@ pub(crate) fn run(args: Args) -> Result<()> {
         video_range,
     };
     let rt = tokio::runtime::Runtime::new()?;
-    rt.spawn(async {
-        session::wait_for_quit_signal().await;
-        QUIT.store(true, Ordering::SeqCst);
-    });
     // an address given on the command line is connected to as it is; otherwise the start screen finds the
     // console used last time by its id (its address may have changed) and connects to it
     let host = args.host;
@@ -110,12 +106,40 @@ pub(crate) fn run(args: Args) -> Result<()> {
         Arc::new(crate::input::NoPad)
     };
     let outputs = Outputs { audio: sound.then_some(audio_tx), muted, pad: pad_name, pad_out, recorder };
+    // Ctrl+C / SIGTERM: the window closes on its next frame. A window that is not drawing (hidden, or the start
+    // screen waiting between attempts) may never get one, so the session is closed and the program ends here
+    // if the window has not done it in a few seconds.
+    let quit_session = session.clone();
+    rt.spawn(async move {
+        session::wait_for_quit_signal().await;
+        QUIT.store(true, Ordering::SeqCst);
+        if let Some(ctx) = UI_CTX.get() {
+            ctx.request_repaint();
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if CLOSING.load(Ordering::SeqCst) {
+            // the window closed and its thread is ending the session: cutting that short leaves the console
+            // holding the session, refusing new ones as in use
+            return;
+        }
+        log::info!("quit: the window did not close, ending here");
+        let shared = quit_session.lock().unwrap().take();
+        if let Some(shared) = shared {
+            shared.stop_play.store(true, Ordering::SeqCst);
+            shared.release_all();
+            shared.pad_out.reset();
+            shared.client().close().await;
+        }
+        session::closes_done(std::time::Duration::from_secs(10)).await;
+        std::process::exit(0);
+    });
     let app_session = session.clone();
     let handle = rt.handle().clone();
     let result = eframe::run_native(
         "psconnector-view",
         options,
         Box::new(move |cc| {
+            let _ = UI_CTX.set(cc.egui_ctx.clone());
             setup_fonts(&cc.egui_ctx);
             theme::apply(&cc.egui_ctx);
             // a macro to run starts by itself; otherwise the start screen waits, so the stream can be picked
@@ -131,15 +155,20 @@ pub(crate) fn run(args: Args) -> Result<()> {
             }))
         }),
     );
+    CLOSING.store(true, Ordering::SeqCst);
     let shared = session.lock().unwrap().take();
     if let Some(shared) = shared {
+        let t0 = std::time::Instant::now();
         shared.stop_play.store(true, Ordering::SeqCst);
         shared.release_all();
         // no trigger resistance or rumble left on the local pad (written by its thread meanwhile)
         shared.pad_out.reset();
         rt.block_on(shared.client().close());
+        log::info!("session closed in {} ms", t0.elapsed().as_millis());
         println!("closed");
     }
+    // a session ended with Disconnect just before quitting is still being ended
+    rt.block_on(session::closes_done(std::time::Duration::from_secs(10)));
     result.map_err(|e| anyhow!("window error: {e}"))
 }
 
@@ -153,6 +182,10 @@ pub(crate) fn frame_latency() -> u32 {
 
 /// Set by Ctrl+C / SIGTERM: close the window and end the session cleanly.
 pub(crate) static QUIT: AtomicBool = AtomicBool::new(false);
+/// Set once the window has closed and the main thread is ending the session.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// The window's context, so the quit signal can wake it.
+static UI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 
 /// Command-line choices, kept until a console is connected.
 pub(crate) struct Launch {

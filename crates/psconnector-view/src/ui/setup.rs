@@ -279,7 +279,7 @@ impl Setup {
             if cancelled() {
                 // cancelled while a try was under way and it got through: end that session properly
                 if let Ok(c) = r {
-                    c.close().await;
+                    crate::session::spawn_close(&tokio::runtime::Handle::current(), std::sync::Arc::new(c));
                 }
                 return;
             }

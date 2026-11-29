@@ -295,9 +295,37 @@ pub(crate) fn end_session(rt: &tokio::runtime::Handle, sh: &Arc<Shared>) {
     if let Some(t) = sh.serve_task.lock().unwrap().take() {
         t.abort();
     }
-    let c = sh.client();
-    rt.spawn(async move { c.close().await });
+    spawn_close(rt, sh.client());
     println!("disconnected");
+}
+
+/// Sessions still being ended with the console. Ending one takes about 2.5 s (the official app takes as long);
+/// a program that exits meanwhile, or a new session asked for meanwhile, leaves the console holding the old
+/// one and refusing new ones as in use for minutes.
+static CLOSES: std::sync::LazyLock<tokio::sync::watch::Sender<usize>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+/// Ends `client`'s session in the background; `closes_done` waits for it.
+pub(crate) fn spawn_close(rt: &tokio::runtime::Handle, client: Arc<Client>) {
+    CLOSES.send_modify(|n| *n += 1);
+    rt.spawn(async move {
+        client.close().await;
+        CLOSES.send_modify(|n| *n -= 1);
+    });
+}
+
+/// Waits (at most `limit`) until every session handed to `spawn_close` has ended.
+pub(crate) async fn closes_done(limit: Duration) {
+    let mut rx = CLOSES.subscribe();
+    if *rx.borrow() == 0 {
+        return;
+    }
+    log::info!("waiting for the previous session to end");
+    let t0 = Instant::now();
+    match tokio::time::timeout(limit, rx.wait_for(|n| *n == 0)).await {
+        Ok(_) => log::info!("previous session ended after {} ms", t0.elapsed().as_millis()),
+        Err(_) => log::warn!("previous session still ending after {} s", limit.as_secs()),
+    }
 }
 
 /// Runs macros' schedules and time limits, and handles a quit signal, off the window thread:
@@ -328,6 +356,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                         sh.release_all();
                         sh.pad_out.reset();
                         rt.block_on(sh.client().close());
+                        rt.block_on(closes_done(Duration::from_secs(10)));
                         println!("closed");
                         std::process::exit(0);
                     }
@@ -376,12 +405,23 @@ pub(crate) async fn wait_for_quit_signal() {
 /// session is connected") for a while after the last one ended, and every refused request starts that
 /// again: measured 2026-11, a request 4-30 s after a refusal was refused again (so retrying every 30 s kept
 /// it refused for minutes), one 36 s or more after it was accepted. It also resets or refuses the TCP
-/// connection during that time; once it has said busy, those wait as long. Other passing errors (a
-/// console still waking up) are tried again after 3 s.
+/// connection during that time: in every log so far a reset first try was followed by a busy answer 3 s
+/// later, so a reset waits as long too (the start screen has already waited for the console to say it is
+/// on). Other passing errors (a console still waking up and slow to answer) are tried again after 3 s.
 const BUSY_RETRY: Duration = Duration::from_secs(45);
 
+/// The console is on but turning the session away: busy, or the TCP connection reset. (A refused connection
+/// is not: the console refuses the second connection for a moment after init, see `net::session`.)
+fn busy_like(e: &psconnector::Error) -> bool {
+    match e {
+        psconnector::Error::Busy => true,
+        psconnector::Error::Io(io) => io.kind() == std::io::ErrorKind::ConnectionReset,
+        _ => false,
+    }
+}
+
 fn retry_delay(e: &psconnector::Error, seen_busy: bool) -> Duration {
-    if seen_busy || matches!(e, psconnector::Error::Busy) { BUSY_RETRY } else { Duration::from_secs(3) }
+    if seen_busy || busy_like(e) { BUSY_RETRY } else { Duration::from_secs(3) }
 }
 
 /// Sleeps `d`, or less if `cancel` is set meanwhile; false when cancelled.
@@ -405,6 +445,8 @@ pub(crate) async fn connect(
     note: &(dyn Fn(String) + Sync),
     cancel: &AtomicBool,
 ) -> Result<Client> {
+    // a session still being ended counts as connected to the console
+    closes_done(Duration::from_secs(10)).await;
     let t0 = Instant::now();
     let (mut attempt, mut seen_busy) = (0, false);
     loop {
@@ -418,7 +460,7 @@ pub(crate) async fn connect(
                 return Ok(c);
             }
             Err(e) if t0.elapsed() < Duration::from_secs(180) && is_transient(&e) => {
-                seen_busy |= matches!(e, psconnector::Error::Busy);
+                seen_busy |= busy_like(&e);
                 let delay = retry_delay(&e, seen_busy);
                 log::info!(
                     "connect to {host}: attempt {attempt} at {:.0} s: {e}; next in {} s",
@@ -475,5 +517,8 @@ mod tests {
         assert_eq!(retry_delay(&waking, false), Duration::from_secs(3));
         // a reset while the console is still busy waits as long as a refusal
         assert_eq!(retry_delay(&waking, true), Duration::from_secs(45));
+        // the console turning the TCP connection away is followed by a busy answer
+        let reset = psconnector::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert_eq!(retry_delay(&reset, false), Duration::from_secs(45));
     }
 }

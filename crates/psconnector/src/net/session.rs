@@ -129,6 +129,25 @@ fn rejection(stage: &str, resp: &Response) -> Error {
     Error::Rejected(format!("{stage}: {why}"))
 }
 
+/// Opens the second connection, for `sess/ctrl`. The console answers init and closes that connection, then
+/// turns a new one away (RST to the SYN, "connection refused") for a moment: in a capture of ours the SYN
+/// sent 0.6 ms after init was refused on three tries in a row. The official app opens it 0.8 s after init;
+/// waits as long, and tries again a few times if it is still refused.
+async fn connect_ctrl(host: &str) -> Result<TcpStream> {
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let mut tries = 0;
+    loop {
+        match TcpStream::connect((host, PORT)).await {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && tries < 4 => {
+                tries += 1;
+                debug!("session auth: connection refused, trying again ({tries})");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            r => return Ok(r?),
+        }
+    }
+}
+
 pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> Result<Started> {
     if reg.host_type != "PS5" {
         return Err(Error::Unsupported(format!("only PS5 is supported ({})", reg.host_type)));
@@ -184,7 +203,7 @@ pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> R
         // chiaki-ng: without it some adaptive trigger effects (Bow, for one) come in a form the pad ignores
         ("RP-PadProcNo", "3".into()),
     ];
-    let mut sock = TcpStream::connect((host, PORT)).await?;
+    let mut sock = connect_ctrl(host).await?;
     let resp = request(&mut sock, host, "/sie/ps5/rp/sess/ctrl", &headers).await?;
     if resp.status != 200 {
         return Err(rejection("session auth", &resp));
