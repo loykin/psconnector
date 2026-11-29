@@ -76,13 +76,10 @@ fn map(b: Pad) -> Option<Button> {
     })
 }
 
-/// PS5 buttons for pad buttons gilrs leaves unnamed, by their raw code. gilrs reports the DualSense
-/// touchpad click (and the Edge's extra buttons) as `Unknown`, so without this the map, menus and anything
-/// else on the touchpad cannot be reached from a local pad.
+/// PS5 buttons for pad buttons gilrs leaves unnamed (the DualSense touchpad click, the Edge's extra
+/// buttons), by their raw code, which depends on the system.
 fn unnamed(raw: u32) -> Option<Button> {
-    // macOS (IOKit): HID usage page 9 (buttons) << 16 | usage; the DualSense touchpad click is usage 14
-    const MACOS_TOUCHPAD: u32 = 0x0009_000E;
-    (cfg!(target_os = "macos") && raw == MACOS_TOUCHPAD).then_some(Button::Touchpad)
+    crate::platform::hid::unnamed_button(raw)
 }
 
 /// The stick slot (0/1 left x/y, 2/3 right x/y) and value, y pointing down as the PS5 expects, for a gilrs
@@ -232,13 +229,6 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn touchpad_click_reaches_the_ps5() {
-        assert_eq!(unnamed(0x0009_000E), Some(Button::Touchpad));
-        assert_eq!(unnamed(0x0009_0007), None, "L2's digital click stays with the analog trigger");
-    }
 
     #[test]
     fn idle_pad_sends_nothing_and_centering_is_sent_once() {

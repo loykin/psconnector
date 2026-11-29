@@ -18,6 +18,7 @@ mod controller;
 mod crypto;
 mod error;
 mod net;
+mod platform;
 mod stream;
 mod video;
 

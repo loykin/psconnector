@@ -18,14 +18,6 @@ use crate::ui::{setup, theme};
 use crate::video::gpu;
 use crate::{session, sound};
 
-/// System font with Korean glyphs (falls back to egui's default font if missing)
-#[cfg(target_os = "macos")]
-const FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
-#[cfg(target_os = "windows")]
-const FONT: &str = "C:\\Windows\\Fonts\\malgun.ttf";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-const FONT: &str = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf";
-
 /// Opens the window and runs until it is closed.
 pub(crate) fn run(args: Args) -> Result<()> {
     let mut macro_sources = args.macro_sources;
@@ -296,7 +288,7 @@ pub(crate) fn app_icon() -> Option<egui::IconData> {
 
 pub(crate) fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    if let Ok(data) = std::fs::read(FONT) {
+    if let Ok(data) = std::fs::read(crate::platform::desktop::UI_FONT) {
         fonts.font_data.insert("korean".into(), Arc::new(egui::FontData::from_owned(data)));
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts.families.entry(family).or_default().insert(0, "korean".into());

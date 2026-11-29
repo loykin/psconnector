@@ -1,0 +1,45 @@
+//! Windows.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+
+use psconnector::Button;
+
+pub(super) async fn wait_for_quit_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+pub(super) fn catch_interrupt() {
+    // Stop kills the process here; the window releases all input once a macro has ended.
+}
+
+pub(super) fn interrupted() -> bool {
+    false
+}
+
+pub(super) fn shell_command(line: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("cmd");
+    cmd.arg("/C").raw_arg(line);
+    cmd
+}
+
+pub(super) fn interrupt(child: &mut Child) {
+    let _ = child.kill();
+}
+
+pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
+    None
+}
+
+pub(super) const UI_FONT: &str = "C:\\Windows\\Fonts\\malgun.ttf";
+
+pub(super) fn open_url(url: &str) -> std::io::Result<()> {
+    Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().map(drop)
+}
+
+pub(super) fn share_hid_devices(_api: &mut hidapi::HidApi) {}
+
+pub(super) fn unnamed_button(_raw: u32) -> Option<Button> {
+    None
+}

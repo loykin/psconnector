@@ -101,13 +101,7 @@ enum Confirm {
 
 /// Opens a web page in the default browser.
 fn open_browser(url: &str) {
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
-    if let Err(e) = r {
+    if let Err(e) = crate::platform::desktop::open_url(url) {
         log::warn!("cannot open the browser: {e}");
     }
 }

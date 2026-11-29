@@ -38,8 +38,7 @@ pub(super) fn spawn(
                     return;
                 }
             };
-            #[cfg(target_os = "macos")]
-            api.set_open_exclusive(false);
+            crate::platform::hid::share_devices(&mut api);
             loop {
                 let dev = api.refresh_devices().ok().and_then(|_| {
                     let info = api.device_list().find(|d| d.vendor_id() == SONY && PADS.contains(&d.product_id()))?;

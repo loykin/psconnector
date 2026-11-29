@@ -387,18 +387,9 @@ pub(crate) fn spawn_frame_repaint(sh: Arc<Shared>) {
         .expect("frame repaint thread");
 }
 
-/// Waits for Ctrl+C (and SIGTERM on Unix).
+/// Waits for Ctrl+C (and SIGTERM where there is one).
 pub(crate) async fn wait_for_quit_signal() {
-    #[cfg(unix)]
-    {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
+    crate::platform::process::wait_for_quit_signal().await
 }
 
 /// How long to wait before asking again after a refusal. A PS5 refuses a new session ("another Remote Play

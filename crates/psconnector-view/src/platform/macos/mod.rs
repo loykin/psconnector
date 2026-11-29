@@ -1,0 +1,40 @@
+//! macOS.
+
+use std::path::{Path, PathBuf};
+
+use psconnector::Button;
+
+pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
+
+pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
+    Some(home.join(".Trash")).filter(|p| p.is_dir())
+}
+
+pub(super) const UI_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
+
+pub(super) fn open_url(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("open").arg(url).spawn().map(drop)
+}
+
+pub(super) fn share_hid_devices(api: &mut hidapi::HidApi) {
+    // IOKit opens HID devices exclusively by default, which would take the pad away from gilrs
+    api.set_open_exclusive(false);
+}
+
+pub(super) fn unnamed_button(raw: u32) -> Option<Button> {
+    // IOKit: HID usage page 9 (buttons) << 16 | usage. gilrs reports the DualSense touchpad click (usage 14)
+    // as `Unknown`, so without this the map, menus and anything else on the touchpad cannot be reached.
+    const TOUCHPAD: u32 = 0x0009_000E;
+    (raw == TOUCHPAD).then_some(Button::Touchpad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touchpad_click_reaches_the_ps5() {
+        assert_eq!(unnamed_button(0x0009_000E), Some(Button::Touchpad));
+        assert_eq!(unnamed_button(0x0009_0007), None, "L2's digital click stays with the analog trigger");
+    }
+}

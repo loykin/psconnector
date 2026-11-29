@@ -490,7 +490,8 @@ pub(crate) fn save_row(ui: &mut egui::Ui, name: &mut String, line: &str) -> (boo
 
 /// The second step of deleting a recording. Returns (delete, cancel) pressed.
 pub(crate) fn delete_confirm(ui: &mut egui::Ui, name: &str) -> (bool, bool) {
-    let where_to = if cfg!(target_os = "macos") { "It goes to the Trash." } else { "This cannot be undone." };
+    let where_to =
+        if crate::macros::trash_dir().is_some() { "It goes to the Trash." } else { "This cannot be undone." };
     ui.label(theme::caption(ui, format!("Delete “{name}”? {where_to}")));
     ui.horizontal(|ui| (theme::destructive(ui, true, "Delete").clicked(), theme::ghost(ui, true, "Cancel").clicked()))
         .inner

@@ -10,7 +10,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -25,25 +24,6 @@ const POLL: Duration = Duration::from_millis(100);
 /// A checkpoint counts as reached after this many matching looks in a row (a single similar frame
 /// during a fade is not enough).
 const STABLE: u32 = 2;
-
-static STOP: AtomicBool = AtomicBool::new(false);
-
-#[cfg(unix)]
-fn catch_interrupt() {
-    extern "C" fn on_signal(_: libc::c_int) {
-        STOP.store(true, Ordering::SeqCst);
-    }
-    // SAFETY: the handler only stores to an atomic, which is async-signal-safe
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
-}
-
-#[cfg(not(unix))]
-fn catch_interrupt() {
-    // Stop kills the process here; the window releases all input once a macro has ended.
-}
 
 struct Port {
     w: TcpStream,
@@ -97,7 +77,7 @@ struct Checkpoint {
 /// Sleeps until `until`, waking early on Stop.
 fn sleep_until(until: Instant) -> bool {
     loop {
-        if STOP.load(Ordering::SeqCst) {
+        if crate::platform::process::interrupted() {
             return false;
         }
         let now = Instant::now();
@@ -113,7 +93,7 @@ fn reach(port: &mut Port, n: usize, cp: &Checkpoint) -> Result<bool> {
     let started = Instant::now();
     let (mut best, mut stable, mut last_note) = (None, 0, Instant::now());
     loop {
-        if STOP.load(Ordering::SeqCst) {
+        if crate::platform::process::interrupted() {
             return Ok(false);
         }
         let d = record::difference(&port.thumb(cp.region)?, &cp.thumb);
@@ -204,7 +184,7 @@ fn lap(port: &mut Port, events: &[(f64, Event)], checkpoints: &[Checkpoint]) -> 
 
 /// Entry point for `--replay`; the process exit code is 0 when it finished or was stopped.
 pub(crate) fn run(path: &Path, repeat: Option<u32>) -> ! {
-    catch_interrupt();
+    crate::platform::process::catch_interrupt();
     let result = (|| -> Result<()> {
         let (events, checkpoints, saved) = load(path)?;
         // the bar passes the run's own repeat count; the file's is for running it by hand

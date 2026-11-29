@@ -40,6 +40,7 @@ mod commands;
 mod input;
 mod macros;
 mod ocr;
+mod platform;
 mod quality;
 mod session;
 mod sound;

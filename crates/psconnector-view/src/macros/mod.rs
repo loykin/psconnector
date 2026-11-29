@@ -591,8 +591,8 @@ impl Runner {
 }
 
 /// The system Trash, where deleted recordings go so they can be restored (macOS; elsewhere they are removed).
-fn trash_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") { Some(home().join(".Trash")).filter(|p| p.is_dir()) } else { None }
+pub(crate) fn trash_dir() -> Option<PathBuf> {
+    crate::platform::files::trash_dir(&home())
 }
 
 /// Moves a recording's folder to `trash` (or deletes it without one). Refuses anything that is not a real
@@ -631,33 +631,14 @@ fn remove_recording(
 }
 
 /// Runs the macro command line through the system shell.
-#[cfg(unix)]
 pub(crate) fn shell_command(line: &str) -> Command {
-    // `exec` replaces the shell with the macro so the stop signal reaches the macro, not the shell
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c").arg(format!("exec {line}"));
-    cmd
+    crate::platform::process::shell_command(line)
 }
 
-#[cfg(windows)]
-pub(crate) fn shell_command(line: &str) -> Command {
-    use std::os::windows::process::CommandExt;
-    let mut cmd = Command::new("cmd");
-    cmd.arg("/C").raw_arg(line);
-    cmd
-}
-
-/// Asks the macro to clean up and exit: SIGINT on Unix (KeyboardInterrupt in Python),
-/// an immediate kill elsewhere.
-#[cfg(unix)]
+/// Asks the macro to clean up and exit (SIGINT, KeyboardInterrupt in Python), or ends it where that
+/// cannot be asked.
 pub(crate) fn interrupt(child: &mut Child) {
-    // SAFETY: only sends a signal to the pid of a child process we spawned
-    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
-}
-
-#[cfg(not(unix))]
-pub(crate) fn interrupt(child: &mut Child) {
-    let _ = child.kill();
+    crate::platform::process::interrupt(child)
 }
 
 #[cfg(all(test, unix))]

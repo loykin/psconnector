@@ -103,15 +103,9 @@ fn write(path: &PathBuf, root: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The file holds keys to the console: readable by this user only (Unix).
+/// The file holds keys to the console: readable by this user only.
 fn restrict(path: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
+    crate::platform::restrict_to_user(path);
 }
 
 /// Adds (or keeps) a signed-in account in the file.
