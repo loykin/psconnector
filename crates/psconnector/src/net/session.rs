@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::error::{Error, Result, protocol};
+use crate::error::{Error, Result, at, protocol};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use log::{debug, info, warn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -153,7 +153,8 @@ pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> R
         return Err(Error::Unsupported(format!("only PS5 is supported ({})", reg.host_type)));
     }
     // 1. init → nonce
-    let mut sock = TcpStream::connect((host, PORT)).await?;
+    const INIT: &str = "session init (TCP 9295, first connection)";
+    let mut sock = TcpStream::connect((host, PORT)).await.map_err(Error::from).map_err(at(INIT))?;
     let resp = request(
         &mut sock,
         host,
@@ -165,7 +166,8 @@ pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> R
             ("Rp-Version", RP_VERSION_PS5.into()),
         ],
     )
-    .await?;
+    .await
+    .map_err(at(INIT))?;
     drop(sock);
     if resp.status != 200 {
         return Err(rejection("session init", &resp));
@@ -203,8 +205,9 @@ pub async fn start(host: &str, reg: &Registration, video_codec: VideoCodec) -> R
         // chiaki-ng: without it some adaptive trigger effects (Bow, for one) come in a form the pad ignores
         ("RP-PadProcNo", "3".into()),
     ];
-    let mut sock = connect_ctrl(host).await?;
-    let resp = request(&mut sock, host, "/sie/ps5/rp/sess/ctrl", &headers).await?;
+    const AUTH: &str = "session auth (TCP 9295, second connection)";
+    let mut sock = connect_ctrl(host).await.map_err(at(AUTH))?;
+    let resp = request(&mut sock, host, "/sie/ps5/rp/sess/ctrl", &headers).await.map_err(at(AUTH))?;
     if resp.status != 200 {
         return Err(rejection("session auth", &resp));
     }

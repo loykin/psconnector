@@ -463,8 +463,7 @@ const BUSY_RETRY: Duration = Duration::from_secs(45);
 fn busy_like(e: &psconnector::Error) -> bool {
     match e {
         psconnector::Error::Busy => true,
-        psconnector::Error::Io(io) => io.kind() == std::io::ErrorKind::ConnectionReset,
-        _ => false,
+        e => e.io_kind() == Some(std::io::ErrorKind::ConnectionReset),
     }
 }
 
@@ -536,10 +535,7 @@ pub(crate) fn is_transient(e: &psconnector::Error) -> bool {
         psconnector::Error::Busy => true,
         // a console that has just woken up can be slow to finish the session setup
         psconnector::Error::Timeout(_) | psconnector::Error::NoResponse { .. } => true,
-        psconnector::Error::Io(io) => {
-            matches!(io.kind(), ConnectionRefused | ConnectionReset | std::io::ErrorKind::TimedOut)
-        }
-        _ => false,
+        e => matches!(e.io_kind(), Some(ConnectionRefused | ConnectionReset | std::io::ErrorKind::TimedOut)),
     }
 }
 
@@ -568,5 +564,13 @@ mod tests {
         // the console turning the TCP connection away is followed by a busy answer
         let reset = psconnector::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
         assert_eq!(retry_delay(&reset, false), Duration::from_secs(45));
+        // the same with the setup step named
+        let stage = "session auth (TCP 9295, second connection)";
+        let named = psconnector::Error::Network { stage, source: std::io::ErrorKind::ConnectionReset.into() };
+        assert_eq!(retry_delay(&named, false), Duration::from_secs(45));
+        let refused = psconnector::Error::Network { stage, source: std::io::ErrorKind::ConnectionRefused.into() };
+        assert!(is_transient(&refused));
+        assert_eq!(retry_delay(&refused, false), Duration::from_secs(3));
+        assert_eq!(refused.to_string(), format!("{stage}: connection refused"));
     }
 }

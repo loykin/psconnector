@@ -40,8 +40,34 @@ pub enum Error {
     #[error("unsupported: {0}")]
     Unsupported(String),
 
+    /// A step of the session setup failed at the network level: which step, and the system's error.
+    #[error("{stage}: {source}")]
+    Network {
+        stage: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// The system's error kind, for an error that came from the network or a file.
+    pub fn io_kind(&self) -> Option<std::io::ErrorKind> {
+        match self {
+            Self::Io(e) | Self::Network { source: e, .. } => Some(e.kind()),
+            _ => None,
+        }
+    }
+}
+
+/// Names the setup step a network error happened in (other errors pass through).
+pub(crate) fn at(stage: &'static str) -> impl FnOnce(Error) -> Error {
+    move |e| match e {
+        Error::Io(source) => Error::Network { stage, source },
+        e => e,
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
