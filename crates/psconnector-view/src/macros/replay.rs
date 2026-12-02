@@ -230,18 +230,22 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// A stand-in for psconnector-view's command port: logs commands with their time, and shows `screen`
-    /// (a checkpoint-sized picture) to `thumb`.
+    /// (a checkpoint-sized picture) to `thumb`, logging when each look happened and what it showed (the
+    /// first byte), on the same clock.
     type Sent = Arc<Mutex<Vec<(f64, Value)>>>;
+    type Looks = Arc<Mutex<Vec<(f64, u8)>>>;
 
     fn events(list: &[Value]) -> Events {
         list.iter().filter_map(record::read_event).collect()
     }
 
-    fn fake_port(screen: Arc<Mutex<Vec<u8>>>) -> (u16, Sent) {
+    fn fake_port(screen: Arc<Mutex<Vec<u8>>>) -> (u16, Sent, Looks) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
         let seen = log.clone();
+        let looks = Arc::new(Mutex::new(Vec::new()));
+        let looked = looks.clone();
         std::thread::spawn(move || {
             let (sock, _) = listener.accept().unwrap();
             let t0 = Instant::now();
@@ -250,6 +254,7 @@ mod tests {
                 let m: Value = serde_json::from_str(&line).unwrap();
                 if m.get("thumb").is_some() {
                     let px = screen.lock().unwrap().clone();
+                    looked.lock().unwrap().push((t0.elapsed().as_secs_f64(), px[0]));
                     let (tw, th) = record::THUMB;
                     w.write_all(format!("ok {tw} {th} {}\n", px.len()).as_bytes()).unwrap();
                     w.write_all(&px).unwrap();
@@ -259,7 +264,7 @@ mod tests {
                 }
             }
         });
-        (port, log)
+        (port, log, looks)
     }
 
     #[test]
@@ -267,7 +272,7 @@ mod tests {
         let size = record::THUMB.0 * record::THUMB.1 * 3;
         let (menu, loading) = (vec![200u8; size], vec![0u8; size]);
         let screen = Arc::new(Mutex::new(loading.clone()));
-        let (port, log) = fake_port(screen.clone());
+        let (port, log, looks) = fake_port(screen.clone());
         let checkpoints = vec![Checkpoint {
             t: 1.0,
             thumb: menu.clone(),
@@ -297,14 +302,21 @@ mod tests {
         assert!(log[0].0 > 0.09 && log[0].0 < 0.3, "first input at its recorded time: {}", log[0].0);
         let (stick_at, stick) = &log[2];
         assert_eq!(stick["stick"], "left");
-        // reached at 0.6 s or a little later (two matching looks), then 0.2 s as recorded
-        assert!(*stick_at > 0.75 && *stick_at < 1.2, "stick sent {stick_at:.2} s in");
+        // the checkpoint is reached on the second look that shows the menu; the stick follows 0.2 s later,
+        // as recorded. Measured from those looks, not from the start, so a slow machine does not matter.
+        let looks = looks.lock().unwrap();
+        let menu_looks: Vec<f64> = looks.iter().filter(|(_, px)| *px == 200).map(|(t, _)| *t).collect();
+        assert!(menu_looks.len() >= 2, "the menu was looked at twice: {looks:?}");
+        let reached = menu_looks[1];
+        assert!(reached > 0.55, "not reached before the load ended: {reached:.2} s");
+        let after = stick_at - reached;
+        assert!(after > 0.18 && after < 0.6, "stick sent {after:.2} s after the checkpoint (recorded: 0.2 s)");
     }
 
     #[test]
     fn a_checkpoint_that_never_comes_ends_the_replay() {
         let size = record::THUMB.0 * record::THUMB.1 * 3;
-        let (port, log) = fake_port(Arc::new(Mutex::new(vec![0u8; size])));
+        let (port, log, _) = fake_port(Arc::new(Mutex::new(vec![0u8; size])));
         let checkpoints = vec![Checkpoint {
             t: 0.0,
             thumb: vec![255; size],
