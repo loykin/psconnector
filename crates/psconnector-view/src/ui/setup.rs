@@ -127,10 +127,12 @@ impl Setup {
         s
     }
 
-    /// Back from a session the user disconnected: lists the consoles but does not connect by itself (the
-    /// console is still letting that session go, and the user just chose to leave it).
-    pub fn after_disconnect(rt: tokio::runtime::Handle, opts: Options) -> Self {
+    /// Back from a session, left by the user or `lost` (why): lists the consoles but does not connect by
+    /// itself (the console is still letting that session go). Why it was lost stays on screen until the next
+    /// connect.
+    pub fn after_disconnect(rt: tokio::runtime::Handle, opts: Options, lost: Option<String>) -> Self {
         let mut s = Self::idle(rt, opts);
+        s.error = lost.map(|why| format!("{LOST}{why}"));
         s.search();
         s
     }
@@ -787,8 +789,15 @@ impl Setup {
     }
 }
 
+/// How an error from a lost session starts (`after_disconnect`).
+const LOST: &str = "Disconnected: ";
+
 /// Turns errors the user can fix into a title and what to do; others are shown as they are.
 fn explain_error(e: &str) -> (Option<String>, String) {
+    if let Some(why) = e.strip_prefix(LOST) {
+        let (title, body) = explain_error(why);
+        return (title.or_else(|| Some("Disconnected".into())), body);
+    }
     let addr = e.split(':').next().unwrap_or("").trim();
     if e.contains("os error 51") || e.contains("os error 65") || e.contains("Network is unreachable") {
         let title = if addr.is_empty() || addr.contains(' ') {
@@ -806,4 +815,18 @@ fn explain_error(e: &str) -> (Option<String>, String) {
         );
     }
     (None, e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_session_is_titled_and_keeps_the_network_advice() {
+        let (title, body) = explain_error(&format!("{LOST}console disconnected: Client Shutdown"));
+        assert_eq!(title.as_deref(), Some("Disconnected"));
+        assert_eq!(body, "console disconnected: Client Shutdown");
+        let (title, _) = explain_error(&format!("{LOST}UDP receive failed repeatedly: No route (os error 65)"));
+        assert_eq!(title.as_deref(), Some("Cannot reach the PS5"));
+    }
 }

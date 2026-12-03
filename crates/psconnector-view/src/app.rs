@@ -210,11 +210,16 @@ impl eframe::App for App {
         match &mut self.state {
             State::Viewer(v) => {
                 v.ui(ui, frame);
-                if v.shared.leave.load(Ordering::SeqCst) {
+                // left by the user, or lost: either way back to the start screen, saying why when it was lost
+                let lost = v.shared.lost();
+                if v.shared.leave.load(Ordering::SeqCst) || lost.is_some() {
+                    if let Some(why) = &lost {
+                        log::warn!("connection lost: {why}");
+                    }
                     end_session(&self.rt, &v.shared);
                     *self.session.lock().unwrap() = None;
                     let opts = self.launch.options(*v.shared.quality.lock().unwrap());
-                    self.state = State::Setup(Box::new(setup::Setup::after_disconnect(self.rt.clone(), opts)));
+                    self.state = State::Setup(Box::new(setup::Setup::after_disconnect(self.rt.clone(), opts, lost)));
                 }
             }
             State::Setup(s) => {

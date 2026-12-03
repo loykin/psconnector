@@ -57,6 +57,18 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Why the connection is gone when the user did not leave: the console or the network ended it, or a
+    /// reconnect at another quality failed. None while it is up or a reconnect is under way.
+    pub(crate) fn lost(&self) -> Option<String> {
+        if let Some(note) = self.reconnecting.lock().unwrap().as_deref() {
+            return (!note.starts_with("reconnecting")).then(|| note.to_string());
+        }
+        match self.client().phase() {
+            psconnector::Phase::Closed(why) => Some(why),
+            _ => None,
+        }
+    }
+
     /// Changes the picture adjustment for this session. Named presets are persisted separately;
     /// a new session always starts from the untouched picture.
     pub(crate) fn set_picture(&self, p: picture::Picture) {
