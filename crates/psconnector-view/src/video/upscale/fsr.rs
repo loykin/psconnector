@@ -5,6 +5,7 @@ use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 
 use super::{Method, Size, Upscale};
+use crate::video::commands::Commands;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -100,7 +101,8 @@ impl Method for Fsr {
         self.bound = Some(Bound { input, output, easu, rcas, result: result.clone() });
     }
 
-    fn draw(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &Upscale) {
+    fn draw(&mut self, queue: &wgpu::Queue, commands: &mut Commands, settings: &Upscale) {
+        let encoder = commands.wgpu();
         let Some(b) = &self.bound else { return };
         let params = |input: Size, output: Size| Params {
             in_size: [input.0 as f32, input.1 as f32],

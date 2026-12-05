@@ -100,7 +100,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
             theme::apply(&cc.egui_ctx);
             // a macro to run starts by itself; otherwise the start screen waits, so the stream can be picked
             let resume_last = launch.autorun.is_some();
-            let setup = setup::Setup::new(handle.clone(), launch.options(launch.quality), host, resume_last);
+            let setup = setup::Setup::new(handle.clone(), launch.stream_pick(launch.quality), host, resume_last);
             Ok(Box::new(App {
                 rt: handle,
                 launch,
@@ -163,6 +163,10 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
+    pub(crate) fn stream_pick(&self, q: Quality) -> setup::StreamPick {
+        setup::StreamPick { opts: self.options(q), quality: q, bitrate_kbps: self.bitrate_kbps }
+    }
+
     pub(crate) fn options(&self, q: Quality) -> Options {
         Options {
             audio: self.use_audio,
@@ -218,15 +222,24 @@ impl eframe::App for App {
                     }
                     end_session(&self.rt, &v.shared);
                     *self.session.lock().unwrap() = None;
-                    let opts = self.launch.options(*v.shared.quality.lock().unwrap());
-                    self.state = State::Setup(Box::new(setup::Setup::after_disconnect(self.rt.clone(), opts, lost)));
+                    let pick = self.launch.stream_pick(*v.shared.quality.lock().unwrap());
+                    self.state = State::Setup(Box::new(setup::Setup::after_disconnect(self.rt.clone(), pick, lost)));
                 }
             }
             State::Setup(s) => {
                 if session::QUIT.load(Ordering::SeqCst) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if let Some((host, client)) = s.ui(ui) {
+                if let Some((host, client)) = s.ui(
+                    ui,
+                    self.gpu_video.as_ref(),
+                    crate::ui::settings::Pad {
+                        name: self.outputs.pad.lock().unwrap().clone(),
+                        output: &*self.outputs.pad_out,
+                    },
+                ) {
+                    // the stream may have been changed in the settings before connecting
+                    self.launch.quality = s.quality();
                     match start_session(&self.rt, &self.launch, &self.outputs, host, client) {
                         Ok((shared, runner)) => {
                             let _ = shared.ctx.set(ctx.clone());

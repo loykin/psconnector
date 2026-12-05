@@ -29,6 +29,7 @@ pub(crate) fn spawn_h264_decoder(
             let mut levels_logged = false;
             // frames in a row that gave no picture
             let mut failing = 0u32;
+            let mut super_res = super::super_res::SuperRes::default();
             let mut hw = if std::env::var("PSCONNECTOR_H264").as_deref() == Ok("software") {
                 None
             } else {
@@ -88,6 +89,11 @@ pub(crate) fn spawn_h264_decoder(
                                         let bt709 = color.unwrap_or_default().matrix == Matrix::Bt709;
                                         PixelFormat::Nv12 { full_range, bt709 }
                                     }
+                                };
+                                let buf = match format {
+                                    // the scaler takes video-range 4:2:0 as decoded
+                                    PixelFormat::Nv12 { .. } => super_res.apply(buf, matches!(coded, super::hw::Coded::Nv12 { full_range: true })),
+                                    _ => buf,
                                 };
                                 out.send_replace(Some(Arc::new(Frame::native(buf, format, index))));
                                 stats.shown += 1;

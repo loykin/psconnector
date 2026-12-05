@@ -1,4 +1,4 @@
-//! The streaming window: video, the bar and the picture controls.
+//! The streaming window: video, the bar, and one side panel at a time (Picture or Settings).
 
 pub(crate) mod bar;
 mod picture_panel;
@@ -26,7 +26,9 @@ pub(crate) struct Viewer {
     pub(crate) fps: FpsMeter,
     /// Picture adjustment: tables for the version in use and the settings window
     pub(crate) lut: Option<(u64, picture::Lut)>,
-    pub(crate) picture_open: bool,
+    /// The side panel open beside the video
+    pub(crate) side: Side,
+    pub(crate) settings_section: crate::ui::settings::Section,
     pub(crate) preset_name: String,
     /// Time spent turning frames into the window texture, logged every 10 s
     pub(crate) upload: (u32, Duration, Option<Instant>),
@@ -38,6 +40,47 @@ pub(crate) struct Viewer {
     pub(crate) rec_save: Option<RecSave>,
     /// When the mouse last moved or clicked (full screen hides a still pointer)
     pub(crate) pointer_moved: Instant,
+}
+
+/// The side panel beside the video; one at a time, as both change what the video looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    None,
+    Picture,
+    Settings,
+}
+
+impl Viewer {
+    /// Opens `side`, or closes it if it is open.
+    pub(crate) fn toggle_side(&mut self, side: Side) {
+        self.side = if self.side == side { Side::None } else { side };
+    }
+
+    /// The settings panel (`ui::settings`), the same as on the start screen.
+    fn settings_panel(&mut self, ui: &mut egui::Ui) {
+        let busy = self.shared.reconnecting.lock().unwrap().as_deref().is_some_and(|n| n.starts_with("reconnecting"));
+        let stream = crate::ui::settings::StreamState {
+            current: crate::ui::settings::Stream {
+                quality: *self.shared.quality.lock().unwrap(),
+                codec: *self.shared.video_codec.lock().unwrap(),
+            },
+            enabled: !busy,
+            live: true,
+        };
+        let (closed, picked) = crate::ui::settings::panel(
+            ui,
+            &mut self.settings_section,
+            &stream,
+            self.gpu_video.as_ref(),
+            crate::ui::settings::Pad { name: self.shared.pad.lock().unwrap().clone(), output: &*self.shared.pad_out },
+        );
+        if let Some(s) = picked {
+            let _ = self.shared.reconnect(s.quality, s.codec);
+        }
+        if closed {
+            self.side = Side::None;
+        }
+    }
 }
 
 pub(crate) struct RecSave {
@@ -76,7 +119,8 @@ impl Viewer {
             runner,
             fps: FpsMeter::default(),
             lut: None,
-            picture_open: false,
+            side: Side::None,
+            settings_section: Default::default(),
             preset_name: String::new(),
             upload: (0, Duration::ZERO, None),
             draw_delay: Vec::new(),
@@ -129,8 +173,10 @@ impl Viewer {
             let bar = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(8, 6));
             egui::Panel::top("bar").frame(bar).show(ui, |ui| self.bar(ui));
         }
-        if self.picture_open {
-            self.picture_panel(ui);
+        match self.side {
+            Side::None => {}
+            Side::Picture => self.picture_panel(ui),
+            Side::Settings => self.settings_panel(ui),
         }
 
         let latest = self.shared.client().frame();

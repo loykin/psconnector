@@ -196,6 +196,19 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tooltip: &str) -> Response {
     ui.add(b).on_hover_text(tooltip)
 }
 
+/// An icon-only button highlighted while what it opens is open (like `toggle_button`).
+pub fn icon_toggle(ui: &mut Ui, glyph: &str, tooltip: &str, on: bool) -> Response {
+    let t = tokens(ui);
+    let mut b = egui::Button::new(RichText::new(glyph).size(size::ICON).color(if on { t.accent_text } else { t.text }))
+        .frame_when_inactive(on)
+        .min_size(egui::vec2(size::CONTROL, size::CONTROL))
+        .corner_radius(CornerRadius::same(size::RADIUS));
+    if on {
+        b = b.fill(t.accent_soft).stroke(Stroke::NONE);
+    }
+    ui.add(b).on_hover_text(tooltip)
+}
+
 /// Icon and label, highlighted while what it opens is open.
 pub fn toggle_button(ui: &mut Ui, glyph: &str, text: &str, on: bool) -> Response {
     let t = tokens(ui);
@@ -208,6 +221,28 @@ pub fn toggle_button(ui: &mut Ui, glyph: &str, text: &str, on: bool) -> Response
         b = b.fill(t.accent_soft).stroke(Stroke::NONE);
     }
     ui.add(b)
+}
+
+/// An item of a section list (a settings panel's left column): left-aligned, the chosen one on a soft fill.
+pub fn nav_item(ui: &mut Ui, selected: bool, text: &str, width: f32) -> Response {
+    let t = tokens(ui);
+    let label = RichText::new(text).color(if selected { t.accent_text } else { t.muted });
+    let mut b = egui::Button::new(label)
+        .frame_when_inactive(selected)
+        .min_size(egui::vec2(width, size::CONTROL))
+        .corner_radius(CornerRadius::same(size::RADIUS));
+    if selected {
+        b = b.fill(t.accent_soft).stroke(Stroke::NONE);
+    }
+    ui.scope(|ui| {
+        ui.style_mut().spacing.button_padding.x = 10.0;
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+            ui.set_width(width);
+            ui.add(b)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// One of a few options, as joined buttons. True when the value changed.

@@ -40,7 +40,10 @@ pub use controller::{Button, Motion, PadFeedback, TOUCHPAD_SIZE};
 use std::sync::Arc;
 pub use stream::{Phase, StreamConfig};
 pub use video::VideoRange;
-pub use video::{Frame, PixelFormat, hdr_sdr_curve};
+pub use video::{
+    DecodePath, Decoded, Frame, PixelFormat, decode_path, hdr_sdr_curve, set_super_resolution,
+    super_resolution_available,
+};
 
 /// Video stream requested from the PS5.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

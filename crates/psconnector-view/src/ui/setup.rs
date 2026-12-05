@@ -7,7 +7,18 @@ use std::time::Duration;
 use eframe::egui;
 use psconnector::{Client, Options, VideoCodec, ddp, profile, psn, register};
 
-use crate::ui::theme;
+use crate::quality::Quality;
+use crate::ui::theme::icon;
+use crate::ui::{settings, theme};
+use crate::video::gpu::GpuVideo;
+
+/// The stream the start screen connects with, as the launch left it.
+pub struct StreamPick {
+    pub opts: Options,
+    pub quality: Quality,
+    /// A bit rate from the command line, kept when the quality is changed
+    pub bitrate_kbps: Option<u32>,
+}
 
 struct Console {
     addr: String,
@@ -35,6 +46,12 @@ type Action = Box<dyn FnOnce(&mut Setup)>;
 pub struct Setup {
     rt: tokio::runtime::Handle,
     opts: Options,
+    /// The stream asked for (`opts.stream` follows it); `bitrate_kbps` from the command line overrides its rate
+    quality: Quality,
+    bitrate_kbps: Option<u32>,
+    /// The settings panel is open, at this section
+    settings_open: bool,
+    settings_section: settings::Section,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     consoles: Vec<Console>,
@@ -111,8 +128,8 @@ impl Setup {
     /// searched and the consoles listed, so the stream can be picked before connecting; with `resume_last`
     /// (a macro to run unattended) the console used last time is connected to at the address it has now
     /// (found by its id), and only if the search does not find it is its saved address tried.
-    pub fn new(rt: tokio::runtime::Handle, opts: Options, host: Option<String>, resume_last: bool) -> Self {
-        let mut s = Self::idle(rt, opts);
+    pub fn new(rt: tokio::runtime::Handle, stream: StreamPick, host: Option<String>, resume_last: bool) -> Self {
+        let mut s = Self::idle(rt, stream);
         let saved = (psconnector_protocol::settings::last_host_id(), psconnector_protocol::settings::last_host());
         match host {
             Some(h) => s.connect(h),
@@ -130,18 +147,22 @@ impl Setup {
     /// Back from a session, left by the user or `lost` (why): lists the consoles but does not connect by
     /// itself (the console is still letting that session go). Why it was lost stays on screen until the next
     /// connect.
-    pub fn after_disconnect(rt: tokio::runtime::Handle, opts: Options, lost: Option<String>) -> Self {
-        let mut s = Self::idle(rt, opts);
+    pub fn after_disconnect(rt: tokio::runtime::Handle, stream: StreamPick, lost: Option<String>) -> Self {
+        let mut s = Self::idle(rt, stream);
         s.error = lost.map(|why| format!("{LOST}{why}"));
         s.search();
         s
     }
 
-    fn idle(rt: tokio::runtime::Handle, opts: Options) -> Self {
+    fn idle(rt: tokio::runtime::Handle, stream: StreamPick) -> Self {
         let (tx, rx) = channel();
         Self {
             rt,
-            opts,
+            opts: stream.opts,
+            quality: stream.quality,
+            bitrate_kbps: stream.bitrate_kbps,
+            settings_open: false,
+            settings_section: Default::default(),
             tx,
             rx,
             consoles: Vec::new(),
@@ -466,7 +487,7 @@ impl Setup {
     }
 
     /// Draws the screen. Returns the connection once a console is connected.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<(String, Client)> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, gpu: Option<&GpuVideo>, pad: settings::Pad) -> Option<(String, Client)> {
         while let Ok(msg) = self.rx.try_recv() {
             if let Some(done) = self.handle(msg) {
                 return Some(done);
@@ -476,6 +497,9 @@ impl Setup {
         let idle = self.busy.is_none();
         let mut action: Option<Action> = None;
 
+        if self.settings_open {
+            self.settings_panel(ui, idle, gpu, pad);
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 // one centered column, like a shadcn page
@@ -496,11 +520,59 @@ impl Setup {
         None
     }
 
+    /// The settings panel (`ui::settings`), the same as in the viewer.
+    fn settings_panel(&mut self, ui: &mut egui::Ui, idle: bool, gpu: Option<&GpuVideo>, pad: settings::Pad) {
+        let stream = settings::StreamState {
+            current: settings::Stream { quality: self.quality, codec: self.opts.video_codec },
+            enabled: idle,
+            live: false,
+        };
+        let (closed, picked) = settings::panel(ui, &mut self.settings_section, &stream, gpu, pad);
+        if let Some(s) = picked {
+            self.set_stream(s);
+        }
+        if closed {
+            self.settings_open = false;
+        }
+    }
+
+    /// Asks for this stream at the next connection, and remembers it.
+    fn set_stream(&mut self, s: settings::Stream) {
+        self.quality = s.quality;
+        self.opts.stream = s.quality.stream(self.bitrate_kbps);
+        self.opts.video_codec = s.codec;
+        crate::quality::save(s.quality);
+        crate::quality::save_codec(s.codec);
+    }
+
+    /// The stream quality the next connection asks for.
+    pub fn quality(&self) -> Quality {
+        self.quality
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, idle: bool, action: &mut Option<Action>) {
         let t = theme::tokens(ui);
         ui.add_space(40.0);
-        ui.label(egui::RichText::new("PsConnector").strong().size(theme::size::HEADING));
-        ui.label(theme::muted(ui, "Remote Play to a PS5 on this network."));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("PsConnector").strong().size(theme::size::HEADING));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // the same place as in the viewer's bar
+                let open = self.settings_open;
+                if theme::icon_toggle(ui, icon::GEAR, "Settings: stream, display, controller", open).clicked() {
+                    self.settings_open = !self.settings_open;
+                }
+            });
+        });
+        let summary = format!(
+            "Remote Play to a PS5 on this network. Stream: {} {}.",
+            self.quality.label(),
+            match self.opts.video_codec {
+                VideoCodec::H264 => "H.264",
+                VideoCodec::H265 => "H.265",
+                VideoCodec::H265Hdr => "HDR",
+            }
+        );
+        ui.label(theme::muted(ui, summary));
         ui.add_space(16.0);
 
         // ---- account: a card only while it needs doing; once signed in it is a line at the bottom
@@ -554,29 +626,6 @@ impl Setup {
             });
             ui.add_space(12.0);
         }
-
-        // ---- the stream's codec: agreed when connecting, so it is picked here (changing it later reconnects)
-        ui.horizontal(|ui| {
-            ui.label("Stream");
-            let mut codec = self.opts.video_codec;
-            let options = [(VideoCodec::H264, "H.264"), (VideoCodec::H265, "H.265"), (VideoCodec::H265Hdr, "HDR")];
-            if ui.add_enabled_ui(idle, |ui| theme::segmented(ui, &mut codec, &options)).inner {
-                self.opts.video_codec = codec;
-                crate::quality::save_codec(codec);
-            }
-        });
-        let hint = match self.opts.video_codec {
-            VideoCodec::H264 => "Picture controls and FSR apply. Most compression blocks.",
-            VideoCodec::H265 => "Cleaner picture at the same bit rate. Picture controls and FSR apply.",
-            VideoCodec::H265Hdr if crate::video::hdr::enabled() => {
-                "HDR as the console sends it, brighter highlights on this display. Picture controls and FSR do not apply."
-            }
-            VideoCodec::H265Hdr => {
-                "HDR fitted to this SDR display (turn HDR on for the display in System Settings to see it brighter)."
-            }
-        };
-        ui.label(theme::caption(ui, hint));
-        ui.add_space(8.0);
 
         // ---- consoles: one card each
         if self.consoles.is_empty() {

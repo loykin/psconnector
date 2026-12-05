@@ -164,6 +164,14 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             }
         }
         Command::Stop => sh.stop_play.store(true, Ordering::SeqCst),
+        Command::LatencyProbe { button, back, count } => {
+            if sh.playing.swap(true, Ordering::SeqCst) {
+                bail!("already playing or benchmarking");
+            }
+            let result = latency_probe(sh, button, back, count).await;
+            sh.playing.store(false, Ordering::SeqCst);
+            return text(format!("ok {}", result?));
+        }
         Command::InputBench(b) => {
             // Generates a small, repeatable command load so input queue latency can be measured without a
             // person moving the pad. Stick values default below the console dead zone and button events are
@@ -326,4 +334,75 @@ pub(crate) fn save_png(path: &str, width: usize, height: usize, pixels: &[u8], a
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     psconnector_protocol::write_png(file, width, height, pixels, alpha)?;
     Ok(())
+}
+
+/// Times button → first decoded frame that differs from the one before the tap, `count` times (`back` undoes
+/// each tap, then the screen is left to settle). What is timed: the input reaching the console, the console
+/// drawing and encoding the change, the network, and decoding here (with AI upscaling when that is on); not the
+/// window's drawing, which comes after.
+async fn latency_probe(
+    sh: &Arc<Shared>,
+    button: psconnector::Button,
+    back: psconnector::Button,
+    count: usize,
+) -> Result<String> {
+    use std::time::Instant;
+    /// mean absolute difference (0..255) of two thumbnails above which the frame counts as changed
+    const CHANGED: f64 = 2.0;
+    let c = sh.client();
+    let thumb = |f: &Arc<psconnector::Frame>| {
+        let f = f.clone();
+        tokio::task::spawn_blocking(move || record::downscale(&f, record::FULL, record::THUMB))
+    };
+    let diff =
+        |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| f64::from(x.abs_diff(*y))).sum::<f64>() / a.len() as f64;
+    let mut times = Vec::new();
+    let mut missed = 0;
+    for _ in 0..count {
+        if sh.stop_play.load(Ordering::SeqCst) {
+            break;
+        }
+        let before = c.frame().ok_or_else(|| anyhow!("no frame yet"))?;
+        let base = thumb(&before).await?;
+        let t0 = Instant::now();
+        c.press(button);
+        let mut seen = before;
+        let mut hit = None;
+        while t0.elapsed() < Duration::from_millis(1500) {
+            if t0.elapsed() >= Duration::from_millis(80) {
+                c.release(button);
+            }
+            match c.frame() {
+                Some(f) if !Arc::ptr_eq(&f, &seen) => {
+                    let at = t0.elapsed();
+                    seen = f.clone();
+                    if diff(&thumb(&f).await?, &base) > CHANGED {
+                        hit = Some(at);
+                        break;
+                    }
+                }
+                _ => tokio::time::sleep(Duration::from_millis(1)).await,
+            }
+        }
+        c.release(button);
+        match hit {
+            Some(t) => times.push(t.as_secs_f64() * 1000.0),
+            None => missed += 1,
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        c.tap(back, Duration::from_millis(80)).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
+    times.sort_by(f64::total_cmp);
+    let pick = |q: f64| times.get(((times.len() as f64 - 1.0) * q).round() as usize).copied();
+    Ok(serde_json::json!({
+        "samples": times.len(),
+        "missed": missed,
+        "min_ms": times.first(),
+        "median_ms": pick(0.5),
+        "p90_ms": pick(0.9),
+        "max_ms": times.last(),
+        "all_ms": times.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>(),
+    })
+    .to_string())
 }

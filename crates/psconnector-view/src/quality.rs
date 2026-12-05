@@ -15,6 +15,7 @@ pub enum Quality {
 }
 
 impl Quality {
+    #[cfg(test)]
     pub const ALL: [Quality; 3] = [Quality::Low, Quality::Hd720, Quality::Hd1080];
 
     pub fn parse(s: &str) -> Option<Self> {

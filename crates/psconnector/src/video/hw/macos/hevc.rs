@@ -10,14 +10,21 @@ pub(crate) fn spawn_hevc_decoder(
     hdr: bool,
     passthrough: bool,
 ) -> std::thread::JoinHandle<()> {
-    // HDR passed through: 10-bit YUV as sent; otherwise BGRA, with VideoToolbox mapping HDR to the display
-    let passthrough = hdr && passthrough;
-    use super::vt::{HevcError, VtHevc};
+    // the output as `video::path` says: 8-bit YUV for SDR (what AI upscaling takes), BGRA mapped to SDR or
+    // 10-bit as sent for HDR
+    use super::vt::{HevcError, HevcOut, VtHevc};
+    let codec = if hdr { crate::VideoCodec::H265Hdr } else { crate::VideoCodec::H265 };
+    let kind = match crate::video::decode_path(codec, 0, 0, passthrough).decoded {
+        crate::video::Decoded::Yuv8 => HevcOut::Yuv8,
+        crate::video::Decoded::SdrFromHdr => HevcOut::Bgra,
+        crate::video::Decoded::Hdr10 => HevcOut::Yuv10,
+    };
 
     std::thread::Builder::new()
         .name("psconnector-hevc".into())
         .spawn(move || {
-            let mut decoder = VtHevc::new(passthrough);
+            let mut decoder = VtHevc::new(kind);
+            let mut super_res = crate::video::super_res::SuperRes::default();
             let mut stats = DecodeStats::default();
             let mut next = rx.recv().ok();
             let mut announced = false;
@@ -33,10 +40,11 @@ pub(crate) fn spawn_hevc_decoder(
                         let t1 = std::time::Instant::now();
                         let (width, height) = (pb.width(), pb.height());
                         // hand the decoder's buffer over as it is: the window maps HDR to its display on the GPU
-                        let format = match (hdr, passthrough) {
-                            (true, true) => PixelFormat::Hdr10,
-                            (true, false) => PixelFormat::BgraHdr8,
-                            _ => PixelFormat::Bgra8,
+                        let format = match kind {
+                            HevcOut::Yuv10 => PixelFormat::Hdr10,
+                            HevcOut::Bgra => PixelFormat::BgraHdr8,
+                            // the PS5's SDR streams are BT.709; asked for video range, so it is
+                            HevcOut::Yuv8 => PixelFormat::Nv12 { full_range: false, bt709: true },
                         };
                         if !announced {
                             log::info!(
@@ -46,12 +54,16 @@ pub(crate) fn spawn_hevc_decoder(
                                 match format {
                                     PixelFormat::Hdr10 => "HDR10 passed through as 10-bit YUV",
                                     PixelFormat::BgraHdr8 => "BGRA, HDR mapped to SDR display",
-                                    _ => "BGRA, SDR",
+                                    _ => "8-bit 4:2:0, SDR",
                                 }
                             );
                             announced = true;
                         }
-                        out.send_replace(Some(Arc::new(Frame::native(super::hw::NativeBuf::new(pb), format, index))));
+                        let mut buf = super::hw::NativeBuf::new(pb);
+                        if kind == HevcOut::Yuv8 {
+                            buf = super_res.apply(buf, false);
+                        }
+                        out.send_replace(Some(Arc::new(Frame::native(buf, format, index))));
                         stats.shown += 1;
                         stats.convert += t1.elapsed();
                     }

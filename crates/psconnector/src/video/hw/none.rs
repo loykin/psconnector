@@ -27,6 +27,31 @@ impl NativeBuf {
     }
 }
 
+/// No AI upscaling here: [`Upscaler::available`] is false and [`Upscaler::new`] always fails.
+pub(crate) enum Upscaler {}
+
+impl Upscaler {
+    pub(crate) fn available() -> bool {
+        false
+    }
+
+    pub(crate) fn takes(_width: usize, _height: usize) -> bool {
+        false
+    }
+
+    pub(crate) fn new(_width: usize, _height: usize) -> Result<Self, String> {
+        Err("not available on this system".into())
+    }
+
+    pub(crate) fn input(&self) -> (usize, usize) {
+        match *self {}
+    }
+
+    pub(crate) fn scale(&mut self, _buf: &NativeBuf) -> Result<NativeBuf, String> {
+        match *self {}
+    }
+}
+
 /// No hardware H.264 decoder: [`HwH264::new`] always returns `None`.
 pub(crate) enum HwH264 {}
 

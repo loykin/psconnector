@@ -1,0 +1,381 @@
+//! Settings: choices kept between runs, in one panel that is the same on the start screen and in the viewer
+//! (docs/playbooks/ui.md). A list on the left picks a section; each section is one purpose:
+//!
+//! - Stream: what the console sends (agreed when connecting, so a change while streaming reconnects), with
+//!   the common combinations in Quick setup on top.
+//! - Display: how this computer scales the picture to the window.
+//! - Controller: the connected pad's own settings.
+//!
+//! What a section offers follows the stream's plan (`Stream::plan`). The picture adjustment is not here: it
+//! is a tool used while watching (`ui/viewer/picture_panel.rs`).
+//!
+//! Measured button to changed frame on a PS5 (M2 Pro, wired): every SDR stream 161-176 ms whatever the
+//! resolution or codec, HDR 15-20 ms more, AI upscaling 3-5 ms more.
+
+use eframe::egui;
+use psconnector::VideoCodec;
+
+use crate::input::PadOutput;
+use crate::quality::Quality;
+use crate::ui::theme;
+use crate::video::gpu::GpuVideo;
+use crate::video::plan::{self, Plan};
+use crate::video::upscale::Mode;
+
+/// Width of the settings panel: the section list and the section.
+pub(crate) const WIDTH: f32 = 470.0;
+const LIST_WIDTH: f32 = 104.0;
+
+/// The sections, one per purpose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Section {
+    #[default]
+    Stream,
+    Display,
+    Controller,
+}
+
+impl Section {
+    const ALL: [Section; 3] = [Section::Stream, Section::Display, Section::Controller];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Stream => "Stream",
+            Self::Display => "Display",
+            Self::Controller => "Controller",
+        }
+    }
+}
+
+/// What the console is asked to send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stream {
+    pub(crate) quality: Quality,
+    pub(crate) codec: VideoCodec,
+}
+
+impl Stream {
+    /// The stages this stream goes through.
+    pub(crate) fn plan(self) -> Plan {
+        plan::plan(self.quality, self.codec)
+    }
+}
+
+/// The common combinations of stream and AI upscaling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Quick {
+    Standard,
+    Hdr,
+    LightNetwork,
+}
+
+impl Quick {
+    pub(crate) const ALL: [Quick; 3] = [Quick::Standard, Quick::Hdr, Quick::LightNetwork];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Hdr => "HDR",
+            Self::LightNetwork => "Light network",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Standard => "1080p, H.264. As fast as any stream.",
+            Self::Hdr => "1080p HDR. Brighter highlights; 15-20 ms more delay.",
+            Self::LightNetwork => "720p, a third less data. AI upscaling makes it 1080p where the Mac has it.",
+        }
+    }
+
+    pub(crate) fn stream(self) -> Stream {
+        match self {
+            Self::Standard => Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 },
+            Self::Hdr => Stream { quality: Quality::Hd1080, codec: VideoCodec::H265Hdr },
+            Self::LightNetwork => Stream { quality: Quality::Hd720, codec: VideoCodec::H264 },
+        }
+    }
+
+    /// AI upscaling with this choice (where its stream can take it).
+    pub(crate) fn ai(self) -> bool {
+        self == Self::LightNetwork && self.stream().plan().decode.ai_upscale
+    }
+
+    /// The quick choice these settings are, if any.
+    pub(crate) fn of(stream: Stream, ai: bool) -> Option<Quick> {
+        Self::ALL.into_iter().find(|q| q.stream() == stream && q.ai() == ai)
+    }
+}
+
+/// The local controller: its name (None when there is none) and where its own settings are.
+pub(crate) struct Pad<'a> {
+    pub(crate) name: Option<String>,
+    pub(crate) output: &'a dyn PadOutput,
+}
+
+/// How the stream group is drawn.
+pub(crate) struct StreamState {
+    pub(crate) current: Stream,
+    /// false while a connection or reconnection is under way
+    pub(crate) enabled: bool,
+    /// streaming now: a change reconnects
+    pub(crate) live: bool,
+}
+
+/// The settings panel. Returns whether it was closed and a new stream when one was picked; display and
+/// controller changes are applied here.
+pub(crate) fn panel(
+    ui: &mut egui::Ui,
+    section: &mut Section,
+    stream: &StreamState,
+    gpu: Option<&GpuVideo>,
+    pad: Pad,
+) -> (bool, Option<Stream>) {
+    let mut picked = None;
+    let closed = theme::side_panel(ui, "settings", WIDTH, "Settings", None, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(LIST_WIDTH);
+                for s in Section::ALL {
+                    if theme::nav_item(ui, *section == s, s.label(), LIST_WIDTH).clicked() {
+                        *section = s;
+                    }
+                }
+            });
+            ui.separator();
+            ui.vertical(|ui| match section {
+                Section::Stream => picked = stream_section(ui, stream, gpu),
+                Section::Display => match gpu {
+                    Some(g) => display(ui, g, stream.current),
+                    None => {
+                        ui.label(theme::muted(ui, "This window draws without the GPU path; nothing to set."));
+                    }
+                },
+                Section::Controller => controller(ui, &pad),
+            });
+        });
+    });
+    // a stream the AI upscaler cannot take turns it off, whichever section is shown
+    if let Some(g) = gpu {
+        fit_ai(g, picked.unwrap_or(stream.current));
+    }
+    (closed, picked)
+}
+
+/// Turns AI upscaling off for a stream it does not work on (Light network turns it on again).
+fn fit_ai(gpu: &GpuVideo, stream: Stream) {
+    let mut u = gpu.upscale();
+    if u.ai && !stream.plan().decode.ai_upscale {
+        u.ai = false;
+        gpu.set_upscale(u, true);
+    }
+}
+
+/// The connected pad's own settings (none for most pads).
+fn controller(ui: &mut egui::Ui, pad: &Pad) {
+    let Some(name) = &pad.name else {
+        ui.label(theme::muted(ui, "No controller connected."));
+        ui.label(theme::caption(ui, "Connect one by USB or Bluetooth; its settings show here."));
+        return;
+    };
+    theme::section_label(ui, "Connected");
+    ui.label(format!("{}  {name}", crate::ui::theme::icon::GAMEPAD));
+    ui.add_space(12.0);
+    let settings = pad.output.settings();
+    if settings.is_empty() {
+        ui.label(theme::caption(
+            ui,
+            "Nothing to set for this controller now. A DualSense connected by Bluetooth can choose how it \
+             vibrates.",
+        ));
+        return;
+    }
+    let pad = pad.output;
+    for (i, setting) in settings.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(12.0);
+        }
+        theme::section_label(ui, setting.label);
+        let mut value = setting.value;
+        let choices: Vec<_> = setting.choices.iter().map(|c| (c.value, c.label)).collect();
+        if theme::segmented(ui, &mut value, &choices) {
+            pad.set_setting(setting.id, value);
+        }
+        if let Some(c) = setting.choices.iter().find(|c| c.value == value) {
+            ui.label(theme::caption(ui, c.hint));
+        }
+    }
+}
+
+/// Quick setup and the stream. Returns a new stream when one was picked.
+fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo>) -> Option<Stream> {
+    let mut picked = None;
+    let ai = gpu.is_some_and(|g| g.upscale().ai);
+
+    // ---- quick
+    theme::section_label(ui, "Quick setup");
+    let current = Quick::of(stream.current, ai);
+    ui.add_enabled_ui(stream.enabled, |ui| {
+        let mut choice = current;
+        let options: Vec<_> = Quick::ALL.iter().map(|q| (Some(*q), q.label())).collect();
+        if theme::segmented(ui, &mut choice, &options)
+            && let Some(q) = choice
+        {
+            picked = Some(q.stream());
+            if let Some(g) = gpu {
+                let mut u = g.upscale();
+                u.ai = q.ai();
+                g.set_upscale(u, true);
+            }
+        }
+    });
+    ui.label(theme::caption(
+        ui,
+        match current {
+            Some(q) => q.hint().to_string(),
+            None => "Custom: the settings below are your own.".to_string(),
+        },
+    ));
+    ui.add_space(16.0);
+
+    // ---- stream
+    theme::section_label(ui, "Video");
+    let mut s = picked.unwrap_or(stream.current);
+    ui.add_enabled_ui(stream.enabled, |ui| {
+        egui::Grid::new("settings_stream").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Resolution");
+            theme::segmented(
+                ui,
+                &mut s.quality,
+                &[(Quality::Low, "360p"), (Quality::Hd720, "720p"), (Quality::Hd1080, "1080p")],
+            );
+            ui.end_row();
+            ui.label("Dynamic range");
+            let mut hdr = s.codec == VideoCodec::H265Hdr;
+            if theme::segmented(ui, &mut hdr, &[(false, "SDR"), (true, "HDR")]) {
+                s.codec = if hdr { VideoCodec::H265Hdr } else { VideoCodec::H265 };
+            }
+            ui.end_row();
+            ui.label("Codec");
+            if hdr {
+                ui.label(theme::muted(ui, "H.265 (HDR needs it)"));
+            } else {
+                theme::segmented(ui, &mut s.codec, &[(VideoCodec::H264, "H.264"), (VideoCodec::H265, "H.265")]);
+            }
+            ui.end_row();
+        });
+    });
+    let fps = s.quality.stream(None).fps;
+    let mut notes = vec![format!("{fps} frames per second.")];
+    notes.push(
+        match s.codec {
+            VideoCodec::H264 => "H.264: decoded everywhere.",
+            VideoCodec::H265 => "H.265: a cleaner picture at the same data rate.",
+            VideoCodec::H265Hdr if crate::video::hdr::enabled() => {
+                "HDR as the console sends it; picture adjustments and upscaling do not apply."
+            }
+            VideoCodec::H265Hdr => {
+                "This display shows SDR: HDR is fitted to it (turn HDR on for the display to see it)."
+            }
+        }
+        .to_string(),
+    );
+    if stream.live {
+        notes.push("Changing these reconnects (a few seconds).".into());
+    }
+    ui.label(theme::caption(ui, notes.join(" ")));
+    if s != stream.current && picked.is_none() {
+        picked = Some(s);
+    }
+    picked
+}
+
+/// How the stream is scaled to the window (one setting for every game, kept between runs).
+fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
+    let t = theme::tokens(ui);
+    let mut u = gpu.upscale();
+    let before = u;
+    let mut save = false;
+    let plan = stream.plan();
+    if psconnector::super_resolution_available() {
+        let applies = plan.decode.ai_upscale;
+        theme::section_label(ui, "AI upscaling");
+        save |= ui.add_enabled(applies, egui::Checkbox::new(&mut u.ai, "Make 720p streams 1080p")).changed();
+        let note = match (u.ai, applies) {
+            (_, false) => "Only for 720p SDR streams. Pick 720p and SDR under Stream to use it.",
+            (true, true) => "In use: Apple's super resolution model makes this 720p stream 1080p. About 3 ms a frame.",
+            (false, true) => "Apple's super resolution model would make this 720p stream 1080p. About 3 ms a frame.",
+        };
+        ui.label(theme::caption(ui, note));
+        ui.add_space(8.0);
+    }
+    // every mode is offered; one that does not scale this stream says so (`Plan::upscales_with`)
+    theme::section_label(ui, "Scaling to the window");
+    {
+        egui::Grid::new("settings_display").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Method");
+            let mut modes = vec![(Mode::Off, "Bilinear"), (Mode::Fsr, "FSR")];
+            if gpu.system_upscaler() {
+                modes.push((Mode::MetalFx, "MetalFX"));
+            }
+            save |= theme::segmented(ui, &mut u.mode, &modes);
+            ui.end_row();
+        });
+        let hint = if !plan.upscales_with(u.mode) {
+            "FSR works on SDR only: this HDR stream gets plain scaling. MetalFX scales HDR too."
+        } else {
+            match u.mode {
+                Mode::Off => "Plain scaling to the window.",
+                Mode::Fsr => {
+                    "Edge-aware scaling and sharpening (AMD FSR 1), when the window is larger than the stream."
+                }
+                Mode::MetalFx => "Apple's edge-aware scaler (MetalFX), when the window is larger than the stream.",
+            }
+        };
+        ui.label(theme::caption(ui, hint));
+        if u.mode == Mode::Fsr {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Sharpness");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{:.2}", u.sharpness)).color(t.muted).monospace());
+                });
+            });
+            ui.spacing_mut().slider_width = ui.available_width();
+            let r = ui.add(egui::Slider::new(&mut u.sharpness, 0.0..=1.0).show_value(false));
+            // saved once the slider is let go, not on every step of a drag
+            save |= r.drag_stopped() || (r.changed() && !r.dragged());
+            r.on_hover_text("Strong sharpening also brings out compression noise");
+        }
+    }
+    if u != before || save {
+        gpu.set_upscale(u, save);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_choices_are_recognised_from_the_settings() {
+        for q in Quick::ALL {
+            assert_eq!(Quick::of(q.stream(), q.ai()), Some(q));
+        }
+        // Light network uses AI upscaling wherever its stream can take it
+        let light = Quick::LightNetwork.stream();
+        assert_eq!(Quick::LightNetwork.ai(), light.plan().decode.ai_upscale);
+        let h265 = Stream { quality: Quality::Hd1080, codec: VideoCodec::H265 };
+        assert_eq!(Quick::of(h265, false), None);
+    }
+
+    #[test]
+    fn hdr_streams_offer_no_ai_and_upscale_with_metalfx() {
+        let hdr = Quick::Hdr.stream().plan();
+        assert!(!hdr.decode.ai_upscale);
+        assert!(hdr.upscales_with(Mode::MetalFx));
+        // on an SDR window (tests), HDR is mapped to SDR and scaled like any SDR stream
+        assert_eq!(hdr.upscales_with(Mode::Fsr), !crate::video::hdr::enabled());
+        assert!(!Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 }.plan().decode.ai_upscale);
+    }
+}

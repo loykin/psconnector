@@ -228,11 +228,21 @@ pub(crate) enum HevcError {
     Frame(String),
 }
 
-/// H.265 → BGRA, repairing slices that reference pictures lost on the way (like NVDEC's concealment):
+/// What the H.265 decoder hands over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HevcOut {
+    /// 8-bit video-range 4:2:0 (`420v`), as the H.264 decoder gives: SDR, and what AI upscaling takes
+    Yuv8,
+    /// BGRA, with VideoToolbox mapping HDR to SDR
+    Bgra,
+    /// 10-bit video-range 4:2:0 (`x420`): HDR passed through untouched
+    Yuv10,
+}
+
+/// H.265 → YUV or BGRA, repairing slices that reference pictures lost on the way (like NVDEC's concealment):
 /// without it, one lost frame stops the picture until the next key frame.
 pub(crate) struct VtHevc {
-    /// 10-bit YUV (`x420`) instead of BGRA: HDR passed through untouched
-    ten_bit: bool,
+    out: HevcOut,
     session: Option<Session>,
     params: Option<hevc::ParameterSets>,
     headers: Option<(hevc::SpsInfo, hevc::PpsInfo)>,
@@ -245,9 +255,9 @@ pub(crate) struct VtHevc {
 }
 
 impl VtHevc {
-    pub fn new(ten_bit: bool) -> Self {
+    pub fn new(out: HevcOut) -> Self {
         Self {
-            ten_bit,
+            out,
             session: None,
             params: None,
             headers: None,
@@ -276,10 +286,10 @@ impl VtHevc {
             let sizes = [params.vps.len(), params.sps.len(), params.pps.len()];
             let format = cm::VideoFormatDesc::with_hevc_param_sets(3, &pointers, &sizes, 4, None)
                 .map_err(|e| HevcError::Frame(format!("HEVC format description: {e:?}")))?;
-            let pixel_format = if self.ten_bit {
-                cv::PixelFormat::_420_YP_CB_CR_10_BI_PLANAR_VIDEO_RANGE
-            } else {
-                cv::PixelFormat::_32_BGRA
+            let pixel_format = match self.out {
+                HevcOut::Yuv8 => cv::PixelFormat::_420V,
+                HevcOut::Bgra => cv::PixelFormat::_32_BGRA,
+                HevcOut::Yuv10 => cv::PixelFormat::_420_YP_CB_CR_10_BI_PLANAR_VIDEO_RANGE,
             };
             let session = Session::new(format, pixel_format).map_err(HevcError::Frame)?;
             self.headers = hevc::parse_sps(&params.sps)

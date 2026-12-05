@@ -1,4 +1,4 @@
-//! The bar above the video: picture, the macro widget, status, quality, sound and the ⋯ menu.
+//! The bar above the video: the stream's state and the macro widget; Picture, sound, Settings and ⋯.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
@@ -7,16 +7,15 @@ use eframe::egui;
 
 use crate::macros::record;
 use crate::macros::{After, Plan, Runner, hms};
-use crate::quality::Quality;
 use crate::ui::theme;
 use crate::ui::theme::icon;
 
 use super::{RecSave, Viewer};
 
 impl Viewer {
-    /// The bar keeps only what is used while playing (like an IDE's main toolbar): picture, one macro widget
-    /// whose contents follow its state, the stream's status, quality, sound and a ⋯ menu for rare or
-    /// disruptive actions.
+    /// The bar (docs/playbooks/ui.md): on the left what is used while playing (the stream's state and one
+    /// macro widget whose contents follow its state); on the right the tools: Picture, sound, Settings and a
+    /// ⋯ menu of session actions.
     pub(crate) fn bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let runner = self.runner.clone();
@@ -24,12 +23,16 @@ impl Viewer {
         let r = &mut *r;
         ui.horizontal(|ui| {
             ui.set_min_height(theme::size::CONTROL);
-            if theme::toggle_button(ui, icon::PICTURE, "Picture", self.picture_open)
-                .on_hover_text("Brightness, contrast, colour range and saved game presets")
-                .clicked()
-            {
-                self.picture_open = !self.picture_open;
+            // left: what is used while playing; the stream's state, then the macros
+            let pad = self.shared.pad.lock().unwrap().clone();
+            let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
+            if let Some(f) = &self.shown {
+                info += &format!(" · {}p{}", f.height, self.fps.fps);
             }
+            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(match &self.shown {
+                Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
+                None => "no picture yet".into(),
+            });
             theme::vsep(ui);
             if self.shared.recorder.recording() {
                 self.recording_widget(ui);
@@ -38,8 +41,14 @@ impl Viewer {
             } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
                 self.shared.recorder.start();
             }
+            // right: the tools, Picture · sound · Settings · ⋯ (drawn right to left)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.more_menu(ui, r);
+                let open = self.side == super::Side::Settings;
+                let settings = theme::icon_toggle(ui, icon::GEAR, "Settings: stream, display, controller", open);
+                if settings.clicked() {
+                    self.toggle_side(super::Side::Settings);
+                }
                 if self.shared.sound {
                     let muted = self.shared.muted.load(Ordering::Relaxed);
                     let glyph = if muted { icon::SPEAKER_OFF } else { icon::SPEAKER };
@@ -49,40 +58,14 @@ impl Viewer {
                         self.shared.muted.store(!muted, Ordering::Relaxed);
                     }
                 }
-                self.quality_combo(ui);
-                ui.add_space(4.0);
-                let pad = self.shared.pad.lock().unwrap().clone();
-                let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
-                if let Some(f) = &self.shown {
-                    info += &format!(" · {}p{}", f.height, self.fps.fps);
+                if theme::toggle_button(ui, icon::PICTURE, "Picture", self.side == super::Side::Picture)
+                    .on_hover_text("Brightness, colours and game presets, adjusted while watching")
+                    .clicked()
+                {
+                    self.toggle_side(super::Side::Picture);
                 }
-                ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(match &self.shown {
-                    Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
-                    None => "no picture yet".into(),
-                });
             });
         });
-    }
-
-    fn quality_combo(&self, ui: &mut egui::Ui) {
-        let current = *self.shared.quality.lock().unwrap();
-        let mut chosen = current;
-        let busy = self.shared.reconnecting.lock().unwrap().as_deref().is_some_and(|n| n.starts_with("reconnecting"));
-        ui.add_enabled_ui(!busy, |ui| {
-            egui::ComboBox::from_id_salt("quality")
-                .selected_text(current.label())
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    for q in Quality::ALL {
-                        ui.selectable_value(&mut chosen, q, q.label());
-                    }
-                })
-                .response
-                .on_hover_text("Picture quality. Changing it reconnects (a few seconds). Remembered for next time.");
-        });
-        if chosen != current {
-            let _ = self.shared.set_quality(chosen);
-        }
     }
 
     /// While recording: time, checkpoints, a Checkpoint button (or C) and Stop.
@@ -143,7 +126,7 @@ impl Viewer {
         }
     }
 
-    /// Actions that are rare or end the session.
+    /// Actions on the session (no settings: those are in Settings).
     fn more_menu(&self, ui: &mut egui::Ui, r: &mut Runner) {
         let t = theme::tokens(ui);
         let button = egui::Button::new(egui::RichText::new(icon::MORE).size(16.0))
@@ -151,28 +134,15 @@ impl Viewer {
             .min_size(egui::vec2(theme::size::CONTROL, theme::size::CONTROL));
         let (resp, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.set_min_width(200.0);
-            if ui.button(format!("{}  Reload macro list", icon::RELOAD)).clicked() {
-                r.reload();
-            }
             if ui
-                .button(format!("{}  Full screen", icon::PICTURE))
+                .button(format!("{}  Full screen", icon::FULLSCREEN))
                 .on_hover_text("⌃⌘F or F11, or double-click the picture; Esc leaves it")
                 .clicked()
             {
                 super::set_fullscreen(ui.ctx(), true);
             }
-            // the connected pad's own settings (none for most pads)
-            for setting in self.shared.pad_out.settings() {
-                ui.separator();
-                ui.label(theme::caption(ui, setting.label));
-                let mut value = setting.value;
-                let choices: Vec<_> = setting.choices.iter().map(|c| (c.value, c.label)).collect();
-                if theme::segmented(ui, &mut value, &choices) {
-                    self.shared.pad_out.set_setting(setting.id, value);
-                }
-                if let Some(c) = setting.choices.iter().find(|c| c.value == value) {
-                    ui.label(theme::caption(ui, c.hint));
-                }
+            if ui.button(format!("{}  Reload macro list", icon::RELOAD)).clicked() {
+                r.reload();
             }
             ui.separator();
             if ui

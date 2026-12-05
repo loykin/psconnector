@@ -5,12 +5,12 @@ use std::process::{Child, Command};
 
 use psconnector::Button;
 
-pub(crate) use super::fallback::NativeFrames;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
     NATIVE_FRAMES, current_headroom, frame_drawn, install_drawables, install_present_times, potential_headroom,
     set_fullscreen, take_present_times,
 };
+pub(crate) use super::fallback::{NativeFrames, SpatialScaler, spatial_available};
 
 pub(super) async fn wait_for_quit_signal() {
     let _ = tokio::signal::ctrl_c().await;

@@ -16,6 +16,7 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, RenderState, ScreenDes
 use eframe::wgpu;
 use psconnector::Frame;
 
+use crate::video::commands::Commands;
 use crate::video::picture::Lut;
 use crate::video::upscale::{Upscale, Upscaler};
 
@@ -36,6 +37,8 @@ struct Shared {
     /// the display's headroom above SDR white (f32 bits), for HDR frames
     headroom: AtomicU32,
     target_is_srgb: bool,
+    /// the system has its own spatial upscaler (`Mode::MetalFx`)
+    system_upscaler: bool,
     prepare_count: AtomicU32,
     prepare_nanos: AtomicU64,
 }
@@ -50,12 +53,19 @@ impl GpuVideo {
         let resources = Resources::new(&render_state.device, render_state.target_format);
         render_state.renderer.write().callback_resources.insert(resources);
         log::info!("video renderer: GPU picture shader ({:?})", render_state.target_format);
+        let system_upscaler = crate::platform::gpu_upscale::available(&render_state.device);
+        let mut upscale = Upscale::saved();
+        if upscale.mode == crate::video::upscale::Mode::MetalFx && !system_upscaler {
+            upscale.mode = crate::video::upscale::Mode::Off;
+        }
+        psconnector::set_super_resolution(upscale.ai);
         Self {
             shared: Arc::new(Shared {
                 pending: Mutex::new(None),
-                upscale: Mutex::new(Upscale::saved()),
+                upscale: Mutex::new(upscale),
                 headroom: AtomicU32::new(1.0_f32.to_bits()),
                 target_is_srgb: render_state.target_format.is_srgb(),
+                system_upscaler,
                 prepare_count: AtomicU32::new(0),
                 prepare_nanos: AtomicU64::new(0),
             }),
@@ -76,6 +86,11 @@ impl GpuVideo {
         self.shared.headroom.store(headroom.max(1.0).to_bits(), Ordering::Relaxed);
     }
 
+    /// Whether `Mode::MetalFx` can be used here.
+    pub(crate) fn system_upscaler(&self) -> bool {
+        self.shared.system_upscaler
+    }
+
     pub(crate) fn upscale(&self) -> Upscale {
         *self.shared.upscale.lock().unwrap()
     }
@@ -83,6 +98,7 @@ impl GpuVideo {
     /// Changes the upscaling; `save` keeps it for the next run too.
     pub(crate) fn set_upscale(&self, u: Upscale, save: bool) {
         *self.shared.upscale.lock().unwrap() = u;
+        psconnector::set_super_resolution(u.ai);
         if save {
             u.save();
         }
@@ -108,10 +124,13 @@ impl CallbackTrait for VideoCallback {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         screen_descriptor: &ScreenDescriptor,
-        egui_encoder: &mut wgpu::CommandEncoder,
+        _egui_encoder: &mut wgpu::CommandEncoder,
         callback_resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let r = callback_resources.get_mut::<Resources>().expect("GPU video resources");
+        // the video work in command buffers of its own, submitted before the window's encoder (unused here): a
+        // system upscaler encodes raw commands, which may not share an encoder with wgpu's
+        let mut commands = Commands::new(device);
         let pending = self.shared.pending.lock().unwrap().take();
         let new_frame = pending.is_some();
         if let Some(pending) = pending {
@@ -120,7 +139,7 @@ impl CallbackTrait for VideoCallback {
             r.picture.run(
                 device,
                 queue,
-                egui_encoder,
+                commands.wgpu(),
                 &r.supply,
                 &pending,
                 format,
@@ -130,7 +149,7 @@ impl CallbackTrait for VideoCallback {
             self.shared.prepare_count.fetch_add(1, Ordering::Relaxed);
             self.shared.prepare_nanos.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
-        let Some(corrected) = r.picture.corrected() else { return Vec::new() };
+        let Some(corrected) = r.picture.corrected() else { return commands.finish() };
         r.present.write(
             queue,
             PresentParams {
@@ -140,20 +159,16 @@ impl CallbackTrait for VideoCallback {
                 _pad: 0,
             },
         );
-        if corrected.hdr {
-            // the upscalers work on 8-bit SDR values
-            r.show_upscaled = false;
-            return Vec::new();
-        }
+        // HDR frames are upscaled only by modes that take them (`Mode::takes_hdr`, as `video::plan` says)
         let size = self.rect.size() * screen_descriptor.pixels_per_point;
         let out_size = (size.x.round() as u32, size.y.round() as u32);
         let upscale = *self.shared.upscale.lock().unwrap();
         let present = r.present.for_upscaler();
         r.show_upscaled = r
             .upscaler
-            .run(device, queue, egui_encoder, &corrected.texture, corrected.id, new_frame, out_size, upscale, &present)
+            .run(device, queue, &mut commands, &corrected.texture, corrected.id, new_frame, out_size, upscale, &present)
             .is_some();
-        Vec::new()
+        commands.finish()
     }
 
     fn paint(

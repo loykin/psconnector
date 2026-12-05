@@ -139,6 +139,10 @@ pub enum Command {
     Stop,
     /// `{"input_bench":{"seconds":12,"interval_ms":10,"burst":4,"amplitude":0.01}}`
     InputBench(InputBench),
+    /// `{"latency_probe":"right","back":"left","count":10}`: taps the button, times how long until a decoded
+    /// frame shows the change, taps `back` to undo it; reply `ok {JSON}` with the times. For a screen where the
+    /// button moves something visible and harmless (the home screen's row of games).
+    LatencyProbe { button: Button, back: Button, count: usize },
     /// `{"status":true}`: reply `ok playing` or `ok idle`
     Status,
     /// `{"osd":"text"}`: text in the top-left of the window
@@ -256,6 +260,14 @@ impl Command {
         if has("stop") {
             return Ok(Self::Stop);
         }
+        if let Some(name) = m["latency_probe"].as_str() {
+            let button = |name: &str| Button::parse(name).ok_or_else(|| BadCommand(format!("unknown button: {name}")));
+            return Ok(Self::LatencyProbe {
+                button: button(name)?,
+                back: button(m["back"].as_str().unwrap_or("left"))?,
+                count: m["count"].as_u64().unwrap_or(10).clamp(1, 100) as usize,
+            });
+        }
         if let Some(o) = m.get("input_bench") {
             return Ok(Self::InputBench(InputBench {
                 seconds: o["seconds"].as_f64().unwrap_or(12.0).clamp(2.0, 30.0),
@@ -351,6 +363,9 @@ impl Command {
             Self::InputBench(b) => json!({"input_bench": {
                 "seconds": b.seconds, "interval_ms": b.interval_ms, "burst": b.burst, "amplitude": b.amplitude,
             }}),
+            Self::LatencyProbe { button, back, count } => {
+                json!({"latency_probe": button.name(), "back": back.name(), "count": count})
+            }
             Self::Status => json!({"status": true}),
             Self::Osd(text) => json!({"osd": text}),
             Self::Standby => json!({"standby": true}),
@@ -405,6 +420,7 @@ mod tests {
             Command::Touch { id: 3, down: false, x: 960, y: 540 },
             Command::Swipe { from: (100.0, 200.0), to: (1800.0, 200.0), ms: 300.0 },
             Command::ReleaseAll,
+            Command::LatencyProbe { button: Button::Right, back: Button::Left, count: 12 },
             Command::Frame,
             Command::Thumb { region: Some([0.0, 0.5, 1.0, 1.0]) },
             Command::Thumb { region: None },

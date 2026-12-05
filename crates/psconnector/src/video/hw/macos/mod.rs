@@ -1,13 +1,41 @@
 //! The hardware decoder on macOS: VideoToolbox (`vt`), with H.265 parameter handling (`hevc`) and HDR10
-//! colour math (`hdr10`).
+//! colour math (`hdr10`), and AI super resolution of decoded frames (`super_resolution`).
 
 mod hdr10;
 mod hevc;
+mod super_resolution;
 mod vt;
 
 use super::super::frame::*;
 use super::*;
 use rayon::prelude::*;
+
+/// AI upscaling of decoded 8-bit 4:2:0 video-range frames (VideoToolbox super resolution, 1.5x).
+pub(crate) struct Upscaler(super_resolution::SuperResolution);
+
+impl Upscaler {
+    pub(crate) fn available() -> bool {
+        super_resolution::SuperResolution::available()
+    }
+
+    /// Whether frames of this size can be scaled.
+    pub(crate) fn takes(width: usize, height: usize) -> bool {
+        super_resolution::SuperResolution::takes(width, height)
+    }
+
+    pub(crate) fn new(width: usize, height: usize) -> Result<Self, String> {
+        super_resolution::SuperResolution::new(width, height).map(Self)
+    }
+
+    /// The frame size this upscaler takes.
+    pub(crate) fn input(&self) -> (usize, usize) {
+        self.0.input()
+    }
+
+    pub(crate) fn scale(&mut self, buf: &NativeBuf) -> Result<NativeBuf, String> {
+        self.0.scale(&buf.0).map(NativeBuf)
+    }
+}
 
 /// H.265 (SDR and HDR) can be decoded.
 pub(crate) const HEVC: bool = true;

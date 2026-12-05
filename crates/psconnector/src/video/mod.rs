@@ -33,12 +33,16 @@ mod h264;
 // the hardware decoder for this system (VideoToolbox on macOS, none elsewhere)
 mod hw;
 mod packet;
+mod path;
 mod stats;
+mod super_res;
 
 pub use color::VideoRange;
 pub(crate) use color::*;
 pub use frame::{Frame, PixelFormat, hdr_sdr_curve};
+pub use path::{DecodePath, Decoded, decode_path};
 pub(crate) use stats::*;
+pub use super_res::{set_super_resolution, super_resolution_available};
 
 #[allow(unused_imports)]
 use h264::*;
