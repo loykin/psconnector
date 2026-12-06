@@ -478,9 +478,13 @@ mod tests {
 
     impl Gpu {
         fn new() -> Self {
-            let instance = wgpu::Instance::default();
-            let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
-            println!("adapter: {}", adapter.get_info().name);
+            // WGPU_BACKEND and WGPU_ADAPTER_NAME choose the adapter: CI on Windows has no GPU and runs these
+            // tests on D3D12's software renderer (WARP)
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+            let adapter = pollster::block_on(wgpu::util::initialize_adapter_from_env_or_default(&instance, None))
+                .expect("adapter");
+            let info = adapter.get_info();
+            println!("adapter: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
             let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
             // the present pass's layout (gpu.rs)
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

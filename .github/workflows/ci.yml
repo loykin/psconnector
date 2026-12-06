@@ -59,6 +59,14 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --release --locked
 
+      # Windows runners have no GPU: the upscalers' GPU tests run on D3D12's software renderer (WARP),
+      # which checks the shaders and wgpu's validation on Windows, not speed
+      - name: GPU tests (D3D12, software renderer)
+        if: matrix.os == 'windows-latest'
+        env:
+          WGPU_BACKEND: dx12
+        run: cargo test -p psconnector-view --release --locked -- --ignored --nocapture upscale_every_window metalfx_keeps_hdr_light
+
       - name: Python module syntax
         run: python -m py_compile python/psconnector.py macros/menu-walk/menu_walk.py
 

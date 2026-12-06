@@ -272,7 +272,7 @@ The binaries are not signed with a paid developer certificate (the macOS app is 
 xattr -dr com.apple.quarantine PsConnector.app psconnector-mcp
 ```
 
-CI (`.github/workflows/ci.yml`) runs rustfmt, clippy, build and tests on macOS and Windows, plus a RustSec dependency audit. Releases are built by `.github/workflows/release.yml` when a tag is pushed on `master`: `vX.Y.Z` matching the workspace version in `Cargo.toml` makes a release, and a suffix (`v0.0.1-dev`, `v0.1.0-rc.1`) a pre-release.
+CI (`.github/workflows/ci.yml`) runs rustfmt, clippy, build and tests on macOS and Windows (on Windows also the GPU tests, on the D3D12 software renderer), plus a RustSec dependency audit. Releases are built by `.github/workflows/release.yml` when a tag is pushed on `master`: `vX.Y.Z` matching the workspace version in `Cargo.toml` makes a release, and a suffix (`v0.0.1-dev`, `v0.1.0-rc.1`) a pre-release.
 
 ## Build
 

@@ -35,6 +35,11 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
   the super resolution API but offer no scale factor, and no PS5 is reachable from CI.
 - **Do** keep measurements in ignored tests that print them (`upscale_gpu_time`,
   `scales_720p_to_1080p_where_the_mac_has_it`), run with `-- --ignored`; they are not pass/fail.
+- **Do** know what Windows CI covers, since there is no Windows machine here. Its runners have no GPU, so
+  CI also runs the GPU tests `upscale_every_window` and `metalfx_keeps_hdr_light` with `-- --ignored` on
+  D3D12's software renderer (WARP, `WGPU_BACKEND=dx12`). That checks that the shaders compile for D3D12
+  and pass wgpu's validation, not speed. A PS5 session, controllers, the display and hardware decoding
+  are not checked on Windows at all.
 
 ## Working files
 
