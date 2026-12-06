@@ -1,10 +1,12 @@
 //! What macOS registers for decoding: VideoToolbox (`vt`) for H.264 and H.265 (`decoders`), AI super
-//! resolution of decoded frames (`super_resolution`, `ai`), and HDR10 colour math (`hdr10`).
+//! resolution of decoded frames (`super_resolution`, `ai`), HDR10 colour math (`hdr10`), and the decode
+//! thread's QoS class (`thread`).
 
 mod ai;
 mod decoders;
 mod hdr10;
 mod super_resolution;
+mod thread;
 mod vt;
 
 use super::super::decode::DecoderEntry;
@@ -12,6 +14,7 @@ use super::super::stage::StageEntry;
 
 pub(crate) const DECODERS: &[DecoderEntry] = &[decoders::H264, decoders::H265];
 pub(crate) const STAGES: &[StageEntry] = &[ai::SUPER_RESOLUTION];
+pub(crate) use thread::decode_thread_started;
 
 use super::super::frame::*;
 use super::*;

@@ -6,10 +6,11 @@
 //! |---|---|
 //! | `DECODERS` | its decoders (`decode::DecoderEntry`), tried before the software ones |
 //! | `STAGES` | its stages after decoding (`stage::StageEntry`), such as AI upscaling |
+//! | `decode_thread_started()` | called once by the runtime on the decode thread, to set its priority |
 //! | `NativeBuf` ([`Picture`]) | a decoded picture in the decoder's own memory, which the window draws without a copy |
 //!
 //! macOS: VideoToolbox (`macos/`): H.264 and H.265 (SDR and HDR10), super resolution, pictures in
-//! IOSurface-backed buffers. Other systems register nothing yet (`none.rs`): H.264 is decoded in software
+//! IOSurface-backed buffers, the decode thread at QoS class user-interactive. Other systems register nothing yet (`none.rs`): H.264 is decoded in software
 //! and H.265 is not offered. A new system is a module of its own here; the decode thread, the settings and
 //! the window then use what it registers without change.
 
@@ -42,8 +43,8 @@ impl Frame {
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{DECODERS, NativeBuf, STAGES};
+pub(crate) use macos::{DECODERS, NativeBuf, STAGES, decode_thread_started};
 #[cfg(not(target_os = "macos"))]
 mod none;
 #[cfg(not(target_os = "macos"))]
-pub(crate) use none::{DECODERS, NativeBuf, STAGES};
+pub(crate) use none::{DECODERS, NativeBuf, STAGES, decode_thread_started};

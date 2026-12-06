@@ -8,6 +8,9 @@ use super::*;
 pub(crate) const DECODERS: &[DecoderEntry] = &[];
 pub(crate) const STAGES: &[StageEntry] = &[];
 
+/// Nothing to set: the decode thread keeps the system's default priority.
+pub(crate) fn decode_thread_started() {}
+
 #[derive(Clone)]
 pub(crate) enum NativeBuf {}
 
