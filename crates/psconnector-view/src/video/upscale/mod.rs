@@ -1,12 +1,13 @@
 //! Scaling the corrected frame to the window with more than the bilinear filter of the present pass.
 //!
 //! [`Upscaler`] is what the renderer uses: it owns the result texture and the present pass's bind group
-//! for it, and decides when to draw (a new frame, a new window or frame size, other settings). How the
-//! result is made is a [`Method`]; adding a way of upscaling is a new `Method`, a [`Mode`] for it and its
-//! label in the settings panel. Like the picture adjustment, this changes only what is shown.
+//! for it, and decides when to draw (a new frame, a new window or frame size, other settings). The ways of
+//! scaling are registered [`Entry`]s: FSR here, and what the system has (`platform::gpu_upscale`: MetalFX
+//! on macOS). A new way is a [`Method`] and an `Entry` in one of those lists; the settings panel, the
+//! saved setting and `video::plan` take it from there. Like the picture adjustment, this changes only what
+//! is shown.
 
 mod fsr;
-mod metalfx;
 
 use eframe::wgpu;
 use serde_json::Value;
@@ -16,46 +17,95 @@ use psconnector_protocol::settings;
 use crate::video::commands::Commands;
 use crate::video::light::Light;
 
-/// The ways to scale; `Off` leaves the frame to the present pass's bilinear filter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Mode {
-    #[default]
-    Off,
-    /// AMD FidelityFX Super Resolution 1
-    Fsr,
-    /// the system's own spatial upscaler (MetalFX on macOS; `Mode::available`)
-    MetalFx,
+/// A registered way of scaling to the window.
+pub(crate) struct Entry {
+    /// Kept in the settings file
+    pub(crate) id: &'static str,
+    /// In the settings panel
+    pub(crate) label: &'static str,
+    /// What it does, under the choice
+    pub(crate) hint: &'static str,
+    /// Whether it has a sharpness setting
+    pub(crate) sharpens: bool,
+    /// Whether it scales HDR frames (linear light) too; every way takes SDR
+    pub(crate) scales_hdr: bool,
+    /// Whether it can run on this GPU
+    pub(crate) available: fn(&wgpu::Device) -> bool,
+    pub(crate) make: fn(&wgpu::Device) -> Box<dyn Method>,
+}
+
+/// The ways every system has; the system's own come after them.
+const COMMON: &[Entry] = &[fsr::ENTRY];
+
+fn entries() -> impl Iterator<Item = &'static Entry> {
+    COMMON.iter().chain(crate::platform::gpu_upscale::UPSCALERS)
+}
+
+/// A way to scale, or `OFF`: the present pass's bilinear filter.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Mode(Option<&'static Entry>);
+
+impl PartialEq for Mode {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for Mode {}
+
+impl std::fmt::Debug for Mode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
 }
 
 impl Mode {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Fsr => "fsr",
-            Self::MetalFx => "metalfx",
-        }
+    pub(crate) const OFF: Self = Self(None);
+
+    /// Every registered way, whether this GPU has it or not.
+    pub(crate) fn registered() -> impl Iterator<Item = Self> {
+        entries().map(|e| Self(Some(e)))
     }
 
-    fn parse(s: &str) -> Option<Self> {
-        [Self::Off, Self::Fsr, Self::MetalFx].into_iter().find(|m| m.name() == s)
+    /// `OFF` and the ways this GPU can run, in the settings panel's order.
+    pub(crate) fn available(device: &wgpu::Device) -> Vec<Self> {
+        std::iter::once(Self::OFF)
+            .chain(Self::registered().filter(|m| m.0.is_some_and(|e| (e.available)(device))))
+            .collect()
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        self.0.map_or("off", |e| e.id)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        self.0.map_or("Bilinear", |e| e.label)
+    }
+
+    pub(crate) fn hint(self) -> &'static str {
+        self.0.map_or("Plain scaling to the window.", |e| e.hint)
+    }
+
+    pub(crate) fn sharpens(self) -> bool {
+        self.0.is_some_and(|e| e.sharpens)
+    }
+
+    pub(crate) fn parse(id: &str) -> Option<Self> {
+        std::iter::once(Self::OFF).chain(Self::registered()).find(|m| m.id() == id)
     }
 
     /// Whether this mode scales frames of this light. All take SDR; HDR10 (linear light) only the modes
-    /// that keep it, the others leave it to the present pass. The renderer and `video::plan` both ask this.
+    /// that keep it, the others leave it to the present pass. `video::plan` asks this for the renderer.
     pub(crate) fn takes(self, light: Light) -> bool {
-        match (self, light) {
-            (_, Light::Sdr) | (Self::Off | Self::MetalFx, Light::Hdr) => true,
-            (Self::Fsr, Light::Hdr) => false,
+        match (self.0, light) {
+            (None, _) | (_, Light::Sdr) => true,
+            (Some(e), Light::Hdr) => e.scales_hdr,
         }
     }
 
-    /// The method that makes this mode's result (none for `Off`).
+    /// The method that makes this mode's result (none for `OFF`).
     fn method(self, device: &wgpu::Device) -> Option<Box<dyn Method>> {
-        match self {
-            Self::Off => None,
-            Self::Fsr => Some(Box::new(fsr::Fsr::new(device))),
-            Self::MetalFx => Some(Box::new(metalfx::MetalFx::default())),
-        }
+        self.0.map(|e| (e.make)(device))
     }
 }
 
@@ -72,7 +122,7 @@ pub(crate) struct Upscale {
 
 impl Default for Upscale {
     fn default() -> Self {
-        Self { mode: Mode::Off, sharpness: 0.8, ai: false }
+        Self { mode: Mode::OFF, sharpness: 0.8, ai: false }
     }
 }
 
@@ -90,14 +140,14 @@ impl Upscale {
     }
 
     pub(crate) fn save(self) {
-        settings::set(KEY, serde_json::json!({ "mode": self.mode.name(), "sharpness": self.sharpness, "ai": self.ai }));
+        settings::set(KEY, serde_json::json!({ "mode": self.mode.id(), "sharpness": self.sharpness, "ai": self.ai }));
     }
 }
 
 pub(crate) type Size = (u32, u32);
 
 /// One way of making the upscaled picture.
-trait Method: Send + Sync {
+pub(crate) trait Method: Send + Sync {
     /// Whether this method has anything to do for a stream of `input` pixels in a `window` (if not, the
     /// frame is shown as it is).
     fn wanted(&self, _input: Size, _window: Size) -> bool {
@@ -114,7 +164,7 @@ trait Method: Send + Sync {
     fn bind(&mut self, device: &wgpu::Device, frame: &wgpu::TextureView, input: Size, result: &wgpu::TextureView);
 
     /// Draws the result for the current frame with these settings.
-    fn draw(&mut self, queue: &wgpu::Queue, commands: &mut Commands, settings: &Upscale);
+    fn draw(&mut self, gpu: &mut Commands, settings: &Upscale);
 }
 
 /// The result texture's format: 8-bit sRGB-encoded values written as they are; the present pass reads them
@@ -151,6 +201,17 @@ struct Current {
     result: wgpu::Texture,
 }
 
+/// What the renderer asks of the upscaler for a frame.
+#[derive(Clone, Copy)]
+pub(crate) struct Request {
+    /// The frame's content changed since the last call
+    pub(crate) new_frame: bool,
+    /// The window's size in pixels
+    pub(crate) window: Size,
+    /// The setting, with the mode `video::plan` picked for this stream
+    pub(crate) settings: Upscale,
+}
+
 #[derive(Default)]
 pub(crate) struct Upscaler {
     /// methods made so far, kept so switching back does not build their pipelines again
@@ -159,26 +220,22 @@ pub(crate) struct Upscaler {
 }
 
 impl Upscaler {
-    /// Upscales `frame` (the corrected frame texture; `frame_id` changes whenever it is another texture)
-    /// for a window of `window` pixels. `new_frame`: its content changed since the last call. Returns the
-    /// present bind group of the result, or None to show the frame as it is.
-    #[allow(clippy::too_many_arguments)]
+    /// Upscales `frame` (the corrected frame texture; `frame_id` changes whenever it is another texture) as
+    /// `request` says. Returns the present bind group of the result, or None to show the frame as it is.
     pub(crate) fn run(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        commands: &mut Commands,
+        gpu: &mut Commands,
         frame: &wgpu::Texture,
         frame_id: u64,
-        new_frame: bool,
-        window: Size,
-        settings: Upscale,
+        request: Request,
         present: &Present,
     ) -> Option<&wgpu::BindGroup> {
+        let Request { new_frame, window, settings } = request;
+        let device = gpu.device();
         let input = (frame.width(), frame.height());
         let light = Light::of(frame);
         let hdr = light == Light::Hdr;
-        if settings.mode == Mode::Off || window.0 == 0 || window.1 == 0 || !settings.mode.takes(light) {
+        if settings.mode == Mode::OFF || window.0 == 0 || window.1 == 0 || !settings.mode.takes(light) {
             self.current = None;
             return None;
         }
@@ -231,7 +288,7 @@ impl Upscaler {
         let current = self.current.as_mut().expect("set above");
         // a still frame is drawn again only for other settings
         if new_frame || current.drawn != Some(settings) {
-            method.draw(queue, commands, &settings);
+            method.draw(gpu, &settings);
             current.drawn = Some(settings);
         }
         Some(&current.present)
@@ -348,23 +405,6 @@ fn view(t: &wgpu::Texture, format: Option<wgpu::TextureFormat>) -> wgpu::Texture
     t.create_view(&wgpu::TextureViewDescriptor { format, ..Default::default() })
 }
 
-/// Clears `target` to black (a render pass with nothing drawn).
-fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("psconnector upscale clear"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-}
-
 /// Draws `pipeline` over all of `target`.
 fn draw_pass(
     encoder: &mut wgpu::CommandEncoder,
@@ -395,21 +435,37 @@ mod tests {
     use super::*;
     use eframe::wgpu::util::DeviceExt;
 
-    /// Every mode but Off: what the GPU tests run.
-    const MODES: [Mode; 2] = [Mode::Fsr, Mode::MetalFx];
+    /// Every mode but Off this GPU has: what the GPU tests run.
+    fn modes(device: &wgpu::Device) -> Vec<Mode> {
+        Mode::available(device).into_iter().filter(|m| *m != Mode::OFF).collect()
+    }
 
-    #[test]
-    fn only_metalfx_scales_hdr_frames() {
-        assert!(Mode::MetalFx.takes(Light::Hdr) && !Mode::Fsr.takes(Light::Hdr));
-        assert!([Mode::Off, Mode::Fsr, Mode::MetalFx].iter().all(|m| m.takes(Light::Sdr)));
+    /// Runs the upscaler for a new frame.
+    fn run<'a>(
+        up: &'a mut Upscaler,
+        gpu: &Gpu,
+        commands: &mut Commands,
+        (frame, id): (&wgpu::Texture, u64),
+        window: Size,
+        settings: Upscale,
+    ) -> Option<&'a wgpu::BindGroup> {
+        up.run(commands, frame, id, Request { new_frame: true, window, settings }, &gpu.present())
     }
 
     #[test]
-    fn modes_round_trip_by_name() {
-        for m in [Mode::Off, Mode::Fsr] {
-            assert_eq!(Mode::parse(m.name()), Some(m));
+    fn every_mode_takes_sdr_and_fsr_leaves_hdr() {
+        assert!(Mode::registered().all(|m| m.takes(Light::Sdr)) && Mode::OFF.takes(Light::Hdr));
+        assert!(!Mode::parse("fsr").expect("FSR").takes(Light::Hdr));
+    }
+
+    #[test]
+    fn modes_round_trip_by_id() {
+        for m in std::iter::once(Mode::OFF).chain(Mode::registered()) {
+            assert_eq!(Mode::parse(m.id()), Some(m));
         }
         assert_eq!(Mode::parse("fsrcnnx"), None);
+        let ids: Vec<&str> = Mode::registered().map(Mode::id).collect();
+        assert!(ids.iter().all(|id| ids.iter().filter(|x| *x == id).count() == 1), "ids are unique: {ids:?}");
     }
 
     struct Gpu {
@@ -504,21 +560,11 @@ mod tests {
         let gpu = Gpu::new();
         let mut up = Upscaler::default();
         for (id, frame) in [(1, gpu.frame((1920, 1080))), (2, gpu.frame_hdr((1920, 1080)))] {
-            for mode in MODES {
+            for mode in modes(&gpu.device) {
                 for window in [(1280, 720), (1920, 1080), (1920, 1200), (2560, 1440)] {
-                    let mut commands = Commands::new(&gpu.device);
+                    let mut commands = Commands::new(&gpu.device, &gpu.queue);
                     let settings = Upscale { mode, sharpness: 0.8, ai: false };
-                    let r = up.run(
-                        &gpu.device,
-                        &gpu.queue,
-                        &mut commands,
-                        &frame,
-                        id,
-                        true,
-                        window,
-                        settings,
-                        &gpu.present(),
-                    );
+                    let r = run(&mut up, &gpu, &mut commands, (&frame, id), window, settings);
                     if !mode.takes(Light::of(&frame)) {
                         assert!(r.is_none(), "{mode:?} leaves HDR frames to the present pass");
                     }
@@ -535,10 +581,11 @@ mod tests {
     #[ignore]
     fn metalfx_keeps_hdr_light() {
         let gpu = Gpu::new();
-        if !crate::platform::gpu_upscale::available(&gpu.device) {
-            eprintln!("no MetalFX here; skipped");
+        // the system's upscaler that keeps HDR light (MetalFX on macOS)
+        let Some(mode) = modes(&gpu.device).into_iter().find(|m| m.takes(Light::Hdr)) else {
+            eprintln!("no upscaler for HDR here; skipped");
             return;
-        }
+        };
         let (w, h) = (640u32, 360u32);
         let frame = gpu.frame_hdr((w, h));
         // RGBA16Float: 2.0 (0x4000) in every colour, alpha 1.0 (0x3C00)
@@ -552,10 +599,9 @@ mod tests {
         );
         let mut up = Upscaler::default();
         let window = (1280, 720);
-        let settings = Upscale { mode: Mode::MetalFx, sharpness: 0.8, ai: false };
-        let mut commands = Commands::new(&gpu.device);
-        up.run(&gpu.device, &gpu.queue, &mut commands, &frame, 1, true, window, settings, &gpu.present())
-            .expect("HDR frames are scaled by MetalFX");
+        let settings = Upscale { mode, sharpness: 0.8, ai: false };
+        let mut commands = Commands::new(&gpu.device, &gpu.queue);
+        run(&mut up, &gpu, &mut commands, (&frame, 1), window, settings).expect("HDR frames are scaled");
         gpu.queue.submit(commands.finish());
         let result = &up.current.as_ref().expect("a result").result;
         assert_eq!(result.format(), HDR_FORMAT);
@@ -603,7 +649,7 @@ mod tests {
         let mut up = Upscaler::default();
         let frames = [("SDR", gpu.frame((1920, 1080))), ("HDR", gpu.frame_hdr((1920, 1080)))];
         for (kind, frame) in &frames {
-            for mode in MODES {
+            for mode in modes(&gpu.device) {
                 if !mode.takes(Light::of(frame)) {
                     continue;
                 }
@@ -611,20 +657,9 @@ mod tests {
                     let settings = Upscale { mode, sharpness: 0.8, ai: false };
                     // many frames per submit, so the wait for the GPU is not counted with each frame
                     let batch = |up: &mut Upscaler, frames: usize| {
-                        let mut commands = Commands::new(&gpu.device);
+                        let mut commands = Commands::new(&gpu.device, &gpu.queue);
                         for _ in 0..frames {
-                            up.run(
-                                &gpu.device,
-                                &gpu.queue,
-                                &mut commands,
-                                frame,
-                                1,
-                                true,
-                                window,
-                                settings,
-                                &gpu.present(),
-                            )
-                            .expect("upscaled");
+                            run(up, &gpu, &mut commands, (frame, 1), window, settings).expect("upscaled");
                         }
                         gpu.queue.submit(commands.finish());
                         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -711,12 +746,11 @@ mod tests {
         };
         crop(&bilinear, "bilinear");
         let mut up = Upscaler::default();
-        for mode in MODES {
+        for mode in modes(&gpu.device) {
             for sharpness in [0.0, 0.8] {
-                let mut commands = Commands::new(&gpu.device);
+                let mut commands = Commands::new(&gpu.device, &gpu.queue);
                 let settings = Upscale { mode, sharpness, ai: false };
-                up.run(&gpu.device, &gpu.queue, &mut commands, &frame, 1, true, window, settings, &gpu.present())
-                    .expect("upscaled");
+                run(&mut up, &gpu, &mut commands, (&frame, 1), window, settings).expect("upscaled");
                 let result = &up.current.as_ref().expect("result").result;
                 assert_eq!((result.width(), result.height()), window, "{mode:?} result size");
                 let row = (window.0 * 4).next_multiple_of(256);
@@ -746,7 +780,7 @@ mod tests {
                     let i = (y * row + x * 4) as usize;
                     [data[i], data[i + 1], data[i + 2]]
                 };
-                crop(&at, &format!("{}-sharpness{sharpness}", mode.name()));
+                crop(&at, &format!("{}-sharpness{sharpness}", mode.id()));
             }
         }
     }

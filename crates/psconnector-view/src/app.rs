@@ -48,6 +48,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
         quality,
         bitrate_kbps: args.bitrate_kbps,
         video_range,
+        video_controls: psconnector::VideoControls::default(),
     };
     let rt = tokio::runtime::Runtime::new()?;
     // an address given on the command line is connected to as it is; otherwise the start screen finds the
@@ -101,12 +102,14 @@ pub(crate) fn run(args: Args) -> Result<()> {
             // a macro to run starts by itself; otherwise the start screen waits, so the stream can be picked
             let resume_last = launch.autorun.is_some();
             let setup = setup::Setup::new(handle.clone(), launch.stream_pick(launch.quality), host, resume_last);
+            let controls = launch.video_controls.clone();
+            let gpu_video = cc.wgpu_render_state.as_ref().map(|rs| gpu::GpuVideo::new(rs, controls));
             Ok(Box::new(App {
                 rt: handle,
                 launch,
                 outputs,
                 session: app_session,
-                gpu_video: cc.wgpu_render_state.as_ref().map(gpu::GpuVideo::new),
+                gpu_video,
                 state: State::Setup(Box::new(setup)),
             }))
         }),
@@ -160,6 +163,8 @@ pub(crate) struct Launch {
     pub(crate) quality: Quality,
     pub(crate) bitrate_kbps: Option<u32>,
     pub(crate) video_range: VideoRange,
+    /// The switches of the stages after decoding, shared by the window and every connection
+    pub(crate) video_controls: psconnector::VideoControls,
 }
 
 impl Launch {
@@ -174,6 +179,7 @@ impl Launch {
             video_range: self.video_range,
             video_codec: quality::saved_codec(),
             hdr_passthrough: crate::video::hdr::enabled(),
+            video_controls: self.video_controls.clone(),
             ..Options::default()
         }
     }

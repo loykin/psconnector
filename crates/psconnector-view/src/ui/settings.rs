@@ -19,6 +19,7 @@ use crate::input::PadOutput;
 use crate::quality::Quality;
 use crate::ui::theme;
 use crate::video::gpu::GpuVideo;
+use crate::video::light::Light;
 use crate::video::plan::{self, Plan};
 use crate::video::upscale::Mode;
 
@@ -314,26 +315,20 @@ fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
     {
         egui::Grid::new("settings_display").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label("Method");
-            let mut modes = vec![(Mode::Off, "Bilinear"), (Mode::Fsr, "FSR")];
-            if gpu.system_upscaler() {
-                modes.push((Mode::MetalFx, "MetalFX"));
-            }
+            let modes: Vec<(Mode, &str)> = gpu.modes().iter().map(|m| (*m, m.label())).collect();
             save |= theme::segmented(ui, &mut u.mode, &modes);
             ui.end_row();
         });
-        let hint = if !plan.upscales_with(u.mode) {
-            "FSR works on SDR only: this HDR stream gets plain scaling. MetalFX scales HDR too."
+        let hint = if plan.upscales_with(u.mode) {
+            u.mode.hint().to_string()
         } else {
-            match u.mode {
-                Mode::Off => "Plain scaling to the window.",
-                Mode::Fsr => {
-                    "Edge-aware scaling and sharpening (AMD FSR 1), when the window is larger than the stream."
-                }
-                Mode::MetalFx => "Apple's edge-aware scaler (MetalFX), when the window is larger than the stream.",
-            }
+            let hdr: Vec<&str> =
+                gpu.modes().iter().filter(|m| **m != Mode::OFF && m.takes(Light::Hdr)).map(|m| m.label()).collect();
+            let others = if hdr.is_empty() { String::new() } else { format!(" {} scales HDR too.", hdr.join(", ")) };
+            format!("{} works on SDR only: this HDR stream gets plain scaling.{others}", u.mode.label())
         };
-        ui.label(theme::caption(ui, hint));
-        if u.mode == Mode::Fsr {
+        ui.label(theme::caption(ui, &hint));
+        if u.mode.sharpens() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("Sharpness");
@@ -373,9 +368,13 @@ mod tests {
     fn hdr_streams_offer_no_ai_and_upscale_with_metalfx() {
         let hdr = Quick::Hdr.stream().plan();
         assert!(!hdr.decode.ai_upscale);
-        assert!(hdr.upscales_with(Mode::MetalFx));
+        for mode in Mode::registered().filter(|m| m.takes(Light::Hdr)) {
+            assert!(hdr.upscales_with(mode), "{mode:?}");
+        }
         // on an SDR window (tests), HDR is mapped to SDR and scaled like any SDR stream
-        assert_eq!(hdr.upscales_with(Mode::Fsr), !crate::video::hdr::enabled());
+        let fsr = Mode::parse("fsr").expect("FSR is on every system");
+        assert_eq!(hdr.upscales_with(fsr), !crate::video::hdr::enabled());
+        assert_eq!(hdr.upscaler(fsr), if crate::video::hdr::enabled() { Mode::OFF } else { fsr });
         assert!(!Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 }.plan().decode.ai_upscale);
     }
 }

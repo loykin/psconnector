@@ -1,7 +1,6 @@
 //! Which of the window's stages a stream goes through, known before connecting: the decoding path
-//! (`psconnector::decode_path`) and what follows it here. The settings offer only what this plan uses; the
-//! renderer takes the same branches from each frame's format (HDR10 frames skip the adjustment's SDR steps
-//! and the upscalers), so a plan and what is drawn agree.
+//! (`psconnector::decode_path`) and what follows it here. The settings offer only what this plan uses, and
+//! the renderer runs the upscaler this plan picks (`Plan::upscaler`), so a plan and what is drawn agree.
 //!
 //! ```text
 //!              ┌─ SDR (8-bit, or HDR mapped to SDR) ─→ AI upscale? ─→ supply ─→ picture: adjust ─→ upscale ───────┐
@@ -30,6 +29,12 @@ impl Plan {
     /// mode for SDR frames, only the modes that take HDR frames for HDR10.
     pub(crate) fn upscales_with(self, mode: Mode) -> bool {
         mode.takes(self.light())
+    }
+
+    /// The upscaler the renderer runs for this stream when `mode` is set: `mode` if it scales frames of
+    /// this stream's light, otherwise `Mode::OFF` (the present pass's filter).
+    pub(crate) fn upscaler(self, mode: Mode) -> Mode {
+        if self.upscales_with(mode) { mode } else { Mode::OFF }
     }
 
     /// The frame texture's light after the picture pass.

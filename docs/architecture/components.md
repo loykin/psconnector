@@ -36,10 +36,10 @@ stream ─ codec ──┼ H.265 SDR ───┴─ 8-bit 4:2:0 ── SDR ┴�
 |---|---|---|
 | Codec and size | when connecting (a change reconnects) | the Stream settings |
 | HDR10 passed through or mapped to SDR | once, before the window opens | `video::hdr::decide` (the display) |
-| Hardware or software H.264 | while decoding | the hardware decoder failing (software gives RGB, which AI upscaling skips) |
+| Which decoder | when the decode thread starts, and while decoding | the first registered decoder for the codec and output; the next one when it cannot decode the stream (`video/runtime.rs`; software H.264 gives RGB, which AI upscaling skips) |
 | AI upscale | each frame | the setting, `decode_path` (8-bit frames of a size the scaler takes) |
 | Picture adjustment | each frame | the frame's light (SDR only; `Plan::adjust`) |
-| Window upscale | each frame | the setting, the window size, and the frame's light (`Mode::takes`) |
+| Window upscale | each frame | the setting as the stream's plan allows it (`Plan::upscaler`, from `Mode::takes`), and the window size |
 
 A new branch (another codec, another output format) goes in `decode_path` / `video::plan` first, so the
 decoders and the settings follow it.
@@ -51,9 +51,9 @@ implementation made it.
 
 | Edge | Carries | Defined in |
 |---|---|---|
-| stream → decoder | Annex-B access units in order, with the console's frame index and when they were queued | `video::spawn_decoder` |
-| decoder → AI upscale | a `hw::NativeBuf`: 8-bit video-range 4:2:0 of a size `SuperResolution::takes` | `video/super_res.rs` |
-| decoder → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`), the pixels or the decoder's own buffer (`native_buffer`) | `video/frame.rs` |
+| stream → decoder | `AccessUnit` (Annex-B, the console's frame index, when it was queued), every one in order (`UnitTx`) | `video/decode.rs` |
+| decoder → stream | `KeyRequest`: ask the console for a key frame | `video/decode.rs` |
+| decoder → stages after it → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`), the pixels or the decoder's own buffer (`hw::NativeBuf`, `native_buffer`); on the decode thread, then the latest one only (`FrameTx`) | `video/frame.rs`, `video/runtime.rs` |
 | frame supply → picture pass | the frame bound as a storage buffer or as two texture planes, with picture.wgsl's format code | `gpu/supply.rs` |
 | picture pass → upscale, present | the frame texture, at the stream's size, in one `Light`: `Sdr` (8-bit sRGB) or `Hdr` (16-bit float linear light, 1.0 = SDR white) | `video/light.rs` |
 | upscale → present | a result texture in the same light, at the size the method chose; present scales it to the window | `video/upscale` |
@@ -63,17 +63,43 @@ implementation made it.
 
 | Stage | Interface | Implementations |
 |---|---|---|
-| Decoder | `hw::H264`, `hw::H265` (traits; `hw::Picture` for the decoded buffer), picked in `video/hw/mod.rs` | VideoToolbox (`hw/macos`: H.264, H.265, HDR10); none (`hw/none.rs`); software H.264 (openh264, `video/h264.rs`) when hardware is missing or fails; later Media Foundation / D3D11 |
-| AI upscale | `hw::SuperResolution` | VideoToolbox super resolution (macOS 26: 720p SDR, H.264 or H.265, to 1080p, about 2.5 ms); none elsewhere |
+| Decoder | `decode::Decoder`, registered as a `DecoderEntry` (`hw::DECODERS`, then the software ones) | VideoToolbox H.264 and H.265 with HDR10 (`hw/macos/decoders.rs`); openh264 (`video/software.rs`); later Media Foundation / D3D11 |
+| After decoding | `stage::FrameStage`, registered as a `StageEntry` (`hw::STAGES`), switched by `VideoControls` | AI upscaling: VideoToolbox super resolution (`hw/macos/ai.rs`; macOS 26: 720p SDR, H.264 or H.265, to 1080p, about 2.5 ms); none elsewhere |
 | Frame supply | `platform::video_surface::NativeFrames` (None: copy) | Metal zero-copy over IOSurfaces; copy into a buffer; later D3D11 shared textures |
 | Picture pass | one shader for every format (picture.wgsl) | any format to the frame texture; the adjustment on SDR only |
-| Upscale | `upscale::Method` (trait), a `Mode` for each, `Mode::takes(Light)` | FSR 1 (SDR); MetalFX spatial through `platform::gpu_upscale` (SDR, and HDR10 in its HDR mode: 1080p to 5K 2.9 ms) |
+| Upscale | `upscale::Method`, registered as an `upscale::Entry` (FSR in `video/upscale`, the system's in `platform::gpu_upscale::UPSCALERS`); a `Mode` is one entry or `OFF` | FSR 1 (SDR); MetalFX spatial (`platform/macos/metalfx.rs`: SDR, and HDR10 in its HDR mode: 1080p to 5K 2.8 ms) |
 | Present | present.wgsl | into the window, HDR fitted under the display's headroom |
 | Display control | `platform::display` | macOS: EDR headroom, one more drawable in full screen, `presentedTime`; others: not available |
 
-`video/gpu/mod.rs` only connects the stages. Each choice is made once, where its stage is set up: HDR
-output from the display (`video::hdr::decide`, before the window), zero-copy when the platform gives native
-frames (`FrameSupply::new`), the upscaler from the setting.
+`video/gpu/mod.rs` only connects the window's stages: each gets the frame's `Commands` (device, queue, the
+commands recorded so far) and the typed output of the stage before it. Each choice is made once, where its
+stage is set up: HDR output from the display (`video::hdr::decide`, before the window), zero-copy when the
+platform gives native frames (`FrameSupply::new`), the upscaler from the setting and the stream's plan.
+
+### Registration
+
+What a stage can be is a list, not a match: decoders (`decode::decoders`), stages after decoding
+(`stage::stages`) and window upscalers (`upscale::Mode::registered`). Each list is the common entries plus what
+the system registers in one place (`video/hw/mod.rs` for decoding, `platform::gpu_upscale` for upscaling).
+An entry carries its name, whether it can run here, what it takes (codec and output, light) and how it is
+made; the decode thread, `decode_path`, `video::plan` and the settings panel read those, so a new entry
+needs no change anywhere else. Entries are fixed when the program is built (no plugins loaded at run time),
+and a stage is picked once per stream or setting, not per frame, so calling it through `dyn` costs nothing
+next to its work.
+
+### Threads
+
+Stages do not start threads; the runtime that runs them does, and the edges between threads are fixed:
+
+| Thread | Runs | In | Out |
+|---|---|---|---|
+| stream task (tokio) | packets, decryption, FEC, unit assembly | the socket | every access unit, in order (a queue: later pictures refer to earlier ones) |
+| decode thread (`psconnector-video`, `video/runtime.rs`) | the decoder, then the stages after it, one after another with no channel between them | the queue | the latest frame only (a watch channel: a window that falls behind skips frames instead of showing them late); key frame requests back to the stream task |
+| window (egui's render callback) | frame supply, picture pass, upscale, present | the latest frame | the display |
+
+The decode thread decides what to do when decoding fails (ask for a key frame, reset a stuck decoder, move
+to the next registered decoder) and keeps the timing for the log, the same for every decoder. A new stage
+joins a thread that already runs; one more thread boundary is one more wake-up and queue on every frame.
 
 ## Controllers
 
@@ -151,8 +177,8 @@ psconnector-view/src/platform/
 
 psconnector/src/platform.rs   file permissions
 psconnector/src/video/hw/
-  mod.rs        the hardware decoding traits (Picture, H264, H265, SuperResolution) and the one place that
-                picks an implementation
-  macos/        vt.rs, hdr10.rs, super_resolution.rs (VideoToolbox)
-  none.rs       no hardware decoder: types with no values
+  mod.rs        what a system registers for decoding (DECODERS, STAGES, NativeBuf: Picture) and the one
+                place that picks it
+  macos/        decoders.rs, ai.rs (registered); vt.rs, hdr10.rs, super_resolution.rs (VideoToolbox)
+  none.rs       nothing registered; NativeBuf has no values
 ```

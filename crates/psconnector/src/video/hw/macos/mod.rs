@@ -1,38 +1,21 @@
-//! The hardware decoder on macOS: VideoToolbox (`vt`) for H.264 and H.265, HDR10 colour math (`hdr10`),
-//! and AI super resolution of decoded frames (`super_resolution`).
+//! What macOS registers for decoding: VideoToolbox (`vt`) for H.264 and H.265 (`decoders`), AI super
+//! resolution of decoded frames (`super_resolution`, `ai`), and HDR10 colour math (`hdr10`).
 
+mod ai;
+mod decoders;
 mod hdr10;
 mod super_resolution;
 mod vt;
 
+use super::super::decode::DecoderEntry;
+use super::super::stage::StageEntry;
+
+pub(crate) const DECODERS: &[DecoderEntry] = &[decoders::H264, decoders::H265];
+pub(crate) const STAGES: &[StageEntry] = &[ai::SUPER_RESOLUTION];
+
 use super::super::frame::*;
 use super::*;
 use rayon::prelude::*;
-
-/// AI upscaling of decoded 8-bit 4:2:0 video-range frames (VideoToolbox super resolution, 1.5x).
-pub(crate) struct Upscaler(super_resolution::SuperResolution);
-
-impl SuperResolution for Upscaler {
-    fn available() -> bool {
-        super_resolution::SuperResolution::available()
-    }
-
-    fn takes(width: usize, height: usize) -> bool {
-        super_resolution::SuperResolution::takes(width, height)
-    }
-
-    fn new(width: usize, height: usize) -> Result<Self, String> {
-        super_resolution::SuperResolution::new(width, height).map(Self)
-    }
-
-    fn input(&self) -> (usize, usize) {
-        self.0.input()
-    }
-
-    fn scale(&mut self, buf: &NativeBuf) -> Result<NativeBuf, String> {
-        self.0.scale(&buf.0).map(NativeBuf)
-    }
-}
 
 /// The decoder's own pixel buffer: an IOSurface-backed, Metal-compatible CVPixelBuffer.
 #[derive(Clone)]
@@ -109,54 +92,6 @@ impl Picture for NativeBuf {
             }
             pb.unlock_lock_base_addr(flags);
         }
-    }
-}
-
-pub(crate) struct HwH264(vt::VtH264);
-
-impl H264 for HwH264 {
-    const NAME: &'static str = "VideoToolbox (hardware)";
-
-    fn new() -> Option<Self> {
-        Some(Self(vt::VtH264::new()))
-    }
-
-    fn reset(&mut self) {
-        self.0.reset();
-    }
-
-    fn decode(&mut self, annex_b: &[u8]) -> Result<Option<(NativeBuf, Coded)>, String> {
-        Ok(self.0.decode(annex_b)?.map(|pb| {
-            let coded = match pb.pixel_format() {
-                cidre::cv::PixelFormat::_32_BGRA => Coded::Bgra,
-                f => Coded::Nv12 { full_range: f == cidre::cv::PixelFormat::_420F },
-            };
-            (NativeBuf(pb), coded)
-        }))
-    }
-}
-
-pub(crate) struct HwHevc(vt::VtHevc);
-
-impl H265 for HwHevc {
-    const AVAILABLE: bool = true;
-    const NAME: &'static str = "VideoToolbox";
-
-    fn new(out: Decoded) -> Option<Self> {
-        let out = match out {
-            Decoded::Yuv8 => vt::HevcOut::Yuv8,
-            Decoded::SdrFromHdr => vt::HevcOut::Bgra,
-            Decoded::Hdr10 => vt::HevcOut::Yuv10,
-        };
-        Some(Self(vt::VtHevc::new(out)))
-    }
-
-    fn reset(&mut self) {
-        self.0.reset();
-    }
-
-    fn decode(&mut self, annex_b: &[u8]) -> Result<NativeBuf, HevcError> {
-        self.0.decode(annex_b).map(NativeBuf)
     }
 }
 

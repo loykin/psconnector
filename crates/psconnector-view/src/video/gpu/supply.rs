@@ -7,11 +7,19 @@ use std::sync::Arc;
 use eframe::wgpu;
 use psconnector::{Frame, PixelFormat};
 
+use crate::video::commands::Commands;
 use crate::video::native::NativeFrames;
 
 /// The shader's format codes (picture.wgsl). From the buffer: 0 packed RGB, 1 BGRA, 2 BGRA from an HDR
 /// stream (SDR curve applied there). From textures: 3 NV12, 4 BGRA, 5 BGRA from an HDR stream, 6 HDR10.
 pub(super) const HDR10: u32 = 6;
+
+/// What the supply hands the picture pass: where the frame is (`FrameSupply::inputs`) and in which format.
+#[derive(Clone, Copy)]
+pub(super) struct Supplied {
+    /// picture.wgsl's format code
+    pub(super) format: u32,
+}
 
 pub(super) struct FrameSupply {
     rgb: wgpu::Buffer,
@@ -58,8 +66,9 @@ impl FrameSupply {
         self.generation
     }
 
-    /// Supplies `frame`; returns its format code for the shader.
-    pub(super) fn supply(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Arc<Frame>) -> u32 {
+    /// Supplies `frame`.
+    pub(super) fn supply(&mut self, gpu: &Commands, frame: &Arc<Frame>) -> Supplied {
+        let (device, queue) = (gpu.device(), gpu.queue());
         let native = self.bind_native(device, frame);
         let format = match frame.format {
             PixelFormat::Rgb8 => 0,
@@ -69,11 +78,12 @@ impl FrameSupply {
             PixelFormat::Hdr10 => HDR10,
         };
         if native {
-            return match format {
+            let format = match format {
                 1 => 4,
                 2 => 5,
                 f => f,
             };
+            return Supplied { format };
         }
         if self.planes.take().is_some() {
             self.generation += 1;
@@ -83,7 +93,7 @@ impl FrameSupply {
         let (pixels, format): (&[u8], u32) =
             if frame.data.is_empty() { (frame.rgb(), 0) } else { (&frame.data, format) };
         self.write_pixels(device, queue, pixels);
-        format
+        Supplied { format }
     }
 
     /// Binds a native frame's planes directly. False when the frame has none or they cannot be wrapped.

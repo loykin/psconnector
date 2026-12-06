@@ -23,6 +23,8 @@ pub(crate) struct Shared {
     pub(crate) quality: Mutex<Quality>,
     pub(crate) video_codec: Mutex<VideoCodec>,
     pub(crate) video_range: Mutex<VideoRange>,
+    /// The switches of the stages after decoding, handed to every connection
+    pub(crate) video_controls: psconnector::VideoControls,
     pub(crate) bitrate_kbps: Option<u32>,
     pub(crate) use_audio: bool,
     /// Where each connection's audio is forwarded to (None when sound is off)
@@ -104,6 +106,7 @@ impl Shared {
             video_range: *self.video_range.lock().unwrap(),
             video_codec: codec,
             hdr_passthrough: crate::video::hdr::enabled(),
+            video_controls: self.video_controls.clone(),
             ..Options::default()
         }
     }
@@ -254,6 +257,7 @@ pub(crate) fn start_session(
         quality: Mutex::new(l.quality),
         video_codec: Mutex::new(client.video_codec()),
         video_range: Mutex::new(l.video_range),
+        video_controls: l.video_controls.clone(),
         bitrate_kbps: l.bitrate_kbps,
         use_audio: l.use_audio,
         audio_out: out.audio.clone(),

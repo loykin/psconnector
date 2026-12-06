@@ -1,43 +1,21 @@
-//! The platform's hardware video decoding, behind one interface so the rest of `video` has no platform code.
+//! What the system adds to decoding, registered here so the rest of `video` has no platform code.
 //!
-//! The interface is the traits below. A platform module (picked at the end of this file) provides one type
-//! for each, under the names the rest of `video` uses:
+//! A platform module (picked at the end of this file) provides:
 //!
-//! | Type | Trait | What it is |
-//! |---|---|---|
-//! | `NativeBuf` | [`Picture`] | a decoded picture in the decoder's own memory, drawn by the window without a copy |
-//! | `HwH264` | [`H264`] | hardware H.264; the software decoder (openh264) takes over when it is missing or fails |
-//! | `HwHevc` | [`H265`] | hardware H.265, giving the output `decode_path` chose; H.265 is not offered without it |
-//! | `Upscaler` | [`SuperResolution`] | AI upscaling of decoded 8-bit 4:2:0 pictures |
+//! | Item | What it is |
+//! |---|---|
+//! | `DECODERS` | its decoders (`decode::DecoderEntry`), tried before the software ones |
+//! | `STAGES` | its stages after decoding (`stage::StageEntry`), such as AI upscaling |
+//! | `NativeBuf` ([`Picture`]) | a decoded picture in the decoder's own memory, which the window draws without a copy |
 //!
-//! macOS: VideoToolbox (`macos/`). Decoded pictures stay in the decoder's IOSurface-backed buffers. Other
-//! systems have no hardware path yet (`none.rs`): its types have no values, so the callers take the software
-//! path without having to know why. A new platform is a module of its own here that implements the traits.
+//! macOS: VideoToolbox (`macos/`): H.264 and H.265 (SDR and HDR10), super resolution, pictures in
+//! IOSurface-backed buffers. Other systems register nothing yet (`none.rs`): H.264 is decoded in software
+//! and H.265 is not offered. A new system is a module of its own here; the decode thread, the settings and
+//! the window then use what it registers without change.
 
 #[allow(unused_imports)]
 use super::*;
-use super::{Decoded, PixelFormat};
-
-/// How the hardware H.264 decoder stored a picture.
-// Only a platform with a hardware decoder makes these.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Coded {
-    Bgra,
-    /// 8-bit 4:2:0; `full_range` as the stream coded it
-    Nv12 {
-        full_range: bool,
-    },
-}
-
-/// Why an H.265 access unit gave no picture.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) enum HevcError {
-    /// No key frame yet (or resyncing after a failure): ask the console for one
-    MissingKeyframe,
-    /// This frame failed; the decoder is reset and waits for a key frame
-    Frame(String),
-}
+use super::{Frame, PixelFormat};
 
 /// A decoded picture in the decoder's own memory. It lives as long as the frame holding it.
 pub(crate) trait Picture: Clone + Send + Sync + Sized {
@@ -49,49 +27,23 @@ pub(crate) trait Picture: Clone + Send + Sync + Sized {
     fn to_rgb(&self, format: PixelFormat, out: &mut [u8]);
 }
 
-/// Hardware H.264 decoding.
-pub(crate) trait H264: Sized {
-    /// Shown in the log while it decodes.
-    const NAME: &'static str;
-    /// None when this system has none (the software decoder is used).
-    fn new() -> Option<Self>;
-    /// Drops the decoder's state (after a damaged frame left it stuck).
-    fn reset(&mut self);
-    /// Decodes one Annex-B access unit; `None` when it gave no picture.
-    fn decode(&mut self, annex_b: &[u8]) -> Result<Option<(NativeBuf, Coded)>, String>;
+// Only a system with native pictures makes these frames.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Frame {
+    /// A frame that keeps the decoder's picture instead of a copy.
+    pub(crate) fn native(buf: NativeBuf, format: PixelFormat, index: u16) -> Self {
+        let mut frame = Frame::new(buf.width(), buf.height(), format, Vec::new(), index);
+        frame.native = Some(buf);
+        frame
+    }
 }
 
-/// Hardware H.265 decoding (SDR and HDR).
-pub(crate) trait H265: Sized {
-    /// Whether H.265 can be asked of the console at all.
-    const AVAILABLE: bool;
-    /// Shown in the log while it decodes.
-    const NAME: &'static str;
-    /// A decoder giving `out` (from [`super::decode_path`]): 8-bit video-range 4:2:0, BGRA with HDR mapped
-    /// to SDR, or 10-bit video-range 4:2:0 as sent.
-    fn new(out: Decoded) -> Option<Self>;
-    fn reset(&mut self);
-    /// Decodes one Annex-B access unit.
-    fn decode(&mut self, annex_b: &[u8]) -> Result<NativeBuf, HevcError>;
-}
-
-/// AI upscaling of decoded pictures (8-bit video-range 4:2:0).
-pub(crate) trait SuperResolution: Sized {
-    fn available() -> bool;
-    /// Whether pictures of this size can be scaled (the system's own limits).
-    fn takes(width: usize, height: usize) -> bool;
-    fn new(width: usize, height: usize) -> Result<Self, String>;
-    /// The picture size this upscaler was made for.
-    fn input(&self) -> (usize, usize);
-    fn scale(&mut self, buf: &NativeBuf) -> Result<NativeBuf, String>;
-}
-
-// the one place that picks the decoder for the system it is built for
+// the one place that picks what this system registers
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{HwH264, HwHevc, NativeBuf, Upscaler};
+pub(crate) use macos::{DECODERS, NativeBuf, STAGES};
 #[cfg(not(target_os = "macos"))]
 mod none;
 #[cfg(not(target_os = "macos"))]
-pub(crate) use none::{HwH264, HwHevc, NativeBuf, Upscaler};
+pub(crate) use none::{DECODERS, NativeBuf, STAGES};

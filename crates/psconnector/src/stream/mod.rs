@@ -63,12 +63,9 @@ impl StreamConfig {
     }
 }
 
-/// Channel for sending complete H.264 frames to the decoder thread.
-pub type VideoTx = std::sync::mpsc::Sender<(u16, std::time::Instant, Vec<u8>)>;
-
 /// Where decoded-to-be video and audio go (None = not wanted)
 pub(crate) struct Outputs {
-    pub video: Option<(VideoTx, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    pub video: Option<(crate::video::decode::UnitTx, crate::video::decode::KeyRequest)>,
     pub audio: Option<AudioTx>,
     pub video_codec: VideoCodec,
     /// rumble, trigger effects and light bar colour from the console
@@ -160,9 +157,9 @@ struct AudioState {
 
 struct VideoState {
     rng: XorShift,
-    tx: VideoTx,
+    tx: crate::video::decode::UnitTx,
     /// Set by the decoder when it needs a key frame to recover
-    need_key: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    need_key: crate::video::decode::KeyRequest,
     assembler: Option<Assembler>,
     last_corrupt: Option<Instant>,
     arrival: ArrivalStats,
@@ -564,12 +561,12 @@ impl Stream {
                 Assembled::Frame(i, h264) => {
                     let now = std::time::Instant::now();
                     v.arrival.frame(now);
-                    let _ = v.tx.send((i, now, h264));
+                    let _ = v.tx.send(crate::video::decode::AccessUnit { index: i, queued: now, data: h264 });
                 }
                 Assembled::Lost(start, end) => lost = Some((start, end)),
             }
         }
-        if lost.is_none() && v.need_key.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if lost.is_none() && v.need_key.take() {
             lost = Some((p.frame, p.frame));
         }
         if let Some((start, end)) = lost

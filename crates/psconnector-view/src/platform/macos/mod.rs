@@ -17,7 +17,7 @@ pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_comm
 pub(super) use display::{current_headroom, potential_headroom};
 pub(super) use drawables::{install as install_drawables, set_fullscreen};
 pub(crate) use metal::MetalFrames as NativeFrames;
-pub(crate) use metalfx::{SpatialScaler, spatial_available};
+pub(crate) use metalfx::UPSCALERS;
 pub(super) use present_time::{frame_drawn, install as install_present_times, take as take_present_times};
 
 pub(super) use vision::read_text;

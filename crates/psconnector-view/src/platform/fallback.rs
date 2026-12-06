@@ -35,22 +35,7 @@ use eframe::wgpu;
 use psconnector::Frame;
 
 /// No GPU upscaler of the system's own here.
-pub(crate) fn spatial_available(_device: &wgpu::Device) -> bool {
-    false
-}
-
-/// No values: `SpatialScaler::new` never gives one.
-pub(crate) enum SpatialScaler {}
-
-impl SpatialScaler {
-    pub(crate) fn new(_device: &wgpu::Device, _frame: &wgpu::Texture, _result: &wgpu::Texture) -> Option<Self> {
-        None
-    }
-
-    pub(crate) fn encode(&self, _encoder: &mut wgpu::CommandEncoder) {
-        match *self {}
-    }
-}
+pub(crate) const UPSCALERS: &[crate::video::upscale::Entry] = &[];
 
 /// No native frames: this type has no values, so `Option<NativeFrames>` is always `None`.
 pub(crate) enum NativeFrames {}

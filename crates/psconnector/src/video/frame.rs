@@ -38,8 +38,8 @@ pub struct Frame {
     /// When the decoder finished it (for measuring how long it takes to reach the screen)
     pub decoded_at: std::time::Instant,
     rgb: std::sync::OnceLock<Vec<u8>>,
-    /// The decoder's own buffer when the pixels were not copied out
-    native: Option<hw::NativeBuf>,
+    /// The decoder's own buffer when the pixels were not copied out (made by `Frame::native` in `hw`)
+    pub(crate) native: Option<hw::NativeBuf>,
 }
 
 impl Frame {
@@ -54,12 +54,6 @@ impl Frame {
             rgb: std::sync::OnceLock::new(),
             native: None,
         }
-    }
-
-    /// A frame that keeps the decoder's pixel buffer instead of a copy.
-    pub(crate) fn native(buf: hw::NativeBuf, format: PixelFormat, index: u16) -> Self {
-        let (width, height) = (buf.width(), buf.height());
-        Self { native: Some(buf), ..Self::new(width, height, format, Vec::new(), index) }
     }
 
     /// The decoder's own buffer when the pixels were not copied out (macOS: an IOSurface-backed,

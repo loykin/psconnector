@@ -17,9 +17,12 @@
 
 ## Hardware video decoding
 
-- **Do** implement the traits in `video/hw/mod.rs` (`Picture`, `H264`, `H265`, `SuperResolution`) in a module
-  of the new system's own, and pick it at the end of that file. The decoder threads, AI upscaling and the
-  window then use it without change.
+- **Do** register what the system has in a module of its own under `video/hw/`, picked at the end of
+  `video/hw/mod.rs`: `DECODERS` (its `decode::Decoder`s, tried before software), `STAGES` (stages after
+  decoding, such as AI upscaling) and `NativeBuf` (`Picture`: a decoded picture in the decoder's memory). The
+  decode thread, `decode_path`, the settings and the window then use them without change.
+- **Do** register the system's own window upscaler in `platform::gpu_upscale::UPSCALERS`; a system without one
+  registers none (`fallback.rs`).
 - **Do** give the output `decode_path` asks for (`Decoded`): 8-bit video-range 4:2:0, BGRA with HDR mapped to
   SDR, or 10-bit 4:2:0 as sent.
 - **Do** give the window a way to draw the decoder's buffers without a copy (`platform::video_surface`) where
@@ -27,6 +30,10 @@
 
 ## Checking
 
-- **Do** build the other systems' paths before pushing. Without their toolchains here, point the selector
-  in `video/hw/mod.rs` at `none.rs` for one `cargo check -p psconnector` and put it back; CI builds Windows
-  with `-D warnings` ([workflow](workflow.md#done-means-checked)).
+- **Do** build the other systems' paths before pushing. Without their toolchains here, point the selectors
+  in `video/hw/mod.rs` and `platform/mod.rs` at `none.rs` and the fallback (`cfg(any())` / `cfg(not(any()))`)
+  for one `cargo clippy -p psconnector -p psconnector-view --all-targets -- -D warnings` and put them back;
+  CI builds Windows with `-D warnings` ([workflow](workflow.md#done-means-checked)).
+- **Do** mark a contract item that only some systems use (a `DecodeError` only hardware decoders make,
+  `Commands::separate` for a system upscaler) `#[allow(dead_code)]` with a comment saying so, rather than
+  a platform check.

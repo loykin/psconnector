@@ -11,7 +11,7 @@
 #
 # The app is signed ad hoc (free, no developer account); a downloaded copy still needs "Open Anyway" once
 # (System Settings → Privacy & Security) or `xattr -dr com.apple.quarantine PsConnector.app`.
-# Logs go to ~/Library/Logs/psconnector-view.log.
+# Logs go to ~/Library/Logs/psconnector-view.log; the run before keeps its log as psconnector-view.prev.log.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -78,7 +78,9 @@ fi
 cat > "$app/Contents/MacOS/PsConnector" <<LAUNCHER
 #!/bin/zsh
 export PATH="\$(/bin/zsh -lc 'print -r -- \$PATH' 2>/dev/null || echo /usr/bin:/bin)"
-exec $target "\$@" >"\$HOME/Library/Logs/psconnector-view.log" 2>&1
+log="\$HOME/Library/Logs/psconnector-view.log"
+[ -f "\$log" ] && mv -f "\$log" "\${log:r}.prev.log"
+exec $target "\$@" >"\$log" 2>&1
 LAUNCHER
 chmod +x "$app/Contents/MacOS/PsConnector"
 

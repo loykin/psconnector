@@ -9,7 +9,7 @@ pub(super) use super::fallback::{
     NATIVE_FRAMES, current_headroom, frame_drawn, install_drawables, install_present_times, potential_headroom,
     set_fullscreen, take_present_times,
 };
-pub(crate) use super::fallback::{NativeFrames, SpatialScaler, spatial_available};
+pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
 

@@ -196,7 +196,11 @@ impl Viewer {
             let t0 = Instant::now();
             if let Some(gpu) = &self.gpu_video {
                 let (_, lut) = self.lut.as_ref().expect("lut");
-                gpu.submit(f.clone(), lut, version);
+                let stream = crate::ui::settings::Stream {
+                    quality: *self.shared.quality.lock().unwrap(),
+                    codec: *self.shared.video_codec.lock().unwrap(),
+                };
+                gpu.submit(f.clone(), lut, version, stream.plan());
             } else {
                 let img = if neutral {
                     egui::ColorImage::from_rgb([f.width, f.height], f.rgb())

@@ -4,8 +4,19 @@
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 
-use super::{Method, Size, Upscale};
+use super::{Entry, Method, Size, Upscale};
 use crate::video::commands::Commands;
+
+pub(super) const ENTRY: Entry = Entry {
+    id: "fsr",
+    label: "FSR",
+    hint: "Edge-aware scaling and sharpening (AMD FSR 1), when the window is larger than the stream.",
+    sharpens: true,
+    // its shader works on sRGB-encoded values
+    scales_hdr: false,
+    available: |_| true,
+    make: |device| Box::new(Fsr::new(device)),
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -101,8 +112,9 @@ impl Method for Fsr {
         self.bound = Some(Bound { input, output, easu, rcas, result: result.clone() });
     }
 
-    fn draw(&mut self, queue: &wgpu::Queue, commands: &mut Commands, settings: &Upscale) {
-        let encoder = commands.wgpu();
+    fn draw(&mut self, gpu: &mut Commands, settings: &Upscale) {
+        let queue = gpu.queue();
+        let encoder = gpu.wgpu();
         let Some(b) = &self.bound else { return };
         let params = |input: Size, output: Size| Params {
             in_size: [input.0 as f32, input.1 as f32],

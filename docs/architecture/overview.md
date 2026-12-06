@@ -43,9 +43,11 @@ Nothing below `main` builds another purpose's implementation itself; it is given
 4. **Stages do not know each other's implementations.** A stage gets what the stage before it hands on, in
    the form its contract names ([components § Contracts](components.md#contracts-between-stages)), whether it
    came from a zero-copy decoder buffer or a copy.
-5. **An interface is a trait the compiler checks.** Each implementation implements it (`ControllerDriver`,
-   `PadOutput`, `hw::H264`, `hw::H265`, `hw::SuperResolution`, `hw::Picture`, `upscale::Method`); a
-   platform's stand-in implements it too, with types that have no values where it has nothing.
+5. **An interface is a trait the compiler checks, and implementations are registered.** Each
+   implementation implements it (`ControllerDriver`, `PadOutput`, `decode::Decoder`, `stage::FrameStage`,
+   `upscale::Method`, `hw::Picture`) and is an entry in a list (the driver registry, `hw::DECODERS`,
+   `hw::STAGES`, `platform::gpu_upscale::UPSCALERS`). A system with nothing to add registers nothing; code
+   that uses the stage reads the list, never a name.
 6. **The path is decided in one place.** Which branch a stream takes is answered by
    `psconnector::decode_path` and `video::plan`, not by conditions in a stage or the UI
    ([video playbook](../playbooks/video.md)).

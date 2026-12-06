@@ -44,7 +44,7 @@ pub fn decode_path(codec: VideoCodec, width: u32, height: u32, hdr_passthrough: 
         VideoCodec::H265Hdr if hdr_passthrough => Decoded::Hdr10,
         VideoCodec::H265Hdr => Decoded::SdrFromHdr,
     };
-    let ai_upscale = decoded == Decoded::Yuv8 && super::super_res::takes(width as usize, height as usize);
+    let ai_upscale = super::stage::takes(super::stage::Kind::SuperResolution, decoded, width as usize, height as usize);
     DecodePath { decoded, ai_upscale }
 }
 
@@ -64,7 +64,7 @@ mod tests {
             assert!(!decode_path(codec, 1920, 1080, true).ai_upscale, "1080p has no AI factor");
             assert_eq!(
                 decode_path(codec, 1280, 720, false).ai_upscale,
-                super::super::super_res::takes(1280, 720),
+                super::super::stage::takes(super::super::stage::Kind::SuperResolution, Decoded::Yuv8, 1280, 720),
                 "720p SDR is upscaled where the system takes it (not on every Mac: CI's has the model but no factor)"
             );
         }

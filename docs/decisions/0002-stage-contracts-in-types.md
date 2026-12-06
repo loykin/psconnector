@@ -1,6 +1,7 @@
 # 0002. Stage interfaces are traits, and what passes between stages is a type
 
-- Status: Accepted
+- Status: Accepted. How implementations are picked (one type per system, named in `hw/mod.rs`) is superseded
+  by [0003](0003-registered-stages-and-one-decode-runtime.md); the contracts between stages stand.
 - Date: 2026-12-06
 
 ## Context

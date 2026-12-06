@@ -147,15 +147,10 @@ pub(crate) mod video_surface {
     pub(crate) const KIND: &str = super::imp::NATIVE_FRAMES;
 }
 
-/// The system's own GPU upscaler for a finished picture (macOS: MetalFX spatial), where there is one.
+/// The system's own GPU upscalers for a finished picture (macOS: MetalFX spatial), registered with the
+/// window's (`video::upscale::Entry`); none where the system has none.
 pub(crate) mod gpu_upscale {
-    /// Scales one texture into another; `encode` takes a command encoder used for nothing else.
-    pub(crate) use super::imp::SpatialScaler;
-
-    /// Whether `SpatialScaler::new` can work on this GPU.
-    pub(crate) fn available(device: &eframe::wgpu::Device) -> bool {
-        super::imp::spatial_available(device)
-    }
+    pub(crate) use super::imp::UPSCALERS;
 }
 
 /// Text recognition.

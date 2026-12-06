@@ -83,6 +83,44 @@ impl Default for ColorSpec {
     }
 }
 
+/// The colour of an H.264 stream as its SPS says, followed unit by unit (both H.264 decoders use it).
+#[derive(Default)]
+pub(crate) struct H264Color {
+    spec: Option<ColorSpec>,
+}
+
+impl H264Color {
+    /// Reads the SPS in `unit`, if there is one; logs a change.
+    pub(crate) fn follow(&mut self, unit: &[u8]) {
+        let detected = ColorSpec::from_h264(unit).or_else(|| self.spec.is_none().then(ColorSpec::default));
+        if let Some(detected) = detected
+            && Some(detected) != self.spec
+        {
+            log::info!(
+                "video colour: range={}, matrix={:?} (primaries={}, transfer={}, matrix={})",
+                if detected.full_range { "full" } else { "limited" },
+                detected.matrix,
+                detected.primaries,
+                detected.transfer,
+                detected.matrix_code
+            );
+            self.spec = Some(detected);
+        }
+    }
+
+    /// The colour to decode with: the stream's, with the range picked in the window (`range`, a
+    /// `VideoRange` as an atomic) when that is not Auto.
+    pub(crate) fn spec(&self, range: &std::sync::atomic::AtomicU8) -> ColorSpec {
+        let mut spec = self.spec.unwrap_or_default();
+        match VideoRange::from_atomic(range.load(std::sync::atomic::Ordering::Relaxed)) {
+            VideoRange::Auto => {}
+            VideoRange::Limited => spec.full_range = false,
+            VideoRange::Full => spec.full_range = true,
+        }
+        spec
+    }
+}
+
 impl ColorSpec {
     pub(crate) fn from_h264(data: &[u8]) -> Option<Self> {
         let mut search = 0;

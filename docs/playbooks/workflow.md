@@ -27,9 +27,9 @@ A change is done when all of these pass, run here, not assumed from a report:
 CI runs the same on macOS and Windows. Windows builds the code paths macOS does not (`hw/none.rs`,
 `platform/windows`), so:
 
-- **Don't** bind a value that only exists with native buffers to a variable before passing it on
-  (`let buf = super_res.apply(buf, ..)`): where `NativeBuf` has no values the code is unreachable and the
-  assignment warns, which `-D warnings` fails. Pass the expression straight on.
+- **Don't** leave an item that only one system's code uses without saying so: where that code is not built
+  it is dead, and `-D warnings` fails. Keep such code in the system's module, or mark the shared item
+  ([platform playbook](platform.md#checking)).
 - **Do** make a test that needs a system ability ask for it first and skip without it. CI's virtual Macs have
   the super resolution API but offer no scale factor, and no PS5 is reachable from CI.
 - **Do** keep measurements in ignored tests that print them (`upscale_gpu_time`,
@@ -38,8 +38,9 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
 ## A real session
 
 - `scripts/macos-app.sh` makes `PsConnector.app` running this repository's release build;
-  `cargo build --release -p psconnector-view` updates it. It logs to `~/Library/Logs/psconnector-view.log`.
-- **Do** check the log lines the change should produce (the decoder's `HEVC decoded by …`, `upscaling …
+  `cargo build --release -p psconnector-view` updates it. It logs to `~/Library/Logs/psconnector-view.log`,
+  and keeps the run before as `psconnector-view.prev.log` next to it.
+- **Do** check the log lines the change should produce (the decoder's `video decoded by …`, `upscaling …
   with …`, the 10-second `window:` and `video:` stats for frames shown and skipped) and look at the picture.
 - **Don't** quit or start a viewer over one the user is running; check first (`pgrep -x psconnector-view`).
   Put back any setting a test changed (`~/.psconnector/settings.json`) once the viewer has exited.

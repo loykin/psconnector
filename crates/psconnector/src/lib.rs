@@ -41,8 +41,7 @@ use std::sync::Arc;
 pub use stream::{Phase, StreamConfig};
 pub use video::VideoRange;
 pub use video::{
-    DecodePath, Decoded, Frame, PixelFormat, decode_path, hdr_sdr_curve, set_super_resolution,
-    super_resolution_available,
+    DecodePath, Decoded, Frame, PixelFormat, VideoControls, decode_path, hdr_sdr_curve, super_resolution_available,
 };
 
 /// Video stream requested from the PS5.
@@ -111,6 +110,9 @@ pub struct Options {
     /// H.265 HDR on macOS: hand the frames over as HDR10 ([`PixelFormat::Hdr10`]) for a window that shows
     /// HDR, instead of VideoToolbox's SDR mapping ([`PixelFormat::BgraHdr8`]).
     pub hdr_passthrough: bool,
+    /// Switches for the stages after decoding (AI upscaling), shared with the app so they can change while
+    /// streaming and outlive a reconnect
+    pub video_controls: VideoControls,
 }
 
 impl Default for Options {
@@ -124,6 +126,7 @@ impl Default for Options {
             video_range: VideoRange::Auto,
             video_codec: VideoCodec::H264,
             hdr_passthrough: false,
+            video_controls: VideoControls::default(),
         }
     }
 }
@@ -157,7 +160,7 @@ impl Client {
             None => profile::load_any(opts.user.as_deref(), host_id)?,
         };
 
-        if opts.video_codec != VideoCodec::H264 && !video::HEVC_AVAILABLE {
+        if opts.video_codec != VideoCodec::H264 && !video::decode::hevc_available() {
             return Err(Error::Unsupported("H.265 decoding is not available on this platform".into()));
         }
         let started = session::start(host, &reg, opts.video_codec).await?;
@@ -167,16 +170,19 @@ impl Client {
         let video_range = Arc::new(std::sync::atomic::AtomicU8::new(opts.video_range.atomic()));
         let (video_tx, cfg) = if opts.video {
             let (tx, rx) = std::sync::mpsc::channel();
-            let need_key = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            video::spawn_decoder(
+            let key = video::decode::KeyRequest::default();
+            video::runtime::spawn(
                 rx,
                 frame_tx,
-                need_key.clone(),
-                video_range.clone(),
-                opts.video_codec,
-                opts.hdr_passthrough,
+                key.clone(),
+                video::runtime::Config {
+                    codec: opts.video_codec,
+                    hdr_passthrough: opts.hdr_passthrough,
+                    range: video_range.clone(),
+                    controls: opts.video_controls.clone(),
+                },
             );
-            (Some((tx, need_key)), opts.stream)
+            (Some((tx, key)), opts.stream)
         } else {
             (None, StreamConfig::minimal())
         };

@@ -7,7 +7,8 @@ use eframe::wgpu::util::DeviceExt;
 
 use super::Pending;
 use super::present::Present;
-use super::supply::{self, FrameSupply};
+use super::supply::{self, FrameSupply, Supplied};
+use crate::video::commands::Commands;
 use crate::video::light::Light;
 
 #[repr(C)]
@@ -179,19 +180,17 @@ impl PicturePass {
         self.corrected.as_ref()
     }
 
-    /// Runs the pass for a newly supplied frame (`format`: its code from the supply).
-    #[allow(clippy::too_many_arguments)]
+    /// Runs the pass for a newly supplied frame.
     pub(super) fn run(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        supply: &FrameSupply,
+        gpu: &mut Commands,
+        (supply, supplied): (&FrameSupply, Supplied),
         pending: &Pending,
-        format: u32,
         target_is_srgb: bool,
         present: &Present,
     ) {
+        let (device, queue) = (gpu.device(), gpu.queue());
+        let format = supplied.format;
         if self.bound != supply.generation() {
             self.bind_group = bind_group(device, &self.layout, supply, &self.lut, &self.params, &self.hdr_curve);
             self.bound = supply.generation();
@@ -218,7 +217,7 @@ impl PicturePass {
             _pad: [0; 3],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        self.correct(device, encoder, frame.width as u32, frame.height as u32, format == supply::HDR10, present);
+        self.correct(device, gpu.wgpu(), frame.width as u32, frame.height as u32, format == supply::HDR10, present);
     }
 
     /// Runs the first pass into the frame texture (made or resized to the stream's size).

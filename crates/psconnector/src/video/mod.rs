@@ -12,70 +12,41 @@
 //! rebuilt from the FEC units (`fec.rs`); only when that is not enough is the frame dropped and a key frame
 //! requested.
 //!
-//! Modules: `packet` (unit assembly), `fec`, `h264` (hardware, else openh264), `hevc` (hardware),
-//! `hw` (the hardware decoder's interface and the system's implementation: VideoToolbox in `hw/macos`),
-//! `path` (which branch a stream takes), `super_res` (AI upscaling),
-//! `frame` (decoded frames → RGB), `color` (YUV → RGB from the SPS), `bits` (bitstream reading), `stats`.
+//! Modules: `packet` (unit assembly), `fec`; the decoding stages: `decode` (the decoders' contract and the
+//! decoders there are), `stage` (stages after the decoder, such as AI upscaling), `runtime` (the decode
+//! thread that runs and connects them), `software` (openh264), `hw` (what the system registers: VideoToolbox
+//! in `hw/macos`); `path` (which branch a stream takes), `frame` (decoded frames → RGB), `color` (YUV → RGB
+//! from the SPS), `bits` (bitstream reading), `stats`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-
-use log::{debug, warn};
-use openh264::decoder::Decoder;
-use openh264::formats::YUVSource;
-use tokio::sync::watch;
-
-use crate::VideoCodec;
 
 mod bits;
 mod color;
+pub(crate) mod decode;
 mod fec;
 mod frame;
-mod h264;
-mod hevc;
-// the hardware decoder for this system (VideoToolbox on macOS, none elsewhere)
+// what this system registers for decoding (VideoToolbox on macOS, nothing elsewhere)
 mod hw;
 mod packet;
 mod path;
+pub(crate) mod runtime;
+mod software;
+mod stage;
 mod stats;
-mod super_res;
 
 pub use color::VideoRange;
 pub(crate) use color::*;
 pub use frame::{Frame, PixelFormat, hdr_sdr_curve};
 pub use path::{DecodePath, Decoded, decode_path};
+pub use stage::{VideoControls, super_resolution_available};
 pub(crate) use stats::*;
-pub use super_res::{set_super_resolution, super_resolution_available};
 
-#[allow(unused_imports)]
-use h264::*;
 pub use packet::*;
-
-/// Whether this platform can decode the H.265 stream (else only H.264 is requested).
-pub(crate) const HEVC_AVAILABLE: bool = <hw::HwHevc as hw::H265>::AVAILABLE;
-
-/// Decoder thread. Decodes incoming frames and publishes the latest picture on a watch channel.
-/// Frames are decoded in order even when behind (H.264 needs the earlier frames).
-///
-/// If the decoder keeps failing (it can get stuck after a damaged frame), it asks the stream for a key frame
-/// through `need_key`, and after a while starts a fresh decoder.
-pub fn spawn_decoder(
-    rx: std::sync::mpsc::Receiver<(u16, std::time::Instant, Vec<u8>)>,
-    out: watch::Sender<Option<Arc<Frame>>>,
-    need_key: Arc<std::sync::atomic::AtomicBool>,
-    range: Arc<std::sync::atomic::AtomicU8>,
-    codec: VideoCodec,
-    hdr_passthrough: bool,
-) -> std::thread::JoinHandle<()> {
-    match codec {
-        VideoCodec::H264 => spawn_h264_decoder(rx, out, need_key, range),
-        VideoCodec::H265 => hevc::spawn_hevc_decoder(rx, out, need_key, false, false),
-        VideoCodec::H265Hdr => hevc::spawn_hevc_decoder(rx, out, need_key, true, hdr_passthrough),
-    }
-}
 
 #[cfg(test)]
 mod tests {
+    use openh264::formats::YUVSource;
+
     use super::*;
 
     struct TestYuv {

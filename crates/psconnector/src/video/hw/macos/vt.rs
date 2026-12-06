@@ -14,7 +14,13 @@ use std::sync::Mutex;
 use cidre::{arc, cf, cm, cv, os, vt};
 use macos_media_toolkit::hevc;
 
-use crate::video::hw::HevcError;
+/// Why an H.265 access unit gave no picture.
+pub(crate) enum HevcError {
+    /// No key frame yet (or resyncing after a failure): ask the console for one
+    MissingKeyframe,
+    /// This frame failed; the decoder is reset and waits for a key frame
+    Frame(String),
+}
 
 pub(crate) type PixelBuf = arc::R<cv::PixelBuf>;
 
