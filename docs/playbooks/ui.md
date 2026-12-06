@@ -1,7 +1,7 @@
 # UI and UX
 
 > Read this when: adding or moving a control, a setting, a panel or a screen, or writing UI text.
-> Parent: [architecture.md § Window](../architecture.md#window-psconnector-viewsrcui)
+> Parent: [components § Window](../architecture/components.md#window)
 
 ## Where a control goes
 
@@ -18,7 +18,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 | Start screen | finding, pairing and connecting; Settings at the top right, the same panel as in the viewer | `ui/setup.rs` |
 
 - **Do** put a new kept-between-runs choice in a Settings section; add a section only for a new purpose
-  (a section per purpose in [architecture.md](../architecture.md)), not per control.
+  (a section per node in [components](../architecture/components.md)), not per control.
 - **Don't** put a setting in ⋯ or a session action in Settings. The ⋯ menu has no toggles and no choices.
 - **Don't** append one group under another to save a panel. Two things used differently (a once-off choice
   and a tool used while watching) get two homes.

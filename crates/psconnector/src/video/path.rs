@@ -64,8 +64,8 @@ mod tests {
             assert!(!decode_path(codec, 1920, 1080, true).ai_upscale, "1080p has no AI factor");
             assert_eq!(
                 decode_path(codec, 1280, 720, false).ai_upscale,
-                crate::super_resolution_available(),
-                "720p SDR is upscaled where the system can"
+                super::super::super_res::takes(1280, 720),
+                "720p SDR is upscaled where the system takes it (not on every Mac: CI's has the model but no factor)"
             );
         }
     }

@@ -2,7 +2,7 @@
 
 > Read this when: adding a codec, a decoder output, an upscaler or another stage branch, or a setting that
 > depends on the stream.
-> Parent: [architecture.md § Rendering](../architecture.md#rendering-psconnector-viewsrcvideo-decoders-in-psconnectorsrcvideohw)
+> Parent: [components § Video pipeline](../architecture/components.md#video-pipeline)
 
 ## The path is decided in one place
 
@@ -18,8 +18,13 @@
 
 ## Implementations
 
-- **Do** add a stage implementation behind its interface (`Method` for window upscalers, `hw::Upscaler` for
-  AI upscaling, `platform::gpu_upscale` for a system scaler) and pick it where the stage is set up.
+- **Do** add a stage implementation behind its interface and pick it where the stage is set up: the `hw`
+  traits for a hardware decoder or AI upscaler ([platform playbook](platform.md#hardware-video-decoding)),
+  `upscale::Method` with a `Mode` for a window upscaler, `platform::gpu_upscale` for a system scaler.
+- **Do** read and write what the stage's edge carries ([contracts](../architecture/components.md#contracts-between-stages)),
+  nothing more. After the picture pass that is the frame texture's `Light`: a stage tells SDR from HDR10 by
+  `Light::of(texture)`, and an upscaler says which light it takes in `Mode::takes`. A new kind of frame (a
+  new `PixelFormat` or `Light`) changes the contract first, in components.md and the type together.
 - **Don't** mix raw platform encoding with wgpu's in one encoder: use `Commands::separate`
   (`video/commands.rs`).
 - **Do** keep platform code in `platform/` and `video/hw/` (`scripts/check-platform.sh`).

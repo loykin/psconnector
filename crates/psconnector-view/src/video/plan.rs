@@ -8,12 +8,13 @@
 //! stream ─ decode                                                                                                 ├→ present
 //!              └─ HDR10 (HDR window) ─────────────────────────────→ supply ─→ picture: as sent ─→ upscale (HDR) ─┘
 //!
-//! Upscaling HDR10 takes a mode that scales linear light (`Mode::takes_hdr`: MetalFX).
+//! Upscaling HDR10 takes a mode that scales linear light (`Mode::takes`: MetalFX).
 //! ```
 
 use psconnector::{DecodePath, VideoCodec};
 
 use crate::quality::Quality;
+use crate::video::light::Light;
 use crate::video::upscale::Mode;
 
 /// The stages a stream goes through.
@@ -28,7 +29,12 @@ impl Plan {
     /// Whether the window's upscaler `mode` scales this stream (when the window is larger than it): every
     /// mode for SDR frames, only the modes that take HDR frames for HDR10.
     pub(crate) fn upscales_with(self, mode: Mode) -> bool {
-        self.decode.sdr() || mode.takes_hdr()
+        mode.takes(self.light())
+    }
+
+    /// The frame texture's light after the picture pass.
+    pub(crate) fn light(self) -> Light {
+        if self.decode.sdr() { Light::Sdr } else { Light::Hdr }
     }
 }
 

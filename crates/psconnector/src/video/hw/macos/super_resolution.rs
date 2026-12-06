@@ -211,8 +211,9 @@ mod tests {
 
     #[test]
     fn scales_720p_to_1080p_where_the_mac_has_it() {
-        if !SuperResolution::available() {
-            eprintln!("super resolution not available here; skipped");
+        // CI's virtual Macs have the API but offer no factor
+        if !SuperResolution::available() || !SuperResolution::takes(1280, 720) {
+            eprintln!("super resolution not available here for 720p; skipped");
             return;
         }
         let mut sr = SuperResolution::new(1280, 720).expect("720p is offered 1.5x");

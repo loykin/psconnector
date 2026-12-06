@@ -1,8 +1,7 @@
-//! The hardware decoder on macOS: VideoToolbox (`vt`), with H.265 parameter handling (`hevc`) and HDR10
-//! colour math (`hdr10`), and AI super resolution of decoded frames (`super_resolution`).
+//! The hardware decoder on macOS: VideoToolbox (`vt`) for H.264 and H.265, HDR10 colour math (`hdr10`),
+//! and AI super resolution of decoded frames (`super_resolution`).
 
 mod hdr10;
-mod hevc;
 mod super_resolution;
 mod vt;
 
@@ -13,34 +12,27 @@ use rayon::prelude::*;
 /// AI upscaling of decoded 8-bit 4:2:0 video-range frames (VideoToolbox super resolution, 1.5x).
 pub(crate) struct Upscaler(super_resolution::SuperResolution);
 
-impl Upscaler {
-    pub(crate) fn available() -> bool {
+impl SuperResolution for Upscaler {
+    fn available() -> bool {
         super_resolution::SuperResolution::available()
     }
 
-    /// Whether frames of this size can be scaled.
-    pub(crate) fn takes(width: usize, height: usize) -> bool {
+    fn takes(width: usize, height: usize) -> bool {
         super_resolution::SuperResolution::takes(width, height)
     }
 
-    pub(crate) fn new(width: usize, height: usize) -> Result<Self, String> {
+    fn new(width: usize, height: usize) -> Result<Self, String> {
         super_resolution::SuperResolution::new(width, height).map(Self)
     }
 
-    /// The frame size this upscaler takes.
-    pub(crate) fn input(&self) -> (usize, usize) {
+    fn input(&self) -> (usize, usize) {
         self.0.input()
     }
 
-    pub(crate) fn scale(&mut self, buf: &NativeBuf) -> Result<NativeBuf, String> {
+    fn scale(&mut self, buf: &NativeBuf) -> Result<NativeBuf, String> {
         self.0.scale(&buf.0).map(NativeBuf)
     }
 }
-
-/// H.265 (SDR and HDR) can be decoded.
-pub(crate) const HEVC: bool = true;
-/// Shown in the log when the hardware H.264 decoder is in use.
-pub(crate) const H264_NAME: &str = "VideoToolbox (hardware)";
 
 /// The decoder's own pixel buffer: an IOSurface-backed, Metal-compatible CVPixelBuffer.
 #[derive(Clone)]
@@ -51,26 +43,22 @@ pub(crate) struct NativeBuf(vt::PixelBuf);
 unsafe impl Send for NativeBuf {}
 unsafe impl Sync for NativeBuf {}
 
-impl NativeBuf {
-    pub(crate) fn new(pb: vt::PixelBuf) -> Self {
-        Self(pb)
-    }
-
-    pub(crate) fn width(&self) -> usize {
+impl Picture for NativeBuf {
+    fn width(&self) -> usize {
         self.0.width()
     }
 
-    pub(crate) fn height(&self) -> usize {
+    fn height(&self) -> usize {
         self.0.height()
     }
 
     /// The CVPixelBufferRef, for the window's Metal texture cache.
-    pub(crate) fn handle(&self) -> *mut std::ffi::c_void {
+    fn handle(&self) -> *mut std::ffi::c_void {
         &*self.0 as *const cidre::cv::PixelBuf as *mut std::ffi::c_void
     }
 
     /// Reads the buffer into packed RGB (locked read-only for the copy).
-    pub(crate) fn to_rgb(&self, format: PixelFormat, out: &mut [u8]) {
+    fn to_rgb(&self, format: PixelFormat, out: &mut [u8]) {
         let mut pb = self.0.retained();
         let flags = cidre::cv::pixel_buffer::LockFlags::READ_ONLY;
         // SAFETY: the planes are valid while locked; every read stays inside each plane's rows.
@@ -126,18 +114,18 @@ impl NativeBuf {
 
 pub(crate) struct HwH264(vt::VtH264);
 
-impl HwH264 {
-    pub(crate) fn new() -> Option<Self> {
+impl H264 for HwH264 {
+    const NAME: &'static str = "VideoToolbox (hardware)";
+
+    fn new() -> Option<Self> {
         Some(Self(vt::VtH264::new()))
     }
 
-    /// Drops the decoder's state (after a damaged frame left it stuck).
-    pub(crate) fn reset(&mut self) {
+    fn reset(&mut self) {
         self.0.reset();
     }
 
-    /// Decodes one Annex-B access unit; `None` when it gave no picture.
-    pub(crate) fn decode(&mut self, annex_b: &[u8]) -> Result<Option<(NativeBuf, Coded)>, String> {
+    fn decode(&mut self, annex_b: &[u8]) -> Result<Option<(NativeBuf, Coded)>, String> {
         Ok(self.0.decode(annex_b)?.map(|pb| {
             let coded = match pb.pixel_format() {
                 cidre::cv::PixelFormat::_32_BGRA => Coded::Bgra,
@@ -148,7 +136,29 @@ impl HwH264 {
     }
 }
 
-pub(crate) use hevc::spawn_hevc_decoder;
+pub(crate) struct HwHevc(vt::VtHevc);
+
+impl H265 for HwHevc {
+    const AVAILABLE: bool = true;
+    const NAME: &'static str = "VideoToolbox";
+
+    fn new(out: Decoded) -> Option<Self> {
+        let out = match out {
+            Decoded::Yuv8 => vt::HevcOut::Yuv8,
+            Decoded::SdrFromHdr => vt::HevcOut::Bgra,
+            Decoded::Hdr10 => vt::HevcOut::Yuv10,
+        };
+        Some(Self(vt::VtHevc::new(out)))
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn decode(&mut self, annex_b: &[u8]) -> Result<NativeBuf, HevcError> {
+        self.0.decode(annex_b).map(NativeBuf)
+    }
+}
 
 /// The 8-bit integer YUV→RGB that the window's shader also uses.
 #[allow(clippy::too_many_arguments)]

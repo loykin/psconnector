@@ -7,3 +7,7 @@ __pycache__/
 /macros/*
 !/macros/README.md
 !/macros/menu-walk/
+
+# captures of a session hold the console registration key
+*.pcap
+*.pcapng

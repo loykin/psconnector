@@ -14,6 +14,7 @@ use serde_json::Value;
 use psconnector_protocol::settings;
 
 use crate::video::commands::Commands;
+use crate::video::light::Light;
 
 /// The ways to scale; `Off` leaves the frame to the present pass's bilinear filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,12 +40,12 @@ impl Mode {
         [Self::Off, Self::Fsr, Self::MetalFx].into_iter().find(|m| m.name() == s)
     }
 
-    /// Whether this mode scales HDR frames (linear 16-bit float) too; the others scale SDR frames only and
-    /// leave HDR ones to the present pass. The renderer and `video::plan` both ask this.
-    pub(crate) fn takes_hdr(self) -> bool {
-        match self {
-            Self::Off | Self::MetalFx => true,
-            Self::Fsr => false,
+    /// Whether this mode scales frames of this light. All take SDR; HDR10 (linear light) only the modes
+    /// that keep it, the others leave it to the present pass. The renderer and `video::plan` both ask this.
+    pub(crate) fn takes(self, light: Light) -> bool {
+        match (self, light) {
+            (_, Light::Sdr) | (Self::Off | Self::MetalFx, Light::Hdr) => true,
+            (Self::Fsr, Light::Hdr) => false,
         }
     }
 
@@ -109,7 +110,7 @@ trait Method: Send + Sync {
 
     /// Sets up for a frame texture or sizes that changed. `frame` reads the corrected frame as sRGB-encoded
     /// values; `result` (RESULT_FORMAT, `result_size`) is where `draw` writes, also sRGB-encoded. For a mode
-    /// that `takes_hdr`, an HDR frame and its result are HDR_FORMAT instead (linear light).
+    /// that takes HDR, an HDR frame and its result are `Light::Hdr` textures instead (linear light).
     fn bind(&mut self, device: &wgpu::Device, frame: &wgpu::TextureView, input: Size, result: &wgpu::TextureView);
 
     /// Draws the result for the current frame with these settings.
@@ -120,8 +121,8 @@ trait Method: Send + Sync {
 /// through an sRGB view, so its filter blends in linear light as for the frame texture.
 const RESULT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const RESULT_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// HDR frames and their results: linear light, 1.0 = SDR white (the picture pass's HDR format).
-const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// HDR frames and their results: the frame texture's HDR format (linear light, 1.0 = SDR white).
+const HDR_FORMAT: wgpu::TextureFormat = Light::Hdr.format();
 
 /// What the present pass needs to read a result.
 pub(crate) struct Present<'a> {
@@ -175,8 +176,9 @@ impl Upscaler {
         present: &Present,
     ) -> Option<&wgpu::BindGroup> {
         let input = (frame.width(), frame.height());
-        let hdr = frame.format() == HDR_FORMAT;
-        if settings.mode == Mode::Off || window.0 == 0 || window.1 == 0 || (hdr && !settings.mode.takes_hdr()) {
+        let light = Light::of(frame);
+        let hdr = light == Light::Hdr;
+        if settings.mode == Mode::Off || window.0 == 0 || window.1 == 0 || !settings.mode.takes(light) {
             self.current = None;
             return None;
         }
@@ -326,7 +328,7 @@ fn texture(device: &wgpu::Device, label: &str, (w, h): Size) -> wgpu::Texture {
     })
 }
 
-/// A result texture for HDR frames (HDR_FORMAT), for modes that `take_hdr`.
+/// A result texture for HDR frames (HDR_FORMAT), for modes that take them.
 fn hdr_texture(device: &wgpu::Device, label: &str, (w, h): Size) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -398,7 +400,8 @@ mod tests {
 
     #[test]
     fn only_metalfx_scales_hdr_frames() {
-        assert!(Mode::MetalFx.takes_hdr() && !Mode::Fsr.takes_hdr());
+        assert!(Mode::MetalFx.takes(Light::Hdr) && !Mode::Fsr.takes(Light::Hdr));
+        assert!([Mode::Off, Mode::Fsr, Mode::MetalFx].iter().all(|m| m.takes(Light::Sdr)));
     }
 
     #[test]
@@ -501,7 +504,6 @@ mod tests {
         let gpu = Gpu::new();
         let mut up = Upscaler::default();
         for (id, frame) in [(1, gpu.frame((1920, 1080))), (2, gpu.frame_hdr((1920, 1080)))] {
-            let hdr = frame.format() == HDR_FORMAT;
             for mode in MODES {
                 for window in [(1280, 720), (1920, 1080), (1920, 1200), (2560, 1440)] {
                     let mut commands = Commands::new(&gpu.device);
@@ -517,7 +519,7 @@ mod tests {
                         settings,
                         &gpu.present(),
                     );
-                    if hdr && !mode.takes_hdr() {
+                    if !mode.takes(Light::of(&frame)) {
                         assert!(r.is_none(), "{mode:?} leaves HDR frames to the present pass");
                     }
                     gpu.queue.submit(commands.finish());
@@ -602,7 +604,7 @@ mod tests {
         let frames = [("SDR", gpu.frame((1920, 1080))), ("HDR", gpu.frame_hdr((1920, 1080)))];
         for (kind, frame) in &frames {
             for mode in MODES {
-                if *kind == "HDR" && !mode.takes_hdr() {
+                if !mode.takes(Light::of(frame)) {
                     continue;
                 }
                 for window in [(2560, 1440), (3840, 2160), (5120, 2880)] {

@@ -1,5 +1,7 @@
-//! H.265 decoding (VideoToolbox, macOS hardware). Other platforms get `hw`'s stand-in instead.
+//! H.265 decoding (SDR and HDR) on the platform's hardware decoder (`hw::HwHevc`); the console is not asked
+//! for H.265 where there is none.
 
+use super::hw::{H265, HevcError, Picture};
 #[allow(unused_imports)]
 use super::*;
 
@@ -12,58 +14,57 @@ pub(crate) fn spawn_hevc_decoder(
 ) -> std::thread::JoinHandle<()> {
     // the output as `video::path` says: 8-bit YUV for SDR (what AI upscaling takes), BGRA mapped to SDR or
     // 10-bit as sent for HDR
-    use super::vt::{HevcError, HevcOut, VtHevc};
     let codec = if hdr { crate::VideoCodec::H265Hdr } else { crate::VideoCodec::H265 };
-    let kind = match crate::video::decode_path(codec, 0, 0, passthrough).decoded {
-        crate::video::Decoded::Yuv8 => HevcOut::Yuv8,
-        crate::video::Decoded::SdrFromHdr => HevcOut::Bgra,
-        crate::video::Decoded::Hdr10 => HevcOut::Yuv10,
+    let decoded = decode_path(codec, 0, 0, passthrough).decoded;
+    let format = match decoded {
+        Decoded::Hdr10 => PixelFormat::Hdr10,
+        Decoded::SdrFromHdr => PixelFormat::BgraHdr8,
+        // the PS5's SDR streams are BT.709; asked for video range, so it is
+        Decoded::Yuv8 => PixelFormat::Nv12 { full_range: false, bt709: true },
     };
 
     std::thread::Builder::new()
         .name("psconnector-hevc".into())
         .spawn(move || {
-            let mut decoder = VtHevc::new(kind);
-            let mut super_res = crate::video::super_res::SuperRes::default();
+            let Some(mut decoder) = hw::HwHevc::new(decoded) else {
+                warn!("H.265 decoding is not available on this platform");
+                return;
+            };
+            let mut super_res = super::super_res::SuperRes::default();
             let mut stats = DecodeStats::default();
             let mut next = rx.recv().ok();
             let mut announced = false;
             while let Some((index, queued_at, access_unit)) = next.take() {
                 let queued = queued_at.elapsed();
                 let t0 = std::time::Instant::now();
-                let decoded = decoder.decode(&access_unit);
+                let result = decoder.decode(&access_unit);
                 let t_decode = t0.elapsed();
                 let waiting = rx.try_recv();
                 let behind = waiting.is_ok();
-                match decoded {
-                    Ok(pb) if !behind => {
+                match result {
+                    Ok(buf) if !behind => {
                         let t1 = std::time::Instant::now();
-                        let (width, height) = (pb.width(), pb.height());
-                        // hand the decoder's buffer over as it is: the window maps HDR to its display on the GPU
-                        let format = match kind {
-                            HevcOut::Yuv10 => PixelFormat::Hdr10,
-                            HevcOut::Bgra => PixelFormat::BgraHdr8,
-                            // the PS5's SDR streams are BT.709; asked for video range, so it is
-                            HevcOut::Yuv8 => PixelFormat::Nv12 { full_range: false, bt709: true },
-                        };
                         if !announced {
                             log::info!(
-                                "HEVC decoded by VideoToolbox: {}x{} ({})",
-                                width,
-                                height,
-                                match format {
-                                    PixelFormat::Hdr10 => "HDR10 passed through as 10-bit YUV",
-                                    PixelFormat::BgraHdr8 => "BGRA, HDR mapped to SDR display",
-                                    _ => "8-bit 4:2:0, SDR",
+                                "HEVC decoded by {}: {}x{} ({})",
+                                hw::HwHevc::NAME,
+                                buf.width(),
+                                buf.height(),
+                                match decoded {
+                                    Decoded::Hdr10 => "HDR10 passed through as 10-bit YUV",
+                                    Decoded::SdrFromHdr => "BGRA, HDR mapped to SDR display",
+                                    Decoded::Yuv8 => "8-bit 4:2:0, SDR",
                                 }
                             );
                             announced = true;
                         }
-                        let mut buf = super::hw::NativeBuf::new(pb);
-                        if kind == HevcOut::Yuv8 {
-                            buf = super_res.apply(buf, false);
-                        }
-                        out.send_replace(Some(Arc::new(Frame::native(buf, format, index))));
+                        // handed over as it is: the window maps HDR to its display on the GPU
+                        // (not bound to a variable first: unreachable without native buffers, which would warn)
+                        out.send_replace(Some(Arc::new(Frame::native(
+                            if decoded == Decoded::Yuv8 { super_res.apply(buf, false) } else { buf },
+                            format,
+                            index,
+                        ))));
                         stats.shown += 1;
                         stats.convert += t1.elapsed();
                     }

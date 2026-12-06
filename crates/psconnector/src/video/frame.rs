@@ -2,7 +2,7 @@
 
 use rayon::prelude::*;
 
-use super::hw;
+use super::hw::{self, Picture as _};
 
 /// How a frame's pixels are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

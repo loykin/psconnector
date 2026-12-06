@@ -1,0 +1,31 @@
+# PsConnector: notes for agents
+
+PsConnector plays a PS5 over Remote Play: `psconnector` (the console's protocol and decoding),
+`psconnector-view` (the native app), `psconnector-mcp` (an MCP server driving the app), and
+`psconnector-protocol` (what they share). The user-facing overview is [README.md](README.md).
+
+## Read first
+
+1. [docs/architecture/README.md](docs/architecture/README.md): the root of the documentation tree, and
+   where each kind of change starts.
+2. [docs/playbooks/workflow.md](docs/playbooks/workflow.md): what "done" means, the real-session check, and
+   what must never be tried on the console, a controller or the display without asking.
+3. The playbook for the area you change ([docs/playbooks/](docs/playbooks/README.md)).
+
+The documents are the source of truth for structure and rules; this file only points at them.
+
+## Commands
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+scripts/check-platform.sh
+```
+
+## Never
+
+- Commit or push unless asked.
+- Commit captures, registration keys or links to private pages.
+- Send HID output reports the app does not already send, or try presentation modes other than vsync,
+  without naming the risk and getting a yes ([workflow](docs/playbooks/workflow.md#never-without-asking-first)).

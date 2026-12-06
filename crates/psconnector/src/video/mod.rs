@@ -12,7 +12,9 @@
 //! rebuilt from the FEC units (`fec.rs`); only when that is not enough is the frame dropped and a key frame
 //! requested.
 //!
-//! Modules: `packet` (unit assembly), `fec`, `h264` (openh264), `hw` (the system's hardware decoder: VideoToolbox in `hw/macos`),
+//! Modules: `packet` (unit assembly), `fec`, `h264` (hardware, else openh264), `hevc` (hardware),
+//! `hw` (the hardware decoder's interface and the system's implementation: VideoToolbox in `hw/macos`),
+//! `path` (which branch a stream takes), `super_res` (AI upscaling),
 //! `frame` (decoded frames → RGB), `color` (YUV → RGB from the SPS), `bits` (bitstream reading), `stats`.
 
 use std::collections::BTreeMap;
@@ -30,6 +32,7 @@ mod color;
 mod fec;
 mod frame;
 mod h264;
+mod hevc;
 // the hardware decoder for this system (VideoToolbox on macOS, none elsewhere)
 mod hw;
 mod packet;
@@ -49,7 +52,7 @@ use h264::*;
 pub use packet::*;
 
 /// Whether this platform can decode the H.265 stream (else only H.264 is requested).
-pub(crate) const HEVC_AVAILABLE: bool = hw::HEVC;
+pub(crate) const HEVC_AVAILABLE: bool = <hw::HwHevc as hw::H265>::AVAILABLE;
 
 /// Decoder thread. Decodes incoming frames and publishes the latest picture on a watch channel.
 /// Frames are decoded in order even when behind (H.264 needs the earlier frames).
@@ -66,8 +69,8 @@ pub fn spawn_decoder(
 ) -> std::thread::JoinHandle<()> {
     match codec {
         VideoCodec::H264 => spawn_h264_decoder(rx, out, need_key, range),
-        VideoCodec::H265 => hw::spawn_hevc_decoder(rx, out, need_key, false, false),
-        VideoCodec::H265Hdr => hw::spawn_hevc_decoder(rx, out, need_key, true, hdr_passthrough),
+        VideoCodec::H265 => hevc::spawn_hevc_decoder(rx, out, need_key, false, false),
+        VideoCodec::H265Hdr => hevc::spawn_hevc_decoder(rx, out, need_key, true, hdr_passthrough),
     }
 }
 

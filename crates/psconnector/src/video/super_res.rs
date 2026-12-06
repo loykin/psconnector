@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use log::{info, warn};
 
-use super::hw;
+use super::hw::{self, Picture as _, SuperResolution as _};
 
 static ON: AtomicBool = AtomicBool::new(false);
 

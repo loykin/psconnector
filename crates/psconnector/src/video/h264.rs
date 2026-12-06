@@ -1,6 +1,7 @@
 //! H.264 decoding: the platform's hardware decoder (`hw`; VideoToolbox on macOS) when there is one,
 //! openh264 (software) otherwise or with PSCONNECTOR_H264=software.
 
+use super::hw::H264;
 #[allow(unused_imports)]
 use super::*;
 
@@ -56,7 +57,7 @@ pub(crate) fn spawn_h264_decoder(
                 if using_hw != was_hw {
                     // the other decoder has no reference frames yet
                     need_key.store(true, std::sync::atomic::Ordering::SeqCst);
-                    log::info!("H.264 decoded by {}", if using_hw { super::hw::H264_NAME } else { "openh264 (software)" });
+                    log::info!("H.264 decoded by {}", if using_hw { super::hw::HwH264::NAME } else { "openh264 (software)" });
                     was_hw = using_hw;
                 }
                 if let Some(decoder) = hw.as_mut() {
@@ -90,12 +91,17 @@ pub(crate) fn spawn_h264_decoder(
                                         PixelFormat::Nv12 { full_range, bt709 }
                                     }
                                 };
-                                let buf = match format {
-                                    // the scaler takes video-range 4:2:0 as decoded
-                                    PixelFormat::Nv12 { .. } => super_res.apply(buf, matches!(coded, super::hw::Coded::Nv12 { full_range: true })),
-                                    _ => buf,
-                                };
-                                out.send_replace(Some(Arc::new(Frame::native(buf, format, index))));
+                                // the scaler takes video-range 4:2:0 as decoded (not bound to a variable first: on a
+                                // system without native buffers this code is unreachable and that would warn)
+                                let full_range = matches!(coded, super::hw::Coded::Nv12 { full_range: true });
+                                out.send_replace(Some(Arc::new(Frame::native(
+                                    match format {
+                                        PixelFormat::Nv12 { .. } => super_res.apply(buf, full_range),
+                                        _ => buf,
+                                    },
+                                    format,
+                                    index,
+                                ))));
                                 stats.shown += 1;
                                 stats.convert += t1.elapsed();
                             }

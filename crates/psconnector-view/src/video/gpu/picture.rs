@@ -8,13 +8,7 @@ use eframe::wgpu::util::DeviceExt;
 use super::Pending;
 use super::present::Present;
 use super::supply::{self, FrameSupply};
-
-/// Adjusted frame: 8-bit sRGB so the window's scaling filter blends in linear light. The upscalers read
-/// it through a plain view, as sRGB-encoded values.
-const CORRECTED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-/// HDR frames: linear light, 1.0 = SDR white, above it for highlights.
-const CORRECTED_HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+use crate::video::light::Light;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -37,7 +31,7 @@ pub(super) struct Params {
 
 /// The frame texture the picture pass made, and how to present it.
 pub(super) struct Corrected {
-    pub(super) hdr: bool,
+    pub(super) light: Light,
     pub(super) texture: wgpu::Texture,
     /// counts frame textures made, so the upscaler knows a new one
     pub(super) id: u64,
@@ -147,7 +141,7 @@ impl PicturePass {
                 cache: None,
             })
         };
-        let (pipeline, pipeline_hdr) = (make_pipeline(CORRECTED_FORMAT), make_pipeline(CORRECTED_HDR_FORMAT));
+        let (pipeline, pipeline_hdr) = (make_pipeline(Light::Sdr.format()), make_pipeline(Light::Hdr.format()));
         let lut = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("psconnector video LUT"),
             size: (256 * std::mem::size_of::<[i32; 4]>()) as u64,
@@ -240,23 +234,23 @@ impl PicturePass {
         if width == 0 || height == 0 {
             return;
         }
-        if self.corrected.as_ref().is_none_or(|c| c.size != (width, height) || c.hdr != hdr) {
+        let light = if hdr { Light::Hdr } else { Light::Sdr };
+        if self.corrected.as_ref().is_none_or(|c| c.size != (width, height) || c.light != light) {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("psconnector corrected frame"),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: if hdr { CORRECTED_HDR_FORMAT } else { CORRECTED_FORMAT },
+                format: light.format(),
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                // the upscalers read SDR frames as sRGB-encoded values
-                view_formats: if hdr { &[] } else { &[wgpu::TextureFormat::Rgba8Unorm] },
+                view_formats: light.view_formats(),
             });
             let view = texture.create_view(&Default::default());
             let bind_group = present.bind_group(device, &view);
             self.corrected_made += 1;
             self.corrected =
-                Some(Corrected { hdr, texture, id: self.corrected_made, view, bind_group, size: (width, height) });
+                Some(Corrected { light, texture, id: self.corrected_made, view, bind_group, size: (width, height) });
         }
         let corrected = self.corrected.as_ref().expect("frame texture");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

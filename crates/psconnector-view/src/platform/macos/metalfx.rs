@@ -53,7 +53,7 @@ impl SpatialScaler {
     pub(crate) fn new(device: &wgpu::Device, frame: &wgpu::Texture, result: &wgpu::Texture) -> Option<Self> {
         let class = AnyClass::get(c"MTLFXSpatialScalerDescriptor")?;
         let metal = raw_device(device)?;
-        let hdr = frame.format() == wgpu::TextureFormat::Rgba16Float;
+        let hdr = crate::video::light::Light::of(frame) == crate::video::light::Light::Hdr;
         let (color, format, mode) = if hdr {
             (raw_texture(frame)?, MTLPixelFormat::RGBA16Float.0, HDR)
         } else {

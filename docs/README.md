@@ -4,22 +4,26 @@ Each kind of document has one home. Put new text in the file whose question it a
 
 | Where | Kind | Answers | Changes when |
 |---|---|---|---|
-| [`architecture.md`](architecture.md) | Explanation | How is the program shaped? Which purpose owns what, behind which interface? | A purpose, an interface or a stage changes |
+| [`architecture/`](architecture/README.md) | Explanation | How is the program shaped? Which part owns what, behind which interface, and what passes between parts? | A part, an interface, a contract or a stage changes |
 | [`playbooks/`](playbooks/) | Rules | When I change X, which rules must the code follow? | A rule is added, changed or removed |
 | [`decisions/`](decisions/) | ADR | What did we decide, when, and what did we give up? | Never edited once accepted; a new ADR supersedes it |
 
 ## Where to start
 
-- **Deciding where a change belongs**: [architecture](architecture.md), the root of the tree.
+- **Any task**: [architecture/README.md](architecture/README.md), the root of the tree, then the
+  [workflow](playbooks/workflow.md) (what done means, what never to try on real hardware).
 - **Changing the window** (a screen, a control, a setting, wording): [UI playbook](playbooks/ui.md).
 - **Changing how video goes through the stages** (a codec, a decoder output, an upscaler):
   [video playbook](playbooks/video.md).
+- **Controllers, the console protocol, another operating system**: [input](playbooks/input.md),
+  [protocol](playbooks/protocol.md), [platform](playbooks/platform.md).
 - **Why the window is laid out as it is**: [decisions](decisions/README.md).
 
 ## Rules for this directory
 
-1. **One home per fact.** `architecture.md` is the root; each playbook names its parent section in it with a
-   `> Parent:` line, refines it and never contradicts it (when they disagree, the parent wins). Accepted ADRs
+1. **One home per fact.** `architecture/README.md` is the root (L0, with `overview.md`), `components.md` holds
+   the nodes (L1), and each playbook (L2) names its parent with a `> Parent:` line, refines it and never
+   contradicts it (when they disagree, the parent wins). Accepted ADRs
    sit above both. If two documents would state the same rule, keep it in one and link to it.
 2. **Playbooks are rules.** Each one starts with `> Read this when:` and `> Parent:`, and states rules as
    "do / don't, because", with the code that carries them. A rule a test or script checks names that check.

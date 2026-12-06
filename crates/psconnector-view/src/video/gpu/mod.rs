@@ -1,6 +1,7 @@
 //! The video renderer, in stages: frame supply (`supply`: the decoded frame onto the GPU, without a copy
 //! where the system allows) → picture pass (`picture`: any format to the frame texture, picture adjustment,
-//! HDR10 kept as linear light) → upscaling (`video::upscale`, SDR only) → present (`present`: into the
+//! HDR10 kept as linear light; the frame texture is a `video::light::Light`) → upscaling (`video::upscale`)
+//! → present (`present`: into the
 //! window, HDR fitted under the display's headroom). This module only connects them.
 
 mod picture;
@@ -154,12 +155,12 @@ impl CallbackTrait for VideoCallback {
             queue,
             PresentParams {
                 target_is_srgb: u32::from(self.shared.target_is_srgb),
-                hdr: u32::from(corrected.hdr),
+                hdr: u32::from(corrected.light == crate::video::light::Light::Hdr),
                 headroom: f32::from_bits(self.shared.headroom.load(Ordering::Relaxed)),
                 _pad: 0,
             },
         );
-        // HDR frames are upscaled only by modes that take them (`Mode::takes_hdr`, as `video::plan` says)
+        // HDR frames are upscaled only by modes that take them (`Mode::takes`, as `video::plan` says)
         let size = self.rect.size() * screen_descriptor.pixels_per_point;
         let out_size = (size.x.round() as u32, size.y.round() as u32);
         let upscale = *self.shared.upscale.lock().unwrap();
