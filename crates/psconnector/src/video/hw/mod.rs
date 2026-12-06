@@ -10,9 +10,10 @@
 //! | `NativeBuf` ([`Picture`]) | a decoded picture in the decoder's own memory, which the window draws without a copy |
 //!
 //! macOS: VideoToolbox (`macos/`): H.264 and H.265 (SDR and HDR10), super resolution, pictures in
-//! IOSurface-backed buffers, the decode thread at QoS class user-interactive. Other systems register nothing yet (`none.rs`): H.264 is decoded in software
-//! and H.265 is not offered. A new system is a module of its own here; the decode thread, the settings and
-//! the window then use what it registers without change.
+//! IOSurface-backed buffers, the decode thread at QoS class user-interactive. Other systems register
+//! nothing yet (`none.rs`): H.264 is decoded in software and H.265 is not offered. A new system is a
+//! module of its own here; the decode thread, the settings and the window then use what it registers
+//! without change.
 
 #[allow(unused_imports)]
 use super::*;

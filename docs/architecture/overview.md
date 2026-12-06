@@ -86,11 +86,13 @@ Done:
    (`video::light::Light`, [ADR 0002](../decisions/0002-stage-contracts-in-types.md)).
 7. Video stages as registered entries and one runtime for the decode thread
    ([ADR 0003](../decisions/0003-registered-stages-and-one-decode-runtime.md)).
+8. Decode thread priority: QoS class user-interactive on macOS, asked by the runtime through
+   `hw::decode_thread_started()`. Measured on a real session: no difference on an idle Mac; with every
+   core busy, decoding 25-30% faster per frame and the decode queue empty instead of up to 33 ms behind
+   with skipped frames. `PSCONNECTOR_DECODE_QOS=0` turns it off.
 
 Next:
 
-8. Decode thread priority (macOS QoS) set in `video/runtime.rs`, measured before and after on a real
-   session (frames shown, decoded-to-drawn time).
 9. A Windows hardware decoder (Media Foundation / D3D11) registered in its own `video/hw` module, and D3D11
    shared textures for the frame supply (`platform::video_surface`).
 10. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
