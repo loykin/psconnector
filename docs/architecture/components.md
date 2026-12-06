@@ -110,7 +110,7 @@ Code: `psconnector-view/src/input`. Rules: [input playbook](../playbooks/input.m
 | Driver | `ControllerDriver`: started once with a `DriverContext` (the current connection, the pad name shown in the window, the recorder); sends its pads' input to the PS5 and returns where the console's output for them goes (`PadOutput`) | `drivers/generic` (gilrs: buttons and sticks of any pad), `drivers/dualsense` (touchpad, motion, haptics, trigger effects); later `drivers/dualsense_edge`, `drivers/xbox_elite`, `drivers/keyboard` |
 | Output | `PadOutput`: feedback, haptics, reset, and the pad's own settings as a list (`Setting`) the window shows without knowing them | one per driver that plays output; `AllOutputs` when there are several; `NoPad` |
 | Registry | the list of drivers, started in order | `registry.rs` |
-| Mapping | back buttons and paddles to PS5 buttons, separate from drivers | later `mapping.rs` |
+| Mapping | back buttons and paddles to PS5 buttons, separate from drivers | later, a module of its own |
 
 Drivers add to each other: `generic` drives buttons and sticks for every pad, and a driver for one kind of
 pad adds what only it has. Each driver finds its own devices (by vendor and product id).

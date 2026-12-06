@@ -30,5 +30,6 @@ Each kind of document has one home. Put new text in the file whose question it a
 3. **Decisions are ADRs.** A choice between real alternatives that constrains later work gets a numbered ADR
    (context, decision, alternatives, consequences). Don't rewrite an accepted one; supersede it.
 4. **Same change.** A change that breaks a documented rule updates the document in the same commit.
-5. **English, no working notes.** Measurements, plans and reviews stay out of the repository; a finding that
+5. **English, no working notes.** Measurements, plans and reviews stay out of the repository (they go in
+   `.working/`, which git ignores); a finding that
    must outlive them becomes a test, a rule or an ADR.

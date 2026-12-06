@@ -67,19 +67,32 @@ psconnector-mcp        MCP server that talks to the viewer's command port
 `psconnector` knows nothing of windows, controllers or displays: it takes input (buttons, sticks, touch,
 motion) and gives out frames, audio, pad feedback and haptics.
 
-## Moving the code there
+## Direction and steps
 
-Each step keeps behaviour as it is, is checked on macOS (build, tests, clippy, a real session) and on
-Windows through CI, and is its own commit.
+Where the structure is going, in order. Each step keeps behaviour as it is unless it says otherwise, is
+checked on macOS (build, tests, clippy, a real session) and on Windows through CI, and is its own commit.
+The commit that finishes a step marks it done here; a [structure review](../playbooks/workflow.md#structure-review)
+revises the steps after it.
 
-1. Controllers: `ControllerDriver` and the registry; the DualSense and gilrs code become drivers. Done.
-2. `platform/`: signals, processes, files, desktop and HID quirks; the CI check for rule 1. Done.
+Done:
+
+1. Controllers: `ControllerDriver` and the registry; the DualSense and gilrs code become drivers.
+2. `platform/`: signals, processes, files, desktop and HID quirks; the CI check for rule 1.
 3. Rendering: `video/hw` in the library; the renderer's stages in the app; Metal, EDR and drawables
-   into `platform/macos`. Done.
-4. Text recognition and the sign-in window. Done.
-5. `main` only composes: outputs, quit handling and the end of the program out of `app.rs`. Done.
-6. The stream path in code (`decode_path`, `video::plan`) and the stage contracts as types and traits
-   (`hw` traits, `video::light::Light`). Done.
-7. A Windows hardware decoder (Media Foundation / D3D11) behind the `hw` traits, and D3D11 shared textures
-   for the frame supply.
-8. New drivers (DualSense Edge back buttons, Xbox Elite) and `mapping.rs`, each tried on the device.
+   into `platform/macos`.
+4. Text recognition and the sign-in window.
+5. `main` only composes: outputs, quit handling and the end of the program out of `app.rs`.
+6. The stream path in code (`decode_path`, `video::plan`) and the stage contracts as types
+   (`video::light::Light`, [ADR 0002](../decisions/0002-stage-contracts-in-types.md)).
+7. Video stages as registered entries and one runtime for the decode thread
+   ([ADR 0003](../decisions/0003-registered-stages-and-one-decode-runtime.md)).
+
+Next:
+
+8. Decode thread priority (macOS QoS) set in `video/runtime.rs`, measured before and after on a real
+   session (frames shown, decoded-to-drawn time).
+9. A Windows hardware decoder (Media Foundation / D3D11) registered in its own `video/hw` module, and D3D11
+   shared textures for the frame supply (`platform::video_surface`).
+10. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
+11. Sound and haptics behind the same kind of runtime as video, if a second implementation of either
+    appears.

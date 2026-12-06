@@ -22,7 +22,8 @@ A change is done when all of these pass, run here, not assumed from a report:
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. `scripts/check-platform.sh` (no platform checks outside the platform modules)
-5. For video, controller, sound or protocol changes: a real session on the console (below).
+5. `scripts/check-docs.py` (every link, heading and file path the documents name exists)
+6. For video, controller, sound or protocol changes: a real session on the console (below).
 
 CI runs the same on macOS and Windows. Windows builds the code paths macOS does not (`hw/none.rs`,
 `platform/windows`), so:
@@ -34,6 +35,15 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
   the super resolution API but offer no scale factor, and no PS5 is reachable from CI.
 - **Do** keep measurements in ignored tests that print them (`upscale_gpu_time`,
   `scales_720p_to_1080p_where_the_mac_has_it`), run with `-- --ignored`; they are not pass/fail.
+
+## Working files
+
+- **Do** put everything a task makes for itself in `.working/` at the root of the checkout (each worktree
+  has its own): logs, measurement output, captures, notes, scratch scripts, settings backups. Git ignores
+  it, so nothing there is committed.
+- **Don't** leave such files anywhere else in the repository, and don't move them out of `.working/` into a
+  commit: a finding that must last becomes a test, a rule or an ADR ([docs/README.md](../README.md)
+  rule 5).
 
 ## A real session
 
@@ -66,6 +76,43 @@ Changing the drawable count (2 windowed, 3 full screen) was fine.
 - **Do** treat the console's error text as a symptom, not a diagnosis.
 - **Don't** commit a capture or print key values from one: captures hold the RP-Registkey (`*.pcap` is
   ignored).
+
+## Structure review
+
+Rules say how to change one part; a review looks at all of them together, so the structure keeps the
+[direction](../architecture/README.md#direction) instead of drifting one change at a time.
+
+- **When**: a [step](../architecture/overview.md#direction-and-steps) is done; a second or third
+  implementation of the same kind is about to be added (the moment to make it an interface or an entry, not
+  before); before starting another operating system; or when a change had to touch code outside its node.
+- **What to check**, against [components](../architecture/components.md):
+  1. Each part still owns only what components.md says, and stages read only what their edge carries.
+  2. Logic repeated in two implementations (failure handling, statistics, threads) that belongs to the
+     runtime or the interface.
+  3. Conditions on the stream, the device or the system outside `decode_path`, `video::plan`, the
+     registries and `platform/`.
+  4. Performance on a real session against the last numbers (frames shown, decode and stage times,
+     decoded-to-drawn), and the ignored measurement tests.
+  5. `scripts/check-docs.py`, and the steps: what is done, what is next.
+- **What comes out**: a rule (a playbook), a decision (an ADR), or a step in the overview. Nothing else is
+  kept: no review notes in the repository ([docs/README.md](../README.md) rule 5).
+
+## Working in sessions
+
+A change that spans more than one node, or several independent pieces, is run by one managing session and
+done by working sessions, one per piece.
+
+- **The managing session** splits the work by node of [components](../architecture/components.md) and gives
+  each piece its contract (what it may change, what its edge carries, what done means). When a piece comes
+  back it checks, before anything is committed: that it does what was asked (the checks above and a real
+  session where they apply); that it changed nothing outside its node; that it belongs where it was put and
+  repeats nothing another part has; and that the numbers have not got worse. Then it reviews the whole as in
+  the structure review and updates the steps.
+- **A working session** does one piece in its own worktree or files: the code, its tests, its part of the
+  documents, and the checks. It reports what it changed, how it checked it and what it could not check;
+  it does not commit to the main branch or change another piece's files.
+- Pieces that touch the same files, or need each other's results, go to one working session, one after
+  the other.
 
 ## Commits
 

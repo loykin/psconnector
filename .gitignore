@@ -1,4 +1,6 @@
 /target
+# working files: logs, measurements, captures, notes, scratch (docs/playbooks/workflow.md)
+/.working/
 .idea/
 .DS_Store
 __pycache__/

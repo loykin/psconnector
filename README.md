@@ -89,7 +89,7 @@ It supports `discover`, `login`, `<host> register <PIN>`, `status`, `wake`, `con
 
 ## psconnector-view (screen window + command port)
 
-Shows the PS5 screen in a window and opens a command port for macros (127.0.0.1:8650). It accepts the same commands as the earlier Python `ps5view.py`, so existing macros can switch connection layers without code changes.
+Shows the PS5 screen in a window and opens a command port for macros (127.0.0.1:8650). It accepts the same commands as the earlier Python viewer (ps5view.py), so existing macros can switch connection layers without code changes.
 
 ```bash
 cargo run --release -p psconnector-view

@@ -21,11 +21,14 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 scripts/check-platform.sh
+scripts/check-docs.py
 ```
 
 ## Never
 
 - Commit or push unless asked.
 - Commit captures, registration keys or links to private pages.
+- Leave working files (logs, measurements, captures, notes, scratch) outside `.working/`, which git
+  ignores.
 - Send HID output reports the app does not already send, or try presentation modes other than vsync,
   without naming the risk and getting a yes ([workflow](docs/playbooks/workflow.md#never-without-asking-first)).

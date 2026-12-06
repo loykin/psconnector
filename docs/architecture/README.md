@@ -13,6 +13,9 @@ is a new implementation rather than a change threaded through the code that uses
 rules that follow from them are in the [overview](overview.md); what each part owns and what passes between
 parts is in [components](components.md).
 
+Where it stands and what comes next are the [steps](overview.md#direction-and-steps): done, then next, kept
+current by each change and by the [structure review](../playbooks/workflow.md#structure-review).
+
 ## Documentation tree
 
 Each level refines its parent and never contradicts it; when they disagree, the parent wins
