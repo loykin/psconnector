@@ -168,7 +168,7 @@ Measured on the development Apple Silicon Mac, 1080p60, release build, PS5 home 
 
 These are implementation measurements, not input-to-photon latency; they vary with the Mac, scene and network (the PS5 home screen alone moves CPU by 5–10 points between runs, so the A/B rows were measured back to back).
 
-Diagnostics (environment variables): `PSCONNECTOR_H264=software` forces openh264; `PSCONNECTOR_DROP_VIDEO=0.005` drops that share of video units on purpose and `PSCONNECTOR_NO_FEC=1` ignores FEC units, to test loss recovery; `PSCONNECTOR_DUMP_VIDEO=file` writes 4000 decrypted video units for the offline FEC check (`PSCONNECTOR_FEC_DUMP=file cargo test -p psconnector --release real_capture -- --ignored`); `PSCONNECTOR_AUDIO_FIXED=1` keeps the old fixed audio buffer.
+Diagnostics (environment variables): `PSCONNECTOR_H264=software` forces openh264; `PSCONNECTOR_DROP_VIDEO=0.005` drops that share of video units on purpose and `PSCONNECTOR_NO_FEC=1` ignores FEC units, to test loss recovery; `PSCONNECTOR_DUMP_VIDEO=file` writes 4000 decrypted video units for the offline FEC check (`PSCONNECTOR_FEC_DUMP=file cargo test -p psconnector --release real_capture -- --ignored`); `PSCONNECTOR_AUDIO_FIXED=1` keeps the old fixed audio buffer; `PSCONNECTOR_DECODE_QOS=0` leaves the decode thread at the default QoS class instead of user-interactive (macOS), to compare the two.
 
 If the Metal texture cache is unavailable, a frame is converted to RGB on the CPU and uploaded instead (logged at start: `video frames: zero-copy ...` when it is in use).
 

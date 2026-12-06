@@ -98,8 +98,11 @@ Stages do not start threads; the runtime that runs them does, and the edges betw
 | window (egui's render callback) | frame supply, picture pass, upscale, present | the latest frame | the display |
 
 The decode thread decides what to do when decoding fails (ask for a key frame, reset a stuck decoder, move
-to the next registered decoder) and keeps the timing for the log, the same for every decoder. A new stage
-joins a thread that already runs; one more thread boundary is one more wake-up and queue on every frame.
+to the next registered decoder) and keeps the timing for the log, the same for every decoder. It calls
+`hw::decode_thread_started()` once before the first unit, so the system can set the thread's priority: on
+macOS QoS class user-interactive (`hw/macos/thread.rs`; `PSCONNECTOR_DECODE_QOS=0` keeps the default
+class), elsewhere nothing. A new stage joins a thread that already runs; one more thread boundary is one
+more wake-up and queue on every frame.
 
 ## Controllers
 

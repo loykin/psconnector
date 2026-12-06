@@ -25,7 +25,7 @@ use tokio::sync::watch;
 
 use super::decode::{self, DecodeError, Decoder, DecoderEntry, KeyRequest, Output, Setup, UnitRx};
 use super::stage::{self, FrameStage, VideoControls};
-use super::{DecodeStats, Decoded, Frame, decode_path};
+use super::{DecodeStats, Decoded, Frame, decode_path, hw};
 use crate::VideoCodec;
 
 /// The edge from the decode thread to the window: the latest frame.
@@ -65,6 +65,7 @@ struct Current {
 }
 
 fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
+    hw::decode_thread_started();
     // the output as `decode_path` says: 8-bit YUV for SDR (what AI upscaling takes), BGRA mapped to SDR or
     // 10-bit as sent for HDR
     let decoded = decode_path(config.codec, 0, 0, config.hdr_passthrough).decoded;
