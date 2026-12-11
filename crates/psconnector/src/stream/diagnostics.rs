@@ -1,5 +1,5 @@
-//! Switches for testing loss recovery against a real console: dropping video units on purpose and dumping
-//! them to a file. Both are off unless their environment variable is set.
+//! Switches for testing loss recovery against a real console: dropping video units on purpose, damaging
+//! whole frames, and dumping units to a file. All are off unless their environment variable is set.
 
 use log::warn;
 
@@ -13,6 +13,24 @@ pub(super) fn drop_rate() -> Option<f64> {
         warn!("dropping {:.1} % of video units on purpose (PSCONNECTOR_DROP_VIDEO)", r * 100.0);
         Some(r)
     })
+}
+
+/// Share of assembled video frames to damage on purpose (`PSCONNECTOR_DAMAGE_VIDEO`), for testing what the
+/// decoder does with a frame it cannot decode.
+pub(super) fn damage_rate() -> Option<f64> {
+    static RATE: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *RATE.get_or_init(|| {
+        let r = std::env::var("PSCONNECTOR_DAMAGE_VIDEO").ok()?.parse::<f64>().ok().filter(|r| *r > 0.0)?;
+        warn!("damaging {:.1} % of video frames on purpose (PSCONNECTOR_DAMAGE_VIDEO)", r * 100.0);
+        Some(r)
+    })
+}
+
+/// Inverts 256 bytes in the middle of a frame: the slice data, past the headers at its start.
+pub(super) fn damage(frame: &mut [u8]) {
+    let start = frame.len() / 2;
+    let end = (start + 256).min(frame.len());
+    frame[start..end].iter_mut().for_each(|b| *b = !*b);
 }
 
 /// Diagnostics: PSCONNECTOR_DUMP_VIDEO=file writes the first 4000 decrypted video units (all of them,

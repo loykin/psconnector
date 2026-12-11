@@ -9,6 +9,8 @@ pub(crate) struct DecodeStats {
     pub(crate) decoded: u32,
     pub(crate) shown: u32,
     pub(crate) skipped: u32,
+    /// units the decoder failed on
+    pub(crate) failed: u32,
     pub(crate) queue: std::time::Duration,
     pub(crate) max_queue: std::time::Duration,
     pub(crate) decode: std::time::Duration,
@@ -92,6 +94,9 @@ impl DecodeStats {
             ms(self.convert, self.shown),
             self.skipped
         );
+        if self.failed > 0 {
+            log::info!("video: {} frames failed to decode", self.failed);
+        }
         *self = Self { since: Some(std::time::Instant::now()), ..Self::default() };
     }
 }

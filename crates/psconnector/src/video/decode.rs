@@ -7,7 +7,7 @@
 //! and gives an [`Output`] or a [`DecodeError`]; the runtime asks for key frames, resets it and counts.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Instant;
 
 use super::{Decoded, Frame};
@@ -27,19 +27,42 @@ pub(crate) struct AccessUnit {
 pub(crate) type UnitTx = std::sync::mpsc::Sender<AccessUnit>;
 pub(crate) type UnitRx = std::sync::mpsc::Receiver<AccessUnit>;
 
-/// The edge back from the decode thread to the stream task: ask the console for a key frame.
-#[derive(Clone, Default)]
-pub(crate) struct KeyRequest(Arc<AtomicBool>);
+/// The edge back from the decode thread to the stream task: tell the console the picture is damaged from
+/// a frame on, so it codes the next frames from pictures before it (and the decoder recovers), or ask for a
+/// key frame when no frame is known.
+#[derive(Clone)]
+pub(crate) struct KeyRequest(Arc<AtomicU32>);
+
+/// Nothing asked
+const NOT_ASKED: u32 = u32::MAX;
+/// Asked, with no damaged frame known
+const NO_FRAME: u32 = 1 << 16;
+
+impl Default for KeyRequest {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU32::new(NOT_ASKED)))
+    }
+}
 
 impl KeyRequest {
-    /// The decoder needs a key frame to recover.
-    pub(crate) fn ask(&self) {
-        self.0.store(true, Ordering::SeqCst);
+    /// The decoder needs help to recover: the picture is damaged from frame `from` on (`None`: no picture
+    /// yet, or the frame is not known). A frame already asked for and not yet sent is kept.
+    pub(crate) fn ask(&self, from: Option<u16>) {
+        let value = from.map_or(NO_FRAME, u32::from);
+        let _ = self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |old| match old {
+            NOT_ASKED | NO_FRAME => Some(value),
+            _ => None,
+        });
     }
 
-    /// Whether one was asked for since the last call (the stream task sends the request).
-    pub(crate) fn take(&self) -> bool {
-        self.0.swap(false, Ordering::SeqCst)
+    /// What was asked for since the last call (the stream task sends the request): `Some(Some(frame))`
+    /// the first damaged frame, `Some(None)` no frame known.
+    pub(crate) fn take(&self) -> Option<Option<u16>> {
+        match self.0.swap(NOT_ASKED, Ordering::SeqCst) {
+            NOT_ASKED => None,
+            NO_FRAME => Some(None),
+            frame => Some(Some(frame as u16)),
+        }
     }
 }
 
@@ -59,7 +82,8 @@ pub(crate) struct Setup {
 pub(crate) enum DecodeError {
     /// No key frame yet: ask the console for one
     NeedKey,
-    /// This unit failed; the decoder may recover by itself (logged sparingly)
+    /// This unit failed; the decoder keeps its state and goes on with the next unit. The runtime tells the
+    /// console the picture is damaged (logged sparingly)
     Failed(String),
     /// The decoder's state is broken: reset it now and wait for a key frame
     Broken(String),
@@ -123,6 +147,22 @@ pub(crate) fn hevc_available() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_request_keeps_the_first_damaged_frame_until_sent() {
+        let key = KeyRequest::default();
+        assert_eq!(key.take(), None);
+        key.ask(None);
+        key.ask(Some(7));
+        key.ask(Some(9));
+        key.ask(None);
+        assert_eq!(key.take(), Some(Some(7)), "a frame replaces 'no frame', and the first frame stays");
+        assert_eq!(key.take(), None);
+        key.ask(None);
+        assert_eq!(key.take(), Some(None));
+        key.ask(Some(u16::MAX));
+        assert_eq!(key.take(), Some(Some(u16::MAX)));
+    }
 
     #[test]
     fn h264_always_has_a_decoder_and_software_comes_last() {

@@ -26,7 +26,7 @@ use crate::video::{self, Assembled, Assembler};
 mod diagnostics;
 mod stats;
 
-use diagnostics::{XorShift, drop_rate, dump_unit};
+use diagnostics::{XorShift, damage, damage_rate, drop_rate, dump_unit};
 use stats::{ArrivalStats, InputStats};
 
 pub const PORT: u16 = 9296;
@@ -558,21 +558,33 @@ impl Stream {
         let mut lost = None;
         for a in out {
             match a {
-                Assembled::Frame(i, h264) => {
+                Assembled::Frame(i, mut h264) => {
+                    if let Some(rate) = damage_rate()
+                        && v.rng.next() < rate
+                    {
+                        damage(&mut h264);
+                    }
                     let now = std::time::Instant::now();
                     v.arrival.frame(now);
                     let _ = v.tx.send(crate::video::decode::AccessUnit { index: i, queued: now, data: h264 });
                 }
-                Assembled::Lost(start, end) => lost = Some((start, end)),
+                Assembled::Lost(start, end) => {
+                    v.arrival.lost(start, end);
+                    lost = Some((start, end));
+                }
             }
         }
-        if lost.is_none() && v.need_key.take() {
-            lost = Some((p.frame, p.frame));
+        // the decoder's request: damaged from a frame up to the newest one here, or no frame known
+        if lost.is_none()
+            && let Some(from) = v.need_key.take()
+        {
+            lost = Some((from.unwrap_or(p.frame), p.frame));
         }
         if let Some((start, end)) = lost
             && v.last_corrupt.is_none_or(|t| t.elapsed() > Duration::from_millis(200))
         {
             v.last_corrupt = Some(Instant::now());
+            v.arrival.key_requested();
             debug!("lost frames {start}..={end} → requesting a key frame");
             self.send_data(&proto::corrupt(start as u32, end as u32), 2, true).await;
         }

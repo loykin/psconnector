@@ -52,7 +52,7 @@ implementation made it.
 | Edge | Carries | Defined in |
 |---|---|---|
 | stream → decoder | `AccessUnit` (Annex-B, the console's frame index, when it was queued), every one in order (`UnitTx`) | `video/decode.rs` |
-| decoder → stream | `KeyRequest`: ask the console for a key frame | `video/decode.rs` |
+| decoder → stream | `KeyRequest`: the picture is damaged from a frame on (or no picture yet); the stream task tells the console | `video/decode.rs` |
 | decoder → stages after it → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`), the pixels or the decoder's own buffer (`hw::NativeBuf`, `native_buffer`); on the decode thread, then the latest one only (`FrameTx`) | `video/frame.rs`, `video/runtime.rs` |
 | frame supply → picture pass | the frame bound as a storage buffer or as two texture planes, with picture.wgsl's format code | `gpu/supply.rs` |
 | picture pass → upscale, present | the frame texture, at the stream's size, in one `Light`: `Sdr` (8-bit sRGB) or `Hdr` (16-bit float linear light, 1.0 = SDR white) | `video/light.rs` |
@@ -97,8 +97,9 @@ Stages do not start threads; the runtime that runs them does, and the edges betw
 | decode thread (`psconnector-video`, `video/runtime.rs`) | the decoder, then the stages after it, one after another with no channel between them | the queue | the latest frame only (a watch channel: a window that falls behind skips frames instead of showing them late); key frame requests back to the stream task |
 | window (egui's render callback) | frame supply, picture pass, upscale, present | the latest frame | the display |
 
-The decode thread decides what to do when decoding fails (ask for a key frame, reset a stuck decoder, move
-to the next registered decoder) and keeps the timing for the log, the same for every decoder. It calls
+The decode thread decides what to do when decoding fails (report the first damaged frame, so the console
+codes from pictures before it; reset a stuck decoder; move to the next registered decoder) and keeps the
+timing for the log, the same for every decoder. It calls
 `hw::decode_thread_started()` once before the first unit, so the system can set the thread's priority: on
 macOS QoS class user-interactive (`hw/macos/thread.rs`; `PSCONNECTOR_DECODE_QOS=0` keeps the default
 class), elsewhere nothing. A new stage joins a thread that already runs; one more thread boundary is one

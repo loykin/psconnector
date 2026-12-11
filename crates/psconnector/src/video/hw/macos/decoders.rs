@@ -75,7 +75,8 @@ impl Decoder for VtHevc {
         match self.vt.decode(&unit.data) {
             Ok(pb) => Ok(Output::Picture(Frame::native(NativeBuf(pb), self.format, unit.index))),
             Err(HevcError::MissingKeyframe) => Err(DecodeError::NeedKey),
-            Err(HevcError::Frame(e)) => Err(DecodeError::Broken(format!("HEVC decode failed: {e}"))),
+            Err(HevcError::Frame(e)) => Err(DecodeError::Failed(format!("HEVC decode failed: {e}"))),
+            Err(HevcError::Setup(e)) => Err(DecodeError::Broken(e)),
         }
     }
 

@@ -104,6 +104,10 @@ pub(super) struct ArrivalStats {
     bunched: u32,
     gaps: Latencies,
     slowest_packet: Duration,
+    /// frames the assembler gave up on
+    lost: u32,
+    /// key frames asked for (the corrupt-frame report)
+    key_requests: u32,
 }
 
 impl Default for ArrivalStats {
@@ -115,6 +119,8 @@ impl Default for ArrivalStats {
             bunched: 0,
             gaps: Latencies::default(),
             slowest_packet: Duration::ZERO,
+            lost: 0,
+            key_requests: 0,
         }
     }
 }
@@ -128,6 +134,15 @@ impl ArrivalStats {
         }
         self.last = Some(at);
         self.frames += 1;
+    }
+
+    /// Frames `start..=end` could not be assembled (wrapping 16-bit frame numbers).
+    pub(super) fn lost(&mut self, start: u16, end: u16) {
+        self.lost += u32::from(end.wrapping_sub(start)) + 1;
+    }
+
+    pub(super) fn key_requested(&mut self) {
+        self.key_requests += 1;
     }
 
     /// How long handling one received packet kept the receive loop busy.
@@ -146,6 +161,9 @@ impl ArrivalStats {
                 self.bunched,
                 self.slowest_packet.as_secs_f64() * 1000.0
             );
+        }
+        if self.lost > 0 || self.key_requests > 0 {
+            info!("video loss: {} frames lost, {} key frames asked for", self.lost, self.key_requests);
         }
         *self = Self { last: self.last, ..Self::default() };
     }

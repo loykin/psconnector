@@ -163,12 +163,13 @@ Measured on the development Apple Silicon Mac, 1080p60, release build, PS5 home 
 | Audio decoding (Opus, stereo 48 kHz) | ~8–10 % of a core | **~1.3 %** (audio on 24.4 % vs `--no-audio` 23.0 %) |
 | Display rate | 60 fps | 60 fps |
 | 0.5 % of video units lost (test) | 0.3 fps, 142 key frame requests in 40 s | **60 fps, 0 key frame requests** (FEC) |
+| 0.5 % of frames damaged so the decoder rejects them (test, H.265 and H.264) | the picture stops for good: the console answers no key frame request | **the picture goes on**: 15–90 of 600 frames fail per 10 s, no decoder reset |
 | Pad report → sent to the console | ~2 ms average (4 ms polling) | **~0.01 ms** (event driven) |
 | Audio buffer (sound behind picture) | ~86 ms average (fixed target) | **~35 ms** average (adaptive, no gaps) |
 
 These are implementation measurements, not input-to-photon latency; they vary with the Mac, scene and network (the PS5 home screen alone moves CPU by 5–10 points between runs, so the A/B rows were measured back to back).
 
-Diagnostics (environment variables): `PSCONNECTOR_H264=software` forces openh264; `PSCONNECTOR_DROP_VIDEO=0.005` drops that share of video units on purpose and `PSCONNECTOR_NO_FEC=1` ignores FEC units, to test loss recovery; `PSCONNECTOR_DUMP_VIDEO=file` writes 4000 decrypted video units for the offline FEC check (`PSCONNECTOR_FEC_DUMP=file cargo test -p psconnector --release real_capture -- --ignored`); `PSCONNECTOR_AUDIO_FIXED=1` keeps the old fixed audio buffer; `PSCONNECTOR_DECODE_QOS=0` leaves the decode thread at the default QoS class instead of user-interactive (macOS), to compare the two.
+Diagnostics (environment variables): `PSCONNECTOR_H264=software` forces openh264; `PSCONNECTOR_DROP_VIDEO=0.005` drops that share of video units on purpose and `PSCONNECTOR_NO_FEC=1` ignores FEC units, to test loss recovery; `PSCONNECTOR_DAMAGE_VIDEO=0.005` damages that share of assembled frames, to test what follows a frame the decoder rejects; `PSCONNECTOR_DUMP_VIDEO=file` writes 4000 decrypted video units for the offline FEC check (`PSCONNECTOR_FEC_DUMP=file cargo test -p psconnector --release real_capture -- --ignored`); `PSCONNECTOR_AUDIO_FIXED=1` keeps the old fixed audio buffer; `PSCONNECTOR_DECODE_QOS=0` leaves the decode thread at the default QoS class instead of user-interactive (macOS), to compare the two.
 
 If the Metal texture cache is unavailable, a frame is converted to RGB on the CPU and uploaded instead (logged at start: `video frames: zero-copy ...` when it is in use).
 

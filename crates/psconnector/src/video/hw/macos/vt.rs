@@ -18,8 +18,11 @@ use macos_media_toolkit::hevc;
 pub(crate) enum HevcError {
     /// No key frame yet (or resyncing after a failure): ask the console for one
     MissingKeyframe,
-    /// This frame failed; the decoder is reset and waits for a key frame
+    /// This frame failed. The decoder keeps the pictures it holds, and the next frames' references to the
+    /// failed one are repaired as for a lost frame, so the picture goes on without a key frame.
     Frame(String),
+    /// The stream's parameter sets give no decoder: start again from a key frame
+    Setup(String),
 }
 
 pub(crate) type PixelBuf = arc::R<cv::PixelBuf>;
@@ -220,10 +223,9 @@ impl VtH264 {
                 }
                 Ok(Some(pb))
             }
-            Err(e) => {
-                self.waiting_for_key = true;
-                Err(e)
-            }
+            // keep decoding the frames after it, as H.265 does: the console does not send a key frame
+            // when asked, so waiting for one would stop the picture
+            Err(e) => Err(e),
         }
     }
 }
@@ -285,13 +287,13 @@ impl VtHevc {
             let pointers = [params.vps.as_ptr(), params.sps.as_ptr(), params.pps.as_ptr()];
             let sizes = [params.vps.len(), params.sps.len(), params.pps.len()];
             let format = cm::VideoFormatDesc::with_hevc_param_sets(3, &pointers, &sizes, 4, None)
-                .map_err(|e| HevcError::Frame(format!("HEVC format description: {e:?}")))?;
+                .map_err(|e| HevcError::Setup(format!("HEVC format description: {e:?}")))?;
             let pixel_format = match self.out {
                 HevcOut::Yuv8 => cv::PixelFormat::_420V,
                 HevcOut::Bgra => cv::PixelFormat::_32_BGRA,
                 HevcOut::Yuv10 => cv::PixelFormat::_420_YP_CB_CR_10_BI_PLANAR_VIDEO_RANGE,
             };
-            let session = Session::new(format, pixel_format).map_err(HevcError::Frame)?;
+            let session = Session::new(format, pixel_format).map_err(HevcError::Setup)?;
             self.headers = hevc::parse_sps(&params.sps)
                 .and_then(|sps| Ok((sps, hevc::parse_pps(&params.pps)?)))
                 .inspect_err(|e| log::warn!("HEVC parameter sets not understood, no reference repair: {e:#}"))
@@ -353,10 +355,10 @@ impl VtHevc {
                 }
                 Ok(pb)
             }
-            Err(e) => {
-                self.waiting_for_key = true;
-                Err(HevcError::Frame(e))
-            }
+            // `decoded` keeps the pictures from before this one: waiting for a key frame here would stop
+            // the picture, since the console answers a corrupt-frame report with frames that reference
+            // older pictures, not with a key frame
+            Err(e) => Err(HevcError::Frame(e)),
         }
     }
 }

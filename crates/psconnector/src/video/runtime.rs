@@ -12,8 +12,10 @@
 //! of showing them late). When more units are already waiting, the current one is still decoded but not
 //! made into a picture.
 //!
-//! The runtime, not the decoders, decides what to do when decoding fails: it asks for a key frame, resets a
-//! decoder that stays stuck, and moves on to the next registered decoder when one cannot decode the stream.
+//! The runtime, not the decoders, decides what to do when decoding fails: it tells the console the picture is
+//! damaged from the first failed frame (the console then codes from pictures before it; it does not send a
+//! key frame when asked), resets a decoder that stays stuck, and moves on to the next registered decoder when
+//! one cannot decode the stream.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
@@ -39,7 +41,7 @@ pub(crate) struct Config {
     pub(crate) controls: VideoControls,
 }
 
-/// Failed units in a row after which the console is asked for a key frame (again)
+/// Failed units in a row after which the console is told again
 const ASK_KEY_EVERY: u32 = 10;
 /// Failed units in a row after which the decoder is reset
 const RESET_AFTER: u32 = 60;
@@ -62,6 +64,8 @@ struct Current {
     errors: u64,
     /// units in a row that gave no picture
     failing: u32,
+    /// the first unit of those that failed to decode: the picture is damaged from there on
+    damaged_from: Option<u16>,
 }
 
 fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
@@ -90,6 +94,7 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
         match result {
             Ok(Output::Picture(frame)) => {
                 current.failing = 0;
+                current.damaged_from = None;
                 current.pictures += 1;
                 if behind {
                     stats.skipped += 1;
@@ -111,16 +116,21 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
             }
             Ok(Output::Skipped) => {
                 current.failing = 0;
+                current.damaged_from = None;
                 stats.skipped += 1;
             }
             Ok(Output::Nothing) => current.failing += 1,
             Err(DecodeError::NeedKey) => {
                 current.failing += 1;
-                key.ask();
+                key.ask(current.damaged_from);
             }
             Err(DecodeError::Failed(e)) => {
                 current.failing += 1;
                 current.errors += 1;
+                stats.failed += 1;
+                // tells the console the picture is damaged from here, so it codes the next frames from
+                // pictures before it
+                key.ask(Some(*current.damaged_from.get_or_insert(unit.index)));
                 if current.errors <= 3 || current.errors.is_multiple_of(100) {
                     warn!("{}: {e}", current.entry.name);
                 }
@@ -130,11 +140,11 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
                 current.errors += 1;
                 current.decoder.reset();
                 current.failing = 0;
-                key.ask();
+                key.ask(Some(*current.damaged_from.get_or_insert(unit.index)));
             }
         }
         if current.failing > 0 && current.failing.is_multiple_of(ASK_KEY_EVERY) {
-            key.ask();
+            key.ask(current.damaged_from);
         }
         if current.failing >= RESET_AFTER {
             info!("video decoder stuck after a damaged frame; starting a fresh one");
@@ -172,10 +182,10 @@ fn next_decoder(
 ) -> Option<Current> {
     let current = candidates.find_map(|entry| {
         let decoder = (entry.make)(setup)?;
-        Some(Current { entry, decoder, pictures: 0, errors: 0, failing: 0 })
+        Some(Current { entry, decoder, pictures: 0, errors: 0, failing: 0, damaged_from: None })
     })?;
     info!("video decoder: {}", current.entry.name);
-    key.ask();
+    key.ask(None);
     Some(current)
 }
 
