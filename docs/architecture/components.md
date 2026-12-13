@@ -52,7 +52,7 @@ implementation made it.
 | Edge | Carries | Defined in |
 |---|---|---|
 | stream → decoder | `AccessUnit` (Annex-B, the console's frame index, when it was queued), every one in order (`UnitTx`) | `video/decode.rs` |
-| decoder → stream | `KeyRequest`: the picture is damaged from a frame on (or no picture yet); the stream task tells the console | `video/decode.rs` |
+| decoder → stream | `KeyRequest`: the picture is damaged from a frame on (or no picture yet), or the decoder needs a key frame; the stream task sends a corrupt-frame report or an IDR request | `video/decode.rs` |
 | decoder → stages after it → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`), the pixels or the decoder's own buffer (`hw::NativeBuf`, `native_buffer`); on the decode thread, then the latest one only (`FrameTx`) | `video/frame.rs`, `video/runtime.rs` |
 | frame supply → picture pass | the frame bound as a storage buffer or as two texture planes, with picture.wgsl's format code | `gpu/supply.rs` |
 | picture pass → upscale, present | the frame texture, at the stream's size, in one `Light`: `Sdr` (8-bit sRGB) or `Hdr` (16-bit float linear light, 1.0 = SDR white) | `video/light.rs` |

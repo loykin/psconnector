@@ -345,6 +345,14 @@ impl VtHevc {
             self.repairs = 0;
             self.repairs_logged = Some(std::time::Instant::now());
         }
+        // a unit with no picture in it (its data damaged past the start codes): nothing to decode
+        if self.packed.is_empty() {
+            return Err(HevcError::Frame("no picture data in the frame".into()));
+        }
+        // a unit with no picture in it (its data damaged past the start codes): nothing to decode
+        if self.packed.is_empty() {
+            return Err(HevcError::Frame("no picture data in the frame".into()));
+        }
         match session.decode(&self.packed) {
             Ok(pb) => {
                 if key {

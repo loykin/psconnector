@@ -7,7 +7,7 @@
 //! and gives an [`Output`] or a [`DecodeError`]; the runtime asks for key frames, resets it and counts.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::time::Instant;
 
 use super::{Decoded, Frame};
@@ -29,9 +29,10 @@ pub(crate) type UnitRx = std::sync::mpsc::Receiver<AccessUnit>;
 
 /// The edge back from the decode thread to the stream task: tell the console the picture is damaged from
 /// a frame on, so it codes the next frames from pictures before it (and the decoder recovers), or ask for a
-/// key frame when no frame is known.
+/// key frame when no frame is known; and ask for a key frame outright when the decoder has nothing to
+/// decode from (a fresh decoder after a reset).
 #[derive(Clone)]
-pub(crate) struct KeyRequest(Arc<AtomicU32>);
+pub(crate) struct KeyRequest(Arc<AtomicU32>, Arc<AtomicBool>);
 
 /// Nothing asked
 const NOT_ASKED: u32 = u32::MAX;
@@ -40,7 +41,7 @@ const NO_FRAME: u32 = 1 << 16;
 
 impl Default for KeyRequest {
     fn default() -> Self {
-        Self(Arc::new(AtomicU32::new(NOT_ASKED)))
+        Self(Arc::new(AtomicU32::new(NOT_ASKED)), Arc::new(AtomicBool::new(false)))
     }
 }
 
@@ -63,6 +64,17 @@ impl KeyRequest {
             NO_FRAME => Some(None),
             frame => Some(Some(frame as u16)),
         }
+    }
+
+    /// The decoder holds no pictures to code from: only a key frame helps. A corrupt-frame report does
+    /// not bring one (the console codes from older pictures instead), an IDR request does.
+    pub(crate) fn ask_key_frame(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a key frame was asked for since the last call.
+    pub(crate) fn take_key_frame(&self) -> bool {
+        self.1.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -147,6 +159,18 @@ pub(crate) fn hevc_available() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_frame_request_is_taken_once() {
+        let key = KeyRequest::default();
+        assert!(!key.take_key_frame());
+        key.ask_key_frame();
+        key.ask_key_frame();
+        assert!(key.take_key_frame());
+        assert!(!key.take_key_frame());
+        // separate from the damaged-frame report
+        assert_eq!(key.take(), None);
+    }
 
     #[test]
     fn key_request_keeps_the_first_damaged_frame_until_sent() {

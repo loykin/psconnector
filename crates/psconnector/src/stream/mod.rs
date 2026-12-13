@@ -162,6 +162,8 @@ struct VideoState {
     need_key: crate::video::decode::KeyRequest,
     assembler: Option<Assembler>,
     last_corrupt: Option<Instant>,
+    /// When an IDR request was last sent
+    last_idr: Option<Instant>,
     arrival: ArrivalStats,
 }
 
@@ -580,13 +582,24 @@ impl Stream {
         {
             lost = Some((from.unwrap_or(p.frame), p.frame));
         }
-        if let Some((start, end)) = lost
-            && v.last_corrupt.is_none_or(|t| t.elapsed() > Duration::from_millis(200))
-        {
+        let corrupt = lost.filter(|_| v.last_corrupt.is_none_or(|t| t.elapsed() > Duration::from_millis(200)));
+        if corrupt.is_some() {
             v.last_corrupt = Some(Instant::now());
             v.arrival.key_requested();
-            debug!("lost frames {start}..={end} → requesting a key frame");
+        }
+        // the decoder has no pictures left (a fresh one after a reset): only a key frame restarts the picture
+        let idr = v.need_key.take_key_frame() && v.last_idr.is_none_or(|t| t.elapsed() > Duration::from_secs(1));
+        if idr {
+            v.last_idr = Some(Instant::now());
+            v.arrival.key_frame_requested();
+        }
+        if let Some((start, end)) = corrupt {
+            debug!("lost frames {start}..={end} → reporting them as corrupt");
             self.send_data(&proto::corrupt(start as u32, end as u32), 2, true).await;
+        }
+        if idr {
+            debug!("decoder has no pictures → asking for a key frame (IDR)");
+            self.send_data(&proto::idr_request(), 2, true).await;
         }
     }
 }
@@ -625,6 +638,7 @@ pub async fn run(
             need_key,
             assembler: None,
             last_corrupt: None,
+            last_idr: None,
             arrival: ArrivalStats::default(),
         }),
         pad: out.pad,

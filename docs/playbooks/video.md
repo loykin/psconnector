@@ -30,12 +30,17 @@
   thread, one after another; the window's stages run in the render callback. What happens when decoding
   fails (key frame, reset, the next decoder) is the runtime's (`video/runtime.rs`): a decoder only says what
   went wrong (`DecodeError`).
-- **Don't** wait for a key frame after a frame fails to decode. The PS5 does not send one when asked: a
-  decoder that drops its pictures and waits shows nothing until the session ends. Keep the pictures, return
+- **Don't** wait for a key frame after a frame fails to decode. The PS5 does not answer a corrupt-frame
+  report with one: a decoder that drops its pictures and waits shows nothing until the session ends. Keep the pictures, return
   `DecodeError::Failed`, and let the runtime report the picture damaged from the first failed frame
   (`KeyRequest::ask(Some(index))`); the console then codes the next frames from pictures before it.
   Reporting a later frame instead does not recover. `PSCONNECTOR_DAMAGE_VIDEO=0.005` tests it on a real
   session.
+- **Don't** leave asking for a key frame to a decoder. The runtime asks with an IDR request
+  (`KeyRequest::ask_key_frame`, sent at most once a second) whenever the decoder in use has given no picture
+  since it started or was reset, whatever the decoder reports: that is the one message the console answers
+  with a key frame, in about a second. Without it a reset stops the picture for good.
+  `PSCONNECTOR_RESET_VIDEO=10` resets the decoder every 10 s to test it.
 - **Do** make a decoder skip work a frame nobody will see does not need (`wanted` false: the unit is still
   decoded, but not converted).
 - **Do** read and write what the stage's edge carries ([contracts](../architecture/components.md#contracts-between-stages)),

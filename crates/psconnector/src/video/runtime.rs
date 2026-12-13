@@ -14,8 +14,9 @@
 //!
 //! The runtime, not the decoders, decides what to do when decoding fails: it tells the console the picture is
 //! damaged from the first failed frame (the console then codes from pictures before it; it does not send a
-//! key frame when asked), resets a decoder that stays stuck, and moves on to the next registered decoder when
-//! one cannot decode the stream.
+//! key frame for that report), resets a decoder that stays stuck and asks for a key frame (an IDR request,
+//! which the console does answer) while a decoder waits for one, and moves on to the next registered decoder
+//! when one cannot decode the stream.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
@@ -66,6 +67,17 @@ struct Current {
     failing: u32,
     /// the first unit of those that failed to decode: the picture is damaged from there on
     damaged_from: Option<u16>,
+    /// no picture since the decoder started or was reset: it holds nothing to code from, so only a key
+    /// frame brings the picture back, whatever the decoder
+    empty: bool,
+}
+
+impl Current {
+    fn reset(&mut self) {
+        self.decoder.reset();
+        self.failing = 0;
+        self.empty = true;
+    }
 }
 
 fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
@@ -83,6 +95,7 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
     let mut stats = DecodeStats::default();
     let mut announced = false;
 
+    let mut last_forced_reset = Instant::now();
     let mut next = units.recv().ok();
     while let Some(unit) = next.take() {
         let queued = unit.queued.elapsed();
@@ -95,6 +108,7 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
             Ok(Output::Picture(frame)) => {
                 current.failing = 0;
                 current.damaged_from = None;
+                current.empty = false;
                 current.pictures += 1;
                 if behind {
                     stats.skipped += 1;
@@ -117,6 +131,7 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
             Ok(Output::Skipped) => {
                 current.failing = 0;
                 current.damaged_from = None;
+                current.empty = false;
                 stats.skipped += 1;
             }
             Ok(Output::Nothing) => current.failing += 1,
@@ -138,18 +153,28 @@ fn run(units: UnitRx, out: FrameTx, key: KeyRequest, config: Config) {
             Err(DecodeError::Broken(e)) => {
                 warn!("{}: {e}; starting it again", current.entry.name);
                 current.errors += 1;
-                current.decoder.reset();
-                current.failing = 0;
+                current.reset();
                 key.ask(Some(*current.damaged_from.get_or_insert(unit.index)));
             }
         }
         if current.failing > 0 && current.failing.is_multiple_of(ASK_KEY_EVERY) {
             key.ask(current.damaged_from);
         }
+        if let Some(every) = reset_every()
+            && last_forced_reset.elapsed() >= every
+        {
+            last_forced_reset = Instant::now();
+            info!("video decoder reset on purpose (PSCONNECTOR_RESET_VIDEO)");
+            current.reset();
+        }
         if current.failing >= RESET_AFTER {
             info!("video decoder stuck after a damaged frame; starting a fresh one");
-            current.decoder.reset();
-            current.failing = 0;
+            current.reset();
+        }
+        // an IDR request is the one message the console answers with a key frame (the stream task sends it
+        // at most once a second); a corrupt-frame report is not
+        if current.empty && current.failing > 0 {
+            key.ask_key_frame();
         }
         if current.pictures == 0 && current.errors >= GIVE_UP_AFTER {
             warn!("{} cannot decode this stream; trying the next decoder", current.entry.name);
@@ -182,7 +207,7 @@ fn next_decoder(
 ) -> Option<Current> {
     let current = candidates.find_map(|entry| {
         let decoder = (entry.make)(setup)?;
-        Some(Current { entry, decoder, pictures: 0, errors: 0, failing: 0, damaged_from: None })
+        Some(Current { entry, decoder, pictures: 0, errors: 0, failing: 0, damaged_from: None, empty: true })
     })?;
     info!("video decoder: {}", current.entry.name);
     key.ask(None);
@@ -202,4 +227,15 @@ fn announce(entry: &DecoderEntry, frame: &Frame, decoded: Decoded) {
             (Decoded::Yuv8, _) => "8-bit 4:2:0, SDR",
         }
     );
+}
+
+/// Diagnostics: PSCONNECTOR_RESET_VIDEO=seconds resets the decoder that often, to test how the picture
+/// comes back from a fresh decoder (one that has to wait for a key frame).
+fn reset_every() -> Option<std::time::Duration> {
+    static EVERY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        let s = std::env::var("PSCONNECTOR_RESET_VIDEO").ok()?.parse::<f64>().ok().filter(|s| *s > 0.0)?;
+        warn!("resetting the video decoder every {s} s on purpose (PSCONNECTOR_RESET_VIDEO)");
+        Some(std::time::Duration::from_secs_f64(s))
+    })
 }

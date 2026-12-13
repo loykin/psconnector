@@ -106,8 +106,10 @@ pub(super) struct ArrivalStats {
     slowest_packet: Duration,
     /// frames the assembler gave up on
     lost: u32,
-    /// key frames asked for (the corrupt-frame report)
+    /// corrupt-frame reports sent
     key_requests: u32,
+    /// key frames asked for (IDR requests)
+    idr_requests: u32,
 }
 
 impl Default for ArrivalStats {
@@ -121,6 +123,7 @@ impl Default for ArrivalStats {
             slowest_packet: Duration::ZERO,
             lost: 0,
             key_requests: 0,
+            idr_requests: 0,
         }
     }
 }
@@ -145,6 +148,10 @@ impl ArrivalStats {
         self.key_requests += 1;
     }
 
+    pub(super) fn key_frame_requested(&mut self) {
+        self.idr_requests += 1;
+    }
+
     /// How long handling one received packet kept the receive loop busy.
     pub(super) fn packet(&mut self, took: Duration) {
         self.slowest_packet = self.slowest_packet.max(took);
@@ -162,8 +169,11 @@ impl ArrivalStats {
                 self.slowest_packet.as_secs_f64() * 1000.0
             );
         }
-        if self.lost > 0 || self.key_requests > 0 {
-            info!("video loss: {} frames lost, {} key frames asked for", self.lost, self.key_requests);
+        if self.lost > 0 || self.key_requests > 0 || self.idr_requests > 0 {
+            info!(
+                "video loss: {} frames lost, {} corrupt-frame reports, {} key frames (IDR) asked for",
+                self.lost, self.key_requests, self.idr_requests
+            );
         }
         *self = Self { last: self.last, ..Self::default() };
     }

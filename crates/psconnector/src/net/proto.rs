@@ -163,7 +163,13 @@ pub fn disconnect() -> Vec<u8> {
     .encode_to_vec()
 }
 
-/// Reports lost frames. The console then sends a new key frame.
+/// Asks the console for a key frame (IDR). It has no payload; chiaki-ng sends it the same way.
+pub fn idr_request() -> Vec<u8> {
+    TakionMessage { r#type: PayloadType::IdrRequest as i32, ..Default::default() }.encode_to_vec()
+}
+
+/// Reports frames lost or damaged. The console then codes the next frames from pictures before `start`
+/// (it does not send a key frame).
 pub fn corrupt(start: u32, end: u32) -> Vec<u8> {
     TakionMessage {
         r#type: PayloadType::CorruptFrame as i32,
@@ -171,4 +177,13 @@ pub fn corrupt(start: u32, end: u32) -> Vec<u8> {
         ..Default::default()
     }
     .encode_to_vec()
+}
+
+#[cfg(test)]
+mod idr_tests {
+    #[test]
+    fn idr_request_is_the_bare_message_type() {
+        // field 1 (type) = 25, nothing else
+        assert_eq!(super::idr_request(), [0x08, 0x19]);
+    }
 }
