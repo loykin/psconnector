@@ -77,6 +77,11 @@ takes what is left between them, at 16:9. To make room on the right, the Picture
 section of the settings panel (shown only while streaming), still beside the video and applied live: this
 replaces ADR 0001's separate Picture panel, not its split between kept settings and live tools.
 
+The player sets the guide's width by dragging the edge between the panel and the video; the width is kept
+between runs. It is at least wide enough for a phone layout (a page of 375 CSS pixels), at most half the
+window, and never so wide that the video gets less than 320 points; the video takes the rest at 16:9 and
+the page follows the panel every frame.
+
 The panel is for a player in the middle of a game, not for someone managing data: it reads like a
 phone's browser and notes app, says nothing about where things are kept, and never shows where a fact
 came from (player, preset, AI). Those stay in `guide_context` for tools.

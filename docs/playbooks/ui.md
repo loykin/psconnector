@@ -40,6 +40,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** show a fact only when it is known: the place is a small chip beside the game, and no row at all
   while it is unknown. Rare actions (change game, set the place, another name, forget; rename, delete,
   edit as Markdown) go in a ⋯ menu.
+- **Do** let the player size the guide by dragging its edge, and keep the width; never let it break a
+  page's phone layout (375 CSS pixels) or hide the video (`guide_panel::panel_width`).
 - **Do** make the Guide tab behave like a phone's browser: one input that opens an address or searches
   (with the game's name added), a ☆/★ star that keeps or drops the page shown, a list button for the
   bookmarks, and a start page (bookmarks, recently read pages, the input) instead of an empty page.

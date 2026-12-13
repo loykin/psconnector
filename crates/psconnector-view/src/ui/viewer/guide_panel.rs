@@ -17,7 +17,14 @@ use crate::ui::theme::{self, icon};
 
 use super::Viewer;
 
+/// The panel's width until the player drags its edge.
 const WIDTH: f32 = 420.0;
+/// The narrowest page the panel keeps: phone layouts are made for 375 CSS pixels and up.
+const MIN_PAGE: f32 = 375.0;
+/// The most of the window the panel takes when dragged.
+const MAX_SHARE: f32 = 0.5;
+/// The narrowest the video gets beside the panel: it is never hidden.
+const MIN_VIDEO: f32 = 320.0;
 /// The recent games offered as one-click choices.
 const RECENT_GAMES: usize = 6;
 
@@ -31,6 +38,8 @@ enum Tab {
 /// The panel's own state, kept while the panel is closed.
 pub(crate) struct GuidePanel {
     tab: Tab,
+    /// The width the player chose (kept between runs)
+    width: f32,
     view: Option<GuideView>,
     /// A web view was asked for (made once, on first showing the Guide tab)
     tried_view: bool,
@@ -75,6 +84,7 @@ impl Default for GuidePanel {
     fn default() -> Self {
         Self {
             tab: Tab::default(),
+            width: crate::guide::panel_width().unwrap_or(WIDTH),
             view: None,
             tried_view: false,
             events: channel(),
@@ -105,6 +115,14 @@ impl Default for GuidePanel {
             error: None,
         }
     }
+}
+
+/// The panel's width: `wanted`, at least `min` and at most `most` (a share of the window), and never so wide
+/// that the video gets less than its minimum (`room` is what the panel may take for that); a window too
+/// small for both gives each half.
+fn panel_width(wanted: f32, min: f32, most: f32, room: f32) -> f32 {
+    let w = wanted.min(most.max(min)).max(min);
+    if w <= room { w } else { room.max(min.min((room + MIN_VIDEO) / 2.0)) }
 }
 
 /// "just now", "4 min ago", "2 h ago", "3 d ago".
@@ -186,11 +204,32 @@ impl Viewer {
     pub(crate) fn guide_panel(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let shared = self.shared.clone();
         let mut g = shared.guide.lock().unwrap();
-        let closed = theme::left_panel_fixed(ui, "guide", WIDTH, "Guide", None, |ui| {
-            self.guide_body(ui, frame, &mut g);
-        });
+        let window = ui.ctx().content_rect().width();
+        let room = ui.available_width() - MIN_VIDEO;
+        let min = MIN_PAGE + 2.0 * f32::from(theme::size::PANEL_PAD);
+        let width = panel_width(self.guide.width, min, window * MAX_SHARE, room);
+        let (closed, rect) =
+            theme::left_panel_fixed(ui, "guide", width, "Guide", |_| {}, |ui| self.guide_body(ui, frame, &mut g));
         if closed {
             self.guide_open = false;
+        }
+        // the edge between the panel and the video: drag to set the width
+        {
+            let edge = egui::Rect::from_x_y_ranges(rect.max.x - 6.0..=rect.max.x, rect.y_range());
+            let r = ui.interact(edge, ui.scope_id().with("guide_edge"), egui::Sense::drag());
+            if r.hovered() || r.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                let t = theme::tokens(ui);
+                ui.painter().vline(rect.max.x - 1.0, rect.y_range(), egui::Stroke::new(2.0, t.accent));
+            }
+            if r.dragged()
+                && let Some(x) = r.interact_pointer_pos().map(|p| p.x)
+            {
+                self.guide.width = panel_width(x - rect.min.x, min, window * MAX_SHARE, room);
+            }
+            if r.drag_stopped() {
+                crate::guide::set_panel_width(self.guide.width);
+            }
         }
     }
 
@@ -999,5 +1038,23 @@ fn draw_doc(
     if lists == 0 {
         ui.add_space(4.0);
         add_field(ui, 0, None, change);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_width_keeps_pages_and_the_video() {
+        // within bounds as wanted; clamped to the minimum and to half the window
+        assert_eq!(panel_width(500.0, 407.0, 960.0, 1400.0), 500.0);
+        assert_eq!(panel_width(300.0, 407.0, 960.0, 1400.0), 407.0);
+        assert_eq!(panel_width(1200.0, 407.0, 960.0, 1400.0), 960.0);
+        // the video keeps its minimum
+        assert_eq!(panel_width(900.0, 407.0, 960.0, 600.0), 600.0);
+        // a window too small for both: neither disappears
+        let w = panel_width(500.0, 407.0, 300.0, 280.0);
+        assert!((280.0..280.0 + MIN_VIDEO).contains(&w));
     }
 }

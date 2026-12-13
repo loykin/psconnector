@@ -46,6 +46,17 @@ pub(crate) fn set_open_on_game(on: bool) {
     settings::set(OPEN_ON_GAME_KEY, on.into());
 }
 
+const WIDTH_KEY: &str = "guide_width";
+
+/// The guide panel's width the player left it at, if any.
+pub(crate) fn panel_width() -> Option<f32> {
+    settings::get(WIDTH_KEY).and_then(|v| v.as_f64()).map(|w| w as f32).filter(|w| w.is_finite() && *w > 0.0)
+}
+
+pub(crate) fn set_panel_width(width: f32) {
+    settings::set(WIDTH_KEY, (width.round() as f64).into());
+}
+
 /// Unix seconds now.
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)

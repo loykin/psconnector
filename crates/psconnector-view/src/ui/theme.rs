@@ -325,22 +325,24 @@ pub fn side_panel(
     description: Option<&str>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    side_panel_with(ui, egui::Panel::right(id.to_string()), width, title, description, true, body)
+    side_panel_with(ui, egui::Panel::right(id.to_string()), width, title, description, true, |_| {}, body).0
 }
 
 /// A [`side_panel`] on the left of the video whose body fills the panel's height without scrolling, for a
-/// panel that lays out its own areas (the guide: a web page over one of them).
+/// panel that lays out its own areas (the guide: a web page over one of them). `header` adds controls left
+/// of the close button. Returns whether the close button was pressed, and the panel's rectangle.
 pub fn left_panel_fixed(
     ui: &mut Ui,
     id: &str,
     width: f32,
     title: &str,
-    description: Option<&str>,
+    header: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
-) -> bool {
-    side_panel_with(ui, egui::Panel::left(id.to_string()), width, title, description, false, body)
+) -> (bool, egui::Rect) {
+    side_panel_with(ui, egui::Panel::left(id.to_string()), width, title, None, false, header, body)
 }
 
+#[allow(clippy::too_many_arguments)] // the two panel helpers above give the common sets
 fn side_panel_with(
     ui: &mut Ui,
     panel: egui::Panel,
@@ -348,8 +350,9 @@ fn side_panel_with(
     title: &str,
     description: Option<&str>,
     scroll: bool,
+    header: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
-) -> bool {
+) -> (bool, egui::Rect) {
     let t = tokens(ui);
     let pad = size::PANEL_PAD;
     let gutter = (size::SCROLL_BAR + size::SCROLL_GAP) as i8;
@@ -360,12 +363,13 @@ fn side_panel_with(
         bottom: pad,
     });
     let mut closed = false;
-    panel.exact_size(width).resizable(false).frame(frame).show(ui, |ui| {
+    let shown = panel.exact_size(width).resizable(false).frame(frame).show(ui, |ui| {
         egui::Frame::new().inner_margin(Margin { right: gutter, ..Margin::ZERO }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).strong().size(size::TITLE));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     closed = icon_button(ui, icon::CLOSE, "Close").clicked();
+                    header(ui);
                 });
             });
             if let Some(d) = description {
@@ -383,7 +387,7 @@ fn side_panel_with(
             inner.show(ui, body);
         }
     });
-    closed
+    (closed, shown.response.rect)
 }
 
 /// A bordered panel with a title, used for the groups of the start screen.
