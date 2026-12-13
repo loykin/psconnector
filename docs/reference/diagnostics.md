@@ -1,4 +1,4 @@
-# Logs, measurements and test switches
+# Diagnostics
 
 ## What the viewer logs
 
@@ -6,9 +6,9 @@ Every 10 seconds psconnector-view logs how many frames arrived, were decoded and
 decode to draw, audio buffer gaps and input timing. The macOS app built by `scripts/macos-app.sh` writes
 them to `~/Library/Logs/psconnector-view.log` and keeps the previous run's log beside it.
 
-Lines worth searching for:
+Notable log lines:
 
-| Line | Means |
+| Line | Meaning |
 |---|---|
 | `video stalled: no picture for ...` | No picture for 5 s; the session was restarted |
 | `picture back ... after it stopped` | A restart brought the picture back |
@@ -18,9 +18,7 @@ Lines worth searching for:
 
 ## Measurements
 
-Apple Silicon Mac, 1080p at 60 fps, release build, PS5 home screen. CPU is the viewer process, 100 % being
-one core. These are measurements of the program, not input-to-screen latency, and they change with the Mac,
-the scene and the network.
+Apple Silicon Mac, 1080p60, release build, PS5 home screen. CPU is the viewer process (100 % = one core).
 
 | | Result |
 |---|---|
@@ -32,7 +30,7 @@ the scene and the network.
 | Sound behind the picture (audio buffer) | about 35 ms on average |
 | FSR upscaling, 1080p stream to 1440p / 4K (M2 Pro) | 1.0 / 2.1 ms of GPU time per frame |
 
-How recovery holds up in tests:
+Recovery tests:
 
 | Test | Result |
 |---|---|
@@ -43,7 +41,7 @@ How recovery holds up in tests:
 
 ## Test switches
 
-Environment variables for testing recovery against a real console. All are off unless set.
+Environment variables for testing against a real console.
 
 | Variable | Does |
 |---|---|

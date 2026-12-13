@@ -1,10 +1,10 @@
 # The psconnector library
 
-`psconnector` is the Remote Play client itself: finding and waking the console, pairing, the session, the
-encrypted stream, controller input, and video and audio decoding. The window, the MCP server and macros are
-built on it. How the parts fit together is in [architecture](../architecture/README.md).
+`psconnector` implements Remote Play: discovery and wake-up, pairing, the session, the encrypted stream,
+controller input, and video and audio decoding. See [architecture](../architecture/README.md) for how the
+crates fit together.
 
-## Using it
+## Example
 
 ```rust
 use psconnector::{Button, Client};
@@ -29,12 +29,12 @@ The public API is `Client`, `Button`, `Frame`, `Audio`, `Options`, `StreamConfig
 the `ddp` (status, wake) and `profile` (pairing) modules. Errors are one enum, so a caller can tell
 `Error::Busy` (another device is connected) from `Error::NotOn` (the console is asleep).
 
-Only the stream task writes to the socket. Input from the pad, macros and the MCP server goes to it over a
-channel, so every packet is encrypted in order with one key position.
+Only the stream task writes to the socket. Input is sent to it over a channel, so packets are encrypted in
+order.
 
 ## Command-line tool
 
-`rp` is for checking things by hand:
+The `rp` example is a small CLI for testing:
 
 ```bash
 cargo run --release -p psconnector --example rp -- <PS5-IP> status
@@ -45,7 +45,7 @@ It knows `discover`, `login`, `<host> register <PIN>`, `status`, `wake`, `connec
 
 ## Modules
 
-| Module | What it does |
+| Module | Description |
 |---|---|
 | `net::ddp` | Console status and wake up (UDP 9302) |
 | `net::session` | Session setup and the control channel (TCP 9295) |

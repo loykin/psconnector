@@ -1,8 +1,7 @@
 # MCP server
 
-`psconnector-mcp` lets an AI assistant with MCP support (Claude Code, Claude Desktop, Codex and others) see
-the PS5 screen and play it. It talks to a running psconnector-view through the
-[command port](command-port.md), so the viewer must be connected. No API key is needed.
+`psconnector-mcp` is an MCP server for Claude Code, Claude Desktop, Codex and other MCP clients. It talks to
+a running psconnector-view over the [command port](command-port.md).
 
 ## Setup
 
@@ -14,12 +13,11 @@ cargo build --release -p psconnector-mcp
 claude mcp add psconnector -- /path/to/psconnector/target/release/psconnector-mcp
 ```
 
-The assistant can only look by default. Add `--allow-input` at the end of the command to let it press
-buttons, move sticks, run macros and put the console to sleep.
+Without `--allow-input`, the tools marked below are refused.
 
 ## Tools
 
-| Tool | What it does | Needs `--allow-input` |
+| Tool | Description | `--allow-input` |
 |---|---|---|
 | `screenshot` | The current screen, or a zoomed region of it | |
 | `console_status` | Whether the PS5 is on or asleep, and whether the viewer is connected | |
@@ -38,6 +36,3 @@ buttons, move sticks, run macros and put the console to sleep.
 | `guide_docs` / `guide_doc_read` / `guide_doc_write` / `guide_doc_append` / `guide_doc_check` | The game's notes: list, read, write, add to, tick a checklist item | |
 
 Screen coordinates are always in 1280x720 space, whatever the stream quality.
-
-Things to ask: "Look at the screen and tell me how to beat this boss", "Run the Code Vein farm", "Make a
-checklist of the side quests in this chapter".

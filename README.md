@@ -1,90 +1,82 @@
 # PsConnector
 
-Play your PS5 from a Mac or a Windows PC over Remote Play, and let macros or an AI assistant play it too.
+PS5 Remote Play client for macOS and Windows, written in Rust. Besides playing, it can be driven by macros
+and by AI assistants over MCP.
 
-![The PS5 screen in the PsConnector window, with the bar on top](docs/viewer.jpg)
+![PsConnector window](docs/viewer.jpg)
 
-## What you can do
+## Features
 
-- **Play.** The console's picture and sound in a window, up to 1080p at 60 fps, with H.265 HDR on Macs that
-  show it. Plug in a DualSense and the triggers, haptics, light bar, touchpad and gyro work as on the console.
-- **Run macros.** A macro is a small program, usually Python, that presses buttons and reads the screen. Pick
-  one in the bar and press ▶. It can stop after a set time and put the console to sleep.
-- **Let an AI play or help.** Claude Code, Codex and other MCP clients can look at the screen and press
-  buttons.
-- **Keep a guide beside the game.** A panel next to the video with a small browser and notes for each game:
-  bookmarks, the pages you read, and checklists you tick off as you play.
+- Picture and sound up to 1080p60. H.265 and HDR on macOS.
+- DualSense support: adaptive triggers, haptics, light bar, touchpad, gyro.
+- Macros: scripts (usually Python) that press buttons and read the screen.
+- MCP server, so Claude Code, Codex and other MCP clients can see the screen and press buttons.
+- Guide panel next to the video, with a web view and Markdown notes per game.
 
-## Get it
+## Install
 
-Download the archive for your system from the
-[releases page](https://github.com/loykin/psconnector/releases): macOS (Apple Silicon and Intel) or
-Windows (x64).
+Download a build from [releases](https://github.com/loykin/psconnector/releases) (macOS Apple Silicon/Intel,
+Windows x64).
 
-The programs are not signed with a paid certificate. On Windows, SmartScreen may warn on the first run:
-choose "More info", then "Run anyway". On macOS, run this once in the folder you unpacked:
+The builds are not signed. On Windows, SmartScreen warns on first run ("More info" → "Run anyway"). On
+macOS, remove the quarantine flag after unpacking:
 
 ```bash
 xattr -dr com.apple.quarantine PsConnector.app psconnector-mcp
 ```
 
-## First run
+## Setup
 
-Open PsConnector (`psconnector-view.exe` on Windows). The start screen takes you through four steps:
+Start PsConnector (`psconnector-view.exe` on Windows):
 
-1. **Find the console.** PS5s on your network are listed, on or asleep. You can also type an address.
-2. **Sign in to PSN**, once. Sony's sign-in page opens in a small window; your password goes only to Sony.
-3. **Pair**, once per console. On the PS5, go to Settings → System → Remote Play → Pair Device and type the
-   8-digit number it shows.
-4. **Connect.** A sleeping console is woken first.
+1. Pick your PS5 from the list, or type its address.
+2. Sign in to PSN. This is needed once.
+3. Pair: on the PS5, Settings → System → Remote Play → Pair Device, then enter the 8-digit PIN.
+4. Connect. A console in rest mode is woken up.
 
-The next time, it connects to the same console straight away. macOS asks for permission to use the local
-network on the first run.
+After that it connects to the same console on start.
 
-## Playing
+## Usage
 
-- **Quality**: 360p (for macros), 720p or 1080p, in the bar. Changing it reconnects, which usually takes a
-  few seconds.
-- **Controller**: any game controller connected to the computer drives the PS5. Over Bluetooth on macOS,
-  DualSense haptics are played as rumble by default; ⋯ → Vibration over Bluetooth → Detailed plays the full
-  waveform.
-- **Picture**: Settings → Picture adjusts brightness, shadows, highlights, contrast and colour while you
-  watch. Save it as a preset named after the game. A new session always starts without adjustment. Upscaling
-  to a large window can use FSR for sharper edges.
-- **HDR**: with HDR turned on for the display in System Settings, the H.265 HDR stream shows as HDR. On other
-  displays it is mapped to SDR. Macros and screenshots always get SDR pictures.
-- **Sound** plays on the computer's default output. The speaker button mutes it.
-- **Disconnect** and **Rest mode** are in the ⋯ menu.
-- Start options: `--quality low|720p|1080p`, `--no-pad` (ignore local controllers), `--mute`, `--no-audio`.
+Quality (360p, 720p, 1080p) is set in the bar. Changing it reconnects.
 
-## The guide panel
+Any game controller connected to the computer works. On macOS over Bluetooth, DualSense haptics are sent as
+rumble; ⋯ → Vibration over Bluetooth → Detailed sends the full waveform, with some loss.
 
-Press **Guide** at the left of the bar. The panel opens beside the video; drag its edge to make it wider,
-press **Expand** to give it most of the window, or **Detach** to move it to a window of its own.
+Settings → Picture has brightness, shadows, highlights, contrast and colour controls, and presets you can
+save per game. FSR upscaling is under Picture → Upscaling.
 
-Choose the game you are playing from the list. Everything after that belongs to that game:
+Disconnect and rest mode are in the ⋯ menu.
 
-- **Guide**: a browser. Type an address or a few words to search. ☆ keeps the page; home shows your
-  bookmarks and the pages you read recently.
-- **Notes**: Markdown notes. Tick checklist items, add new ones with **+ Add item**, or edit the whole note.
-  Notes are plain files in `~/.psconnector/games/`, so any editor can open them.
+Options: `--quality low|720p|1080p`, `--no-pad`, `--mute`, `--no-audio`.
 
-An AI assistant can read and write the notes, open pages, and ask whether you are playing a game it
-recognised. It never changes the game without asking.
+### Guide panel
+
+Guide (left of the bar) opens a panel beside the video. Drag its edge to resize, or use Expand / Detach.
+
+Pick the game you are playing, then:
+
+- Guide tab: a web view with search, bookmarks and recently read pages, kept per game.
+- Notes tab: Markdown notes with checklists. They are files in `~/.psconnector/games/<id>/notes/`.
+
+An AI assistant can read and write the notes and open pages through MCP.
 
 ## Macros
 
-Every folder with a `macro.json` in the `macros` folder next to the program is a macro:
+A macro is a folder with a `macro.json` in `macros/` next to the program:
 
 ```json
 {"name": "Code Vein farm", "cmd": ".venv/bin/python -u farm.py", "limit_min": 0, "after": "standby"}
 ```
 
-Only `cmd` is required. After adding one, choose ⋯ → Reload macro list. When a macro ends, however it ends,
-every button is released. On Windows, macros run through `cmd /C`.
+Only `cmd` is required. Run it from the bar, or:
 
-Macros talk to the viewer through the [command port](docs/reference/command-port.md). In Python, use
-[`python/psconnector.py`](python/psconnector.py), which needs nothing outside the standard library:
+```bash
+psconnector-view --run "Code Vein farm" --for 180 --after standby --at 01:00
+```
+
+Macros control the viewer through the [command port](docs/reference/command-port.md) (127.0.0.1:8650).
+[`python/psconnector.py`](python/psconnector.py) wraps it:
 
 ```python
 from psconnector import PS
@@ -92,50 +84,42 @@ from psconnector import PS
 ps = PS()
 ps.tap('cross')
 ps.stick('left', 0, -1); ps.sleep(0.5); ps.stick('left', 0, 0)
-lines = ps.ocr(rel=(0.38, 0.63, 0.62, 0.75))   # text on screen (macOS)
-if ps.should_stop(): ...                         # the time limit is reached
+lines = ps.ocr(rel=(0.38, 0.63, 0.62, 0.75))  # macOS only
+if ps.should_stop(): ...                        # time limit reached
 ```
 
-[macros/README.md](macros/README.md) describes every field, and [macros/menu-walk](macros/menu-walk) is a
-complete example. A macro can also be started from the command line:
+See [macros/README.md](macros/README.md) for all fields and [macros/menu-walk](macros/menu-walk) for an
+example.
 
-```bash
-psconnector-view --run "Code Vein farm" --for 180 --after standby --at 01:00
-```
-
-## AI assistants
+## MCP
 
 ```bash
 claude mcp add psconnector -- /path/to/psconnector-mcp --allow-input
 ```
 
-Without `--allow-input` the assistant can only look. The tools are listed in
+Without `--allow-input`, controller input, running macros, rest mode and wake-up are refused. Tools:
 [docs/reference/mcp.md](docs/reference/mcp.md).
 
-## Building from source
+## Build
 
 ```bash
 cargo build --release
 ```
 
-This builds `psconnector-view` and `psconnector-mcp` in `target/release/`. Use release builds: video
-decoding is slow in debug builds. On macOS, `scripts/macos-app.sh` wraps the build in an app with an icon.
+Builds `psconnector-view` and `psconnector-mcp` into `target/release/`. Debug builds decode video too slowly
+to use. `scripts/macos-app.sh` makes a macOS app bundle.
 
-CI (`.github/workflows/ci.yml`) checks formatting, lints, builds and tests on macOS and Windows, and audits the
-dependencies. Pushing a tag `vX.Y.Z` on master builds a release (`.github/workflows/release.yml`); a tag with a
-suffix such as `v0.1.0-rc.1` makes a pre-release.
+Releases are built by `.github/workflows/release.yml` from `vX.Y.Z` tags on master; `vX.Y.Z-rc.N` and
+similar make pre-releases.
 
-More for developers:
+- [docs/reference/library.md](docs/reference/library.md): the `psconnector` library
+- [docs/reference/diagnostics.md](docs/reference/diagnostics.md): logs, measurements, test switches
+- [docs/](docs/README.md): architecture and contribution rules
 
-- [docs/reference/library.md](docs/reference/library.md): using the `psconnector` library
-- [docs/reference/diagnostics.md](docs/reference/diagnostics.md): logs, measurements and test switches
-- [docs/](docs/README.md): how the program is built and the rules for changing it
+## Platform notes
 
-## Platforms
-
-macOS and Windows. Two things are macOS-only for now: H.265 (and so HDR), and reading text on screen
-(`ocr`).
+H.265, HDR and OCR are macOS only for now.
 
 ## License
 
-MIT, except the patched `third_party/opus-decoder` and `third_party/egui-wgpu` (MIT OR Apache-2.0 each).
+MIT, except the patched `third_party/opus-decoder` and `third_party/egui-wgpu` (MIT OR Apache-2.0).

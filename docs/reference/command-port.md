@@ -1,10 +1,8 @@
 # Command port
 
-While psconnector-view is connected, it listens on `127.0.0.1:8650` (`--port` changes it). Macros, the MCP
-server and your own scripts use it. Send one JSON object per line; each gets one reply line that starts with
-`ok` or `err`. The Python module [`python/psconnector.py`](../../python/psconnector.py) wraps these commands.
-
-Inside a macro started from the bar, the port is in the `PSCONNECTOR_PORT` environment variable.
+psconnector-view listens on `127.0.0.1:8650` (`--port` to change). One JSON object per line; each gets one
+reply line starting with `ok` or `err`. [`python/psconnector.py`](../../python/psconnector.py) wraps it.
+Macros started from the bar get the port in `PSCONNECTOR_PORT`.
 
 ## Controller
 
@@ -58,7 +56,7 @@ An empty string only reports the current value.
 
 ## Guide panel
 
-These act on the game chosen in the guide panel.
+These act on the game selected in the guide panel.
 
 | Command | Reply |
 |---|---|
