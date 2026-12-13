@@ -34,6 +34,7 @@ const INSTRUCTIONS: &str = "Tools to see a PS5 Remote Play screen and control it
 - Sticks: which=left|right, x and y in -1.0..1.0 (up is negative). With duration, the stick is held that long and then centered.
 - Input is sent in order; psconnector-view encrypts and sends everything from one place. release_all releases everything at once.
 - Macros (the list in the psconnector-view bar) can be handled with macro_list / macro_run (with optional time limit, rest mode afterwards, start time) / macro_stop / macro_status.
+- Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_set_game / guide_set_place record what you recognised (the player's own choice wins); guide_open / guide_search show a page there; guide_note writes an answer into its Notes tab (Markdown headings, lists, links).
 - psconnector-view must be running (it owns the PS5 connection).";
 
 /// Connection to the psconnector-view command port (connects on first use, reconnects after errors)
@@ -186,6 +187,42 @@ struct RunArgs {
 struct StatusArgs {
     /// Number of macro output lines to include. Default 10
     lines: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuideOpenArgs {
+    /// A web address (http or https)
+    url: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuideSearchArgs {
+    /// Search words; the game's name is added when they do not have it
+    words: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuideNoteArgs {
+    /// Short title
+    title: String,
+    /// The note: plain text with Markdown headings (#), list items (-) and links ([text](https://...))
+    text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuideGameArgs {
+    /// The game's name
+    name: String,
+    /// How sure, 0.0 to 1.0. Default 1.0
+    confidence: Option<f32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuidePlaceArgs {
+    /// Where the player is: an area, a level, a boss, a quest
+    place: String,
+    /// How sure, 0.0 to 1.0. Default 1.0
+    confidence: Option<f32>,
 }
 
 /// Crops and downscales an RGB image (box average)
@@ -350,6 +387,50 @@ impl Psconnector {
     async fn quality(&self, Parameters(a): Parameters<QualityArgs>) -> Result<CallToolResult, McpError> {
         let s = tri!(self.call(Command::Quality(a.quality.filter(|q| !q.is_empty()))).await);
         ok_text(s)
+    }
+
+    #[tool(
+        description = "What the guide panel knows: the game and the place (value, source, confidence, age in seconds), the page shown, the game's recent pages, the number of notes and the games known."
+    )]
+    async fn guide_context(&self) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideContext).await))
+    }
+
+    #[tool(description = "Opens a web page (http or https) in the guide panel beside the stream.")]
+    async fn guide_open(&self, Parameters(a): Parameters<GuideOpenArgs>) -> Result<CallToolResult, McpError> {
+        tri!(self.call(Command::GuideOpen(a.url.clone())).await);
+        ok_text(format!("opened {}", a.url))
+    }
+
+    #[tool(
+        description = "Searches the guide panel's search site (Google unless the player changed it); the game's name is added to the words."
+    )]
+    async fn guide_search(&self, Parameters(a): Parameters<GuideSearchArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(format!("opened {}", tri!(self.call(Command::GuideSearch(a.words)).await)))
+    }
+
+    #[tool(
+        description = "Writes a note into the guide panel's Notes tab for the current game (an answer, a summary, steps). Shown as text, never as a page."
+    )]
+    async fn guide_note(&self, Parameters(a): Parameters<GuideNoteArgs>) -> Result<CallToolResult, McpError> {
+        tri!(self.call(Command::GuideNote { title: a.title, text: a.text }).await);
+        ok_text("note written")
+    }
+
+    #[tool(
+        description = "Records which game is being played, as you recognised it (e.g. from a screenshot). The player's own choice is kept over yours. A newly known game opens its last guide page."
+    )]
+    async fn guide_set_game(&self, Parameters(a): Parameters<GuideGameArgs>) -> Result<CallToolResult, McpError> {
+        let confidence = a.confidence.unwrap_or(1.0);
+        ok_text(tri!(self.call(Command::GuideSetGame { name: a.name, confidence }).await))
+    }
+
+    #[tool(
+        description = "Records where the player is in the game, as you recognised it. A place the player set recently is kept over yours."
+    )]
+    async fn guide_set_place(&self, Parameters(a): Parameters<GuidePlaceArgs>) -> Result<CallToolResult, McpError> {
+        let confidence = a.confidence.unwrap_or(1.0);
+        ok_text(tri!(self.call(Command::GuideSetPlace { place: a.place, confidence }).await))
     }
 
     #[tool(description = "Puts the PS5 into rest mode (this also ends the Remote Play connection).")]

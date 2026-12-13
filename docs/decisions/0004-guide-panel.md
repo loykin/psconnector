@@ -1,0 +1,172 @@
+# 0004. A guide panel that knows the game and the place, open to AI through the command port
+
+- Status: Accepted
+- Date: 2026-12-12
+
+## Context
+
+Players look up guides while playing, today in a browser beside the window or on a phone. The viewer could
+show the guide beside the stream, know roughly which game is played and where the player is in it, remember
+the last guide per game, and let an AI help: read the screen, say where the player is, and write an answer
+beside the stream.
+
+What shapes the design:
+
+- **It must work for any game, with no code per game.** Whatever is known about a game is data the player
+  (or an AI) builds up while playing, not something shipped.
+- **The console does not say which game is running.** The PS5's status reply (`net/ddp.rs`) has no
+  `running-app-name` or `running-app-titleid`, even while a game is running (checked on system version
+  14400005), and the stream carries no title. The game has to come from the player, the screen or an AI.
+- **Screens say where you are only now and then.** A place name shows on entering an area, a boss name on
+  its health bar, a quest in the menu; a fight or a cutscene shows no text. Knowing the place means
+  catching those moments and keeping the last one, with how old it is.
+- **The pieces exist.** The system web view (`platform/web_view.rs`: wry, WebKit on macOS, WebView2 on
+  Windows) can be a child of the main window (`build_as_child`, `set_bounds`); eframe's `Frame` gives the
+  window handle. Text recognition (Vision) is behind `ocr::read_text`; Vision also makes image feature prints
+  (`VNGenerateImageFeaturePrintRequest`) on the device, with no model to ship. AI clients already drive the
+  viewer through `psconnector-mcp`, which speaks the command port (`psconnector-protocol`, `Command`).
+- **An AI has no channel into the window yet**, and MCP is pull only: a client calls tools; the window
+  cannot call the AI.
+
+## Decision
+
+### The parts
+
+The guide is a module `guide/` in the app with five parts, each behind one interface, and one panel that
+shows them. The library (`psconnector`) does not change.
+
+| Part | Holds | Fed by |
+|---|---|---|
+| `guide::Profiles` | one file per game the player has named (`games/<id>.json` in the settings folder): its name and other names, the screen regions where its place text shows, feature prints, remembered guide pages | the player, the recognizers, AI tools |
+| `guide::Context` | what is known now: the game and the place, each a `Fact` (value, source, confidence, when); the last lines read from the screen; what the panel shows | every source below |
+| `guide::Recognizer` | a way to learn a `Fact` from the screen: `ScreenText` (OCR), `ScreenPrint` (feature prints), and the AI (through the port) | frames, on request |
+| `guide::Memory` | per game, the newest five guide pages read (address, title, how far down, when) | the guide view |
+| `guide::Notes` | per game, text written into the panel: by an AI (answers, summaries) or the player | the port, the panel |
+
+A `Fact` keeps its source (`Player`, `Preset`, `ScreenText`, `ScreenPrint`, `Ai`), so the panel shows why
+it believes it, and a newer fact from a stronger source wins: the player over an AI over the recognizers.
+
+### Which game, and where (generic)
+
+- **Game.** In order: the game the player picks in the panel or the picture preset chosen this session
+  (presets are named per game already, `video/presets.rs`); a game an AI sets through the port; a
+  suggestion from `ScreenPrint`, which compares a frame's feature print with the prints saved when the
+  player named a game (nearest, within a distance limit). A suggestion is offered, never applied without a
+  click.
+- **Place.** The place is the last place text seen, with its age. `ScreenText` reads the screen when asked
+  (a button, an AI tool) and, for a game that has learned regions, also every few seconds in those regions
+  only. Regions are learned, not written: when the player picks a line read from the screen as the place
+  (or an AI sets a place and names the region it read), the region is saved in the game's profile. An AI
+  can also set the place directly, from what it sees in a screenshot.
+- **Scene** (menu, map, fight, dialogue) is not part of this decision; `ScreenPrint` can grow it later as
+  another `Fact`.
+
+### What is shown: the guide panel
+
+A third side panel (`Side::Guide`) beside the video, next to Picture and Settings:
+
+```text
+┌ Guide ─────────────────────────────── × ┐
+│ [Like a Dragon 8 ▾] preset  · Change    │  game: value and source
+│ Place: Hawaii, Aloha Beach · 2 min ago  │  place: last seen, age, source
+│        (screen text)       · Read now   │
+├─────────────────────────────────────────┤
+│  Guide │ Notes ● │ Recent               │  ● = new note from the AI
+├─────────────────────────────────────────┤
+│                                         │
+│   the guide page (system web view)      │
+│   or the notes (drawn by egui)          │
+│   or the recent pages of this game      │
+│                                         │
+├─────────────────────────────────────────┤
+│ [search words…            ] [Search]    │
+│ (lines read: chips to add or to set as  │
+│  the place)                             │
+│ [Read screen] [Send screen to AI]       │
+└─────────────────────────────────────────┘
+```
+
+- **Guide tab:** the page, in the system web view placed over the tab's area (moved with `set_bounds` when
+  the area changes), hidden when the panel is closed or the window is in full screen. A system without a
+  web view opens the address in the default browser. The view keeps its site data (cookies, consents, a
+  site's sign-in), unlike the PSN sign-in window, which keeps nothing.
+- **Notes tab:** notes drawn by egui as plain text with headings, lists and links (a small Markdown
+  subset). Notes never run scripts; a link opens in the Guide tab.
+- **Recent tab:** the game's remembered pages.
+- **Search:** the game's name, the place if the player keeps it, and the words or chips added, sent as an
+  address to the search site chosen in the settings (no search API, no key).
+- **When the game becomes known** (picked, preset, a suggestion accepted, set by an AI), the panel opens on
+  that game's last page at the place it was left; a game with nothing saved opens the search for its name.
+  A setting turns the opening off; full screen leaves the panel closed.
+
+### Open to AI: the command port and MCP
+
+New commands on the command port (`psconnector-protocol`), each with an MCP tool in `psconnector-mcp`, so an
+AI client sees the same context the panel shows and can add to it:
+
+| Tool | Does |
+|---|---|
+| `guide_context` | the game and the place (value, source, age), the last lines read, the open page, the notes' count, pending requests |
+| `guide_read_screen` | runs `ScreenText` now (a region optional) and returns the lines |
+| `guide_set_game` / `guide_set_place` | records what the AI recognised, as source `Ai` (a place may name the region it was read from, which the game's profile learns) |
+| `guide_open` / `guide_search` | opens an address or a search in the Guide tab |
+| `guide_note` | writes a note (title, Markdown text, optional reply to a request) into the Notes tab |
+| `guide_requests` | what the player sent to the AI: a question and, with "Send screen to AI", the frame as an image; each taken once |
+
+The existing `screenshot` tool stays the way an AI looks at the screen whenever it wants. "Send screen to
+AI" in the panel queues a request with the frame and an optional question; because MCP is pull only, an AI
+client answers it the next time it calls `guide_requests` (the player asks it to, or a client loop does),
+and its `guide_note` shows up in the Notes tab with a mark. A direct AI connection (the window calling a
+model with the player's key) is a later decision of its own: it changes who pays and what leaves the Mac.
+
+### Rules
+
+- **Nothing leaves the Mac until the player asks.** A search or a page load happens on a click; the one
+  load the panel makes by itself is a named game's last page. The screen is read on request, or every few
+  seconds only inside a game's learned regions, and the text stays in the window. A frame goes to an AI
+  only through the port, which only local clients reach (127.0.0.1), and only when that client asks for it
+  or the player sends it.
+- **The game keeps the input.** The pad never goes to the page (our drivers read it, not key events). The
+  keyboard goes to the page or the search box only while it has focus; a click on the video gives it back.
+- **The stream does not pay for the panel.** The web view draws in its own layer and periodic reading is
+  limited to small regions. With the panel open, the window's frame and latency logs (`window: … frames
+  shown`, `decoded to drawn`) must stay as they are with it closed, checked on a real session.
+- **No game is special in code.** Anything per game is in its profile.
+
+### Order of work
+
+1. Profiles, `Context` with the player's pick and presets, the panel with the Guide, Recent and Notes tabs,
+   search, `Memory`, and the port: `guide_context`, `guide_open`, `guide_search`, `guide_note`,
+   `guide_set_game`, `guide_set_place`.
+2. `ScreenText`: reading on request, chips, learned regions, periodic reading in them; `guide_read_screen`;
+   "Send screen to AI" and `guide_requests`.
+3. `ScreenPrint`: game suggestions from feature prints (macOS).
+
+## Alternatives
+
+- **Open guides in the default browser only.** Simplest, works everywhere, but the player arranges the
+  windows and loses the guide in full screen. Kept as the fallback where there is no web view.
+- **Draw pages in egui** (a Rust HTML renderer). Guide sites need a full browser. Not viable.
+- **A separate web window** (like the sign-in window). Easier focus, but its own event loop and process, and
+  it does not follow the stream's window or full screen.
+- **Ask the console or PSN for the game.** The console's reply does not carry it. PSN presence does, but
+  the viewer would keep and refresh the player's account token: a security decision of its own, later.
+- **Code or a trained model per game.** Recognises more, but must be written or shipped for every game.
+  Profiles learned while playing cover any game, and an AI can do the hard cases through the port.
+- **AI only, no local recognizers.** Most capable, but costs tokens on every look and needs a client
+  running. Local text and prints are free and keep working without one; the AI is added, not required.
+- **Push to the AI** (the window calls the model). Not possible over MCP, which is pull only; needs a direct
+  connection with a key, left for its own decision.
+- **Notes in the web view as HTML.** One view for everything, but AI text would become a page that can run
+  scripts. Drawing notes in egui keeps them inert.
+
+## Consequences
+
+- New: `guide/` (profiles, context, recognizers, memory, notes), `ui/viewer/guide_panel.rs`, a child web
+  view in `platform/` beside the sign-in window, commands in `psconnector-protocol`, tools in
+  `psconnector-mcp`.
+- The window gains a native view egui does not draw: the panel reserves the space, the view follows it.
+- Feature prints are macOS only at first (Vision); text reading is where `ocr::read_text` is (macOS today).
+  Elsewhere the game comes from the player, the presets and an AI.
+- Per game, this Mac keeps the game's name, regions, prints, pages read and notes, in the settings folder;
+  the search words are not kept. The player can forget a page, the notes or a whole game.

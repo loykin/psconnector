@@ -25,6 +25,9 @@ pub(super) use web_login::run as run_web_login;
 
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 
+pub(crate) use super::web_view::GuideView;
+pub(super) const GUIDE_VIEW: bool = true;
+
 pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
     Some(home.join(".Trash")).filter(|p| p.is_dir())
 }

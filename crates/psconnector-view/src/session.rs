@@ -56,6 +56,8 @@ pub(crate) struct Shared {
     /// Picture adjustment for the window, and a counter bumped on every change
     pub(crate) picture: Mutex<picture::Picture>,
     pub(crate) picture_version: std::sync::atomic::AtomicU64,
+    /// The guide panel's game, place, pages and notes, also read and changed through the command port
+    pub(crate) guide: Mutex<crate::guide::Guide>,
 }
 
 impl Shared {
@@ -284,6 +286,10 @@ pub(crate) fn start_session(
         serve_task: Mutex::new(None),
         picture: Mutex::new(picture::Picture::default()),
         picture_version: std::sync::atomic::AtomicU64::new(1),
+        guide: Mutex::new(crate::guide::Guide::new(
+            crate::guide::Profiles::load(),
+            crate::platform::guide_view::AVAILABLE,
+        )),
     });
     shared.attach_audio(&client);
     shared.attach_pad(&client);

@@ -5,6 +5,7 @@
 //!   the common combinations in Quick setup on top.
 //! - Display: how this computer scales the picture to the window.
 //! - Controller: the connected pad's own settings.
+//! - Guide: the guide panel's search site and whether a known game opens its page (ADR 0004).
 //!
 //! What a section offers follows the stream's plan (`Stream::plan`). The picture adjustment is not here: it
 //! is a tool used while watching (`ui/viewer/picture_panel.rs`).
@@ -34,16 +35,18 @@ pub(crate) enum Section {
     Stream,
     Display,
     Controller,
+    Guide,
 }
 
 impl Section {
-    const ALL: [Section; 3] = [Section::Stream, Section::Display, Section::Controller];
+    const ALL: [Section; 4] = [Section::Stream, Section::Display, Section::Controller, Section::Guide];
 
     fn label(self) -> &'static str {
         match self {
             Self::Stream => "Stream",
             Self::Display => "Display",
             Self::Controller => "Controller",
+            Self::Guide => "Guide",
         }
     }
 }
@@ -153,6 +156,7 @@ pub(crate) fn panel(
                     }
                 },
                 Section::Controller => controller(ui, &pad),
+                Section::Guide => guide(ui),
             });
         });
     });
@@ -206,6 +210,39 @@ fn controller(ui: &mut egui::Ui, pad: &Pad) {
             ui.label(theme::caption(ui, c.hint));
         }
     }
+}
+
+/// The guide panel: where searches go, and whether a game that becomes known opens its page.
+fn guide(ui: &mut egui::Ui) {
+    theme::section_label(ui, "When the game is known");
+    let mut open = crate::guide::open_on_game();
+    if ui.checkbox(&mut open, "Open its last guide page").changed() {
+        crate::guide::set_open_on_game(open);
+    }
+    ui.label(theme::caption(
+        ui,
+        "A game with no page yet opens a search for it. Nothing else is loaded until you search or click.",
+    ));
+    ui.add_space(12.0);
+    theme::section_label(ui, "Search site");
+    let id = ui.scope_id().with("guide_search_site");
+    let mut site = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(crate::guide::search_site);
+    let r = ui.add(theme::field(&mut site, theme::size::CONTROL).desired_width(f32::INFINITY));
+    if r.lost_focus() {
+        if crate::guide::web_address(&site).is_some() {
+            crate::guide::set_search_site(&site);
+        }
+        ui.data_mut(|d| d.remove::<String>(id));
+    } else if r.changed() || r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, site));
+    }
+    ui.label(theme::caption(
+        ui,
+        format!(
+            "The search words are added to the end of this address. Default: {}",
+            crate::guide::DEFAULT_SEARCH_SITE
+        ),
+    ));
 }
 
 /// Quick setup and the stream. Returns a new stream when one was picked.

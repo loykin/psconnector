@@ -325,6 +325,31 @@ pub fn side_panel(
     description: Option<&str>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
+    side_panel_with(ui, id, width, title, description, true, body)
+}
+
+/// A [`side_panel`] whose body fills the panel's height without scrolling, for a panel that lays out its
+/// own areas (the guide: a web page over one of them).
+pub fn side_panel_fixed(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    title: &str,
+    description: Option<&str>,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    side_panel_with(ui, id, width, title, description, false, body)
+}
+
+fn side_panel_with(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    title: &str,
+    description: Option<&str>,
+    scroll: bool,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
     let t = tokens(ui);
     let pad = size::PANEL_PAD;
     let gutter = (size::SCROLL_BAR + size::SCROLL_GAP) as i8;
@@ -348,10 +373,15 @@ pub fn side_panel(
             }
         });
         ui.add_space(8.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // the gutter is kept whether or not the bar shows, so the right edge never moves
-            egui::Frame::new().inner_margin(Margin { right: gutter, ..Margin::ZERO }).show(ui, body);
-        });
+        // the gutter is kept whether or not the bar shows, so the right edge never moves
+        let inner = egui::Frame::new().inner_margin(Margin { right: gutter, ..Margin::ZERO });
+        if scroll {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                inner.show(ui, body);
+            });
+        } else {
+            inner.show(ui, body);
+        }
     });
     closed
 }

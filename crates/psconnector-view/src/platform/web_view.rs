@@ -73,3 +73,122 @@ pub(super) fn run<G>(prepare: fn() -> G, ready: fn(&wry::WebView)) -> ! {
         }
     })
 }
+
+/// The guide panel's page: a system web view inside the main window (`build_as_child`), placed over the
+/// panel's area by the window. It keeps its site data (cookies, a site's consent or sign-in) in the system's
+/// default store, unlike the sign-in window.
+pub(crate) struct GuideView {
+    view: wry::WebView,
+    events: std::sync::mpsc::Sender<super::guide_view::Event>,
+    bounds: Option<[f32; 4]>,
+    visible: bool,
+    /// Scroll there once this address has loaded
+    scroll_to: Option<(String, f32)>,
+}
+
+/// Reports how far down the page is read, 0..1.
+const SCROLL_FRACTION: &str = "(() => { const h = document.documentElement.scrollHeight - window.innerHeight; \
+    return h > 0 ? window.scrollY / h : 0; })()";
+
+impl GuideView {
+    pub(crate) fn new(
+        parent: &impl wry::raw_window_handle::HasWindowHandle,
+        events: std::sync::mpsc::Sender<super::guide_view::Event>,
+    ) -> Option<Self> {
+        use super::guide_view::Event;
+        let (loaded, titled, opened) = (events.clone(), events.clone(), events.clone());
+        let view = wry::WebViewBuilder::new()
+            .with_visible(false)
+            .with_on_page_load_handler(move |event, url| {
+                let _ = loaded.send(match event {
+                    wry::PageLoadEvent::Started => Event::Started(url),
+                    wry::PageLoadEvent::Finished => Event::Loaded(url),
+                });
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = titled.send(Event::Title(title));
+            })
+            // a link meant for a new window opens in this view instead
+            .with_new_window_req_handler(move |url, _| {
+                let _ = opened.send(Event::Open(url));
+                wry::NewWindowResponse::Deny
+            })
+            .build_as_child(parent);
+        match view {
+            Ok(view) => Some(Self { view, events, bounds: None, visible: false, scroll_to: None }),
+            Err(e) => {
+                log::warn!("guide: no web view ({e}); pages open in the default browser");
+                None
+            }
+        }
+    }
+
+    /// Loads a page; `scroll` (0..1) is where to go once it has loaded.
+    pub(crate) fn load(&mut self, url: &str, scroll: f32) {
+        self.remember_scroll();
+        self.scroll_to = (scroll > 0.0).then(|| (url.to_string(), scroll));
+        if let Err(e) = self.view.load_url(url) {
+            log::warn!("guide: cannot load {url}: {e}");
+        }
+    }
+
+    /// A page finished loading: scroll it to where it was left, if it is the one asked for.
+    pub(crate) fn loaded(&mut self, url: &str) {
+        if let Some((want, f)) = self.scroll_to.take() {
+            if want == url {
+                let js =
+                    format!("window.scrollTo(0, {f} * (document.documentElement.scrollHeight - window.innerHeight))");
+                let _ = self.view.evaluate_script(&js);
+            } else {
+                self.scroll_to = Some((want, f));
+            }
+        }
+    }
+
+    /// Places the view over `[x, y, width, height]` in the window's points.
+    pub(crate) fn place(&mut self, rect: [f32; 4]) {
+        if self.bounds == Some(rect) {
+            return;
+        }
+        self.bounds = Some(rect);
+        let [x, y, w, h] = rect;
+        let _ = self.view.set_bounds(wry::Rect {
+            position: wry::dpi::LogicalPosition::new(f64::from(x), f64::from(y)).into(),
+            size: wry::dpi::LogicalSize::new(f64::from(w.max(1.0)), f64::from(h.max(1.0))).into(),
+        });
+    }
+
+    pub(crate) fn show(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
+        if !visible {
+            self.remember_scroll();
+            // the keyboard goes back to the window with the page
+            let _ = self.view.focus_parent();
+        }
+        self.visible = visible;
+        let _ = self.view.set_visible(visible);
+    }
+
+    /// Gives the keyboard back to the window (a click on the video).
+    pub(crate) fn release_keyboard(&self) {
+        if self.visible {
+            let _ = self.view.focus_parent();
+        }
+    }
+
+    /// Asks the page how far down it is read; the answer comes as an event.
+    fn remember_scroll(&self) {
+        let Ok(url) = self.view.url() else { return };
+        if url.is_empty() || url == "about:blank" {
+            return;
+        }
+        let events = self.events.clone();
+        let _ = self.view.evaluate_script_with_callback(SCROLL_FRACTION, move |v| {
+            if let Ok(f) = v.trim().parse::<f32>() {
+                let _ = events.send(super::guide_view::Event::Scroll(url.clone(), f.clamp(0.0, 1.0)));
+            }
+        });
+    }
+}

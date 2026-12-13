@@ -128,6 +128,7 @@ Code: `psconnector-view/src/ui`. Rules: [UI playbook](../playbooks/ui.md).
 | Screens | the start screen until connected, then the viewer (`app.rs` switches) | `setup.rs`, `viewer/` |
 | Settings | one panel for choices kept between runs, the same on both screens; sections by purpose (Stream, Display, Controller); it offers what `video::plan` says a stream uses | `settings.rs` |
 | Picture | the live adjustment panel beside the video | `viewer/picture_panel.rs` |
+| Guide | the guide panel beside the video: game and place, a page in the system web view, notes, recent pages ([ADR 0004](../decisions/0004-guide-panel.md)) | `viewer/guide_panel.rs` |
 | Look | tokens and components from `design/tokens.json` | `theme.rs` |
 
 ## Console protocol
@@ -163,6 +164,8 @@ app never touches the protocol below it.
 | Files | trash, private files (keys) (`platform::files`) | macOS Trash, Unix permissions; plain delete elsewhere |
 | Desktop | open a URL, UI font (`platform::desktop`) | per OS |
 | Command port | commands from the MCP server and scripts (`psconnector-protocol`) | `commands.rs` in the app |
+| Guide | what is known about the game and the place, per-game profiles (`games/<id>.json` in the settings folder: names, the newest 5 pages read, notes), searches (`guide/`, [ADR 0004](../decisions/0004-guide-panel.md)) | `Profiles`, `Context` (`Fact`s from the player, a preset or an AI), `Memory`, `Notes` |
+| Guide page | a system web view inside the main window, placed over the Guide tab (`platform::guide_view`) | WKWebView (macOS), WebView2 (Windows); elsewhere pages open in the default browser |
 
 ## Platform code
 
@@ -171,13 +174,14 @@ Rules: [platform playbook](../playbooks/platform.md).
 ```text
 psconnector-view/src/platform/
   mod.rs        the OS-facing interface (process, files, desktop, hid, display, video_surface, gpu_upscale,
-                text, web_login) and the one place that picks an implementation
+                text, web_login, guide_view) and the one place that picks an implementation
   macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, metalfx.rs, vision.rs, web_login.rs
   windows/      shell, signals, font, browser, sign-in window
   other.rs      other systems (Linux and other Unixes)
   unix.rs       shared by macOS and other Unixes: signals, sh, stopping a macro
   fallback.rs   what a system without a feature answers ("not available"), shared
-  web_view.rs   the sign-in window (tao + wry) for systems with a web view
+  web_view.rs   the sign-in window (tao + wry) and the guide page (a wry child view) for systems with a
+                web view
 
 psconnector/src/platform.rs   file permissions
 psconnector/src/video/hw/

@@ -44,6 +44,14 @@ impl Viewer {
                             for preset in &presets {
                                 if ui.selectable_label(preset.matches(&p, current_range), &preset.name).clicked() {
                                     p = preset.picture;
+                                    // presets are named per game: the guide takes the name as the game
+                                    if preset.name != presets::ORIGINAL {
+                                        self.shared.guide.lock().unwrap().set_game(
+                                            &preset.name,
+                                            crate::guide::Source::Preset,
+                                            1.0,
+                                        );
+                                    }
                                     if let Some(range) = preset.range {
                                         self.shared.set_video_range(range);
                                     }

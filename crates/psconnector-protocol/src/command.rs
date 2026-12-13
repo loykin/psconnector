@@ -171,6 +171,18 @@ pub enum Command {
     MacroStop,
     /// `{"macro_status":true,"lines":10}`: reply `ok {JSON}`
     MacroStatus { lines: usize },
+    /// `{"guide_context":true}`: reply `ok {JSON}`, what the guide panel knows (game, place, page, notes)
+    GuideContext,
+    /// `{"guide_open":"https://..."}`: opens a web address in the guide panel
+    GuideOpen(String),
+    /// `{"guide_search":"words"}`: searches the guide's search site (the game's name is added)
+    GuideSearch(String),
+    /// `{"guide_note":"title","text":"Markdown"}`: a note in the guide panel's Notes tab
+    GuideNote { title: String, text: String },
+    /// `{"guide_set_game":"name","confidence":0.8}`: the game, as recognised by an AI
+    GuideSetGame { name: String, confidence: f32 },
+    /// `{"guide_set_place":"text","confidence":0.8}`: where the player is, as recognised by an AI
+    GuideSetPlace { place: String, confidence: f32 },
 }
 
 /// A touchpad point from coordinates that may be off the pad or fractional.
@@ -330,6 +342,25 @@ impl Command {
         if has("macro_status") {
             return Ok(Self::MacroStatus { lines: m["lines"].as_u64().unwrap_or(10) as usize });
         }
+        let confidence = || m["confidence"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+        if has("guide_context") {
+            return Ok(Self::GuideContext);
+        }
+        if let Some(url) = string("guide_open") {
+            return Ok(Self::GuideOpen(url));
+        }
+        if let Some(words) = string("guide_search") {
+            return Ok(Self::GuideSearch(words));
+        }
+        if let Some(title) = string("guide_note") {
+            return Ok(Self::GuideNote { title, text: string("text").unwrap_or_default() });
+        }
+        if let Some(name) = string("guide_set_game") {
+            return Ok(Self::GuideSetGame { name, confidence: confidence() });
+        }
+        if let Some(place) = string("guide_set_place") {
+            return Ok(Self::GuideSetPlace { place, confidence: confidence() });
+        }
         bad("unknown command")
     }
 
@@ -392,6 +423,12 @@ impl Command {
             Self::ShouldStop => json!({"should_stop": true}),
             Self::MacroStop => json!({"macro_stop": true}),
             Self::MacroStatus { lines } => json!({"macro_status": true, "lines": lines}),
+            Self::GuideContext => json!({"guide_context": true}),
+            Self::GuideOpen(url) => json!({"guide_open": url}),
+            Self::GuideSearch(words) => json!({"guide_search": words}),
+            Self::GuideNote { title, text } => json!({"guide_note": title, "text": text}),
+            Self::GuideSetGame { name, confidence } => json!({"guide_set_game": name, "confidence": confidence}),
+            Self::GuideSetPlace { place, confidence } => json!({"guide_set_place": place, "confidence": confidence}),
         }
     }
 
@@ -458,6 +495,12 @@ mod tests {
             Command::ShouldStop,
             Command::MacroStop,
             Command::MacroStatus { lines: 25 },
+            Command::GuideContext,
+            Command::GuideOpen("https://guide.test/a".into()),
+            Command::GuideSearch("boss".into()),
+            Command::GuideNote { title: "Tip".into(), text: "- go left".into() },
+            Command::GuideSetGame { name: "Astro Bot".into(), confidence: 0.5 },
+            Command::GuideSetPlace { place: "Crash Site".into(), confidence: 1.0 },
         ];
         for c in all {
             assert_eq!(Command::parse_line(&c.to_line()).as_ref(), Ok(&c), "{}", c.to_json());
@@ -482,6 +525,11 @@ mod tests {
         assert_eq!(parse(json!({"thumb": []})), Ok(Command::Thumb { region: None }));
         assert_eq!(parse(json!({"osd": 5})), Ok(Command::Osd("5".into())));
         assert_eq!(parse(json!({"macro_status": true})), Ok(Command::MacroStatus { lines: 10 }));
+        assert_eq!(
+            parse(json!({"guide_set_place": "Harbour", "confidence": 3})),
+            Ok(Command::GuideSetPlace { place: "Harbour".into(), confidence: 1.0 })
+        );
+        assert_eq!(parse(json!({"guide_note": ""})), Ok(Command::GuideNote { title: "".into(), text: "".into() }));
         assert_eq!(
             parse(json!({"input_bench": {}})),
             Ok(Command::InputBench(InputBench { seconds: 12.0, interval_ms: 10, burst: 4, amplitude: 0.01 }))

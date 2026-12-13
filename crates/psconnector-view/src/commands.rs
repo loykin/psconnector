@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
+use crate::guide::{Offer, Source};
 use crate::macros::record::{self, Event};
 use crate::ocr;
 use crate::quality::Quality;
@@ -56,6 +57,7 @@ fn image(width: usize, height: usize, rgb: &[u8]) -> Result<Reply> {
 
 pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
     let command = Command::parse_line(line)?;
+    let command_changes_guide = matches!(command, Command::GuideOpen(_) | Command::GuideNote { .. });
     let c = &sh.client();
     let frame = || c.frame().ok_or_else(|| anyhow!("no frame yet"));
     match command {
@@ -248,6 +250,11 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
                 PictureChange::Preset(name) => {
                     let preset = presets::all().into_iter().find(|p| p.name.eq_ignore_ascii_case(&name));
                     let p = preset.ok_or_else(|| anyhow!("no picture preset named '{name}'"))?;
+                    // presets are named per game: the guide takes the name as the game
+                    if p.name != presets::ORIGINAL {
+                        sh.guide.lock().unwrap().set_game(&p.name, Source::Preset, 1.0);
+                        repaint(sh);
+                    }
                     Some((p.picture, p.range))
                 }
                 PictureChange::Report => None,
@@ -268,8 +275,47 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         Command::MacroStatus { lines } => {
             return text(format!("ok {}", sh.runner.lock().unwrap().status_json(lines)));
         }
+        Command::GuideContext => return text(format!("ok {}", sh.guide.lock().unwrap().context_json())),
+        Command::GuideOpen(url) => sh.guide.lock().unwrap().open_url(&url, 0.0).map_err(|e| anyhow!(e))?,
+        Command::GuideSearch(words) => {
+            let url = sh.guide.lock().unwrap().search(&words).map_err(|e| anyhow!(e))?;
+            repaint(sh);
+            return text(format!("ok {url}"));
+        }
+        Command::GuideNote { title, text: body } => {
+            sh.guide.lock().unwrap().add_note(&title, &body, Source::Ai).map_err(|e| anyhow!(e))?
+        }
+        Command::GuideSetGame { name, confidence } => {
+            let r = sh.guide.lock().unwrap().set_game(&name, Source::Ai, confidence);
+            repaint(sh);
+            return text(offer_reply(r, "the game"));
+        }
+        Command::GuideSetPlace { place, confidence } => {
+            let r = sh.guide.lock().unwrap().set_place(&place, Source::Ai, confidence);
+            repaint(sh);
+            return text(offer_reply(r, "the place"));
+        }
+    }
+    if command_changes_guide {
+        repaint(sh);
     }
     text("ok")
+}
+
+/// Wakes the window, so a change to the guide shows now.
+fn repaint(sh: &Shared) {
+    if let Some(ctx) = sh.ctx.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// The reply to `guide_set_game` / `guide_set_place`: whether it was taken.
+fn offer_reply(r: Offer, what: &str) -> String {
+    match r {
+        Offer::Refused => format!("ok kept: the player set {what}"),
+        Offer::Same => "ok same".into(),
+        Offer::Changed => "ok set".into(),
+    }
 }
 
 /// Plays an old-style recording: a list of [`record::Event`]s (checkpoints are ignored).

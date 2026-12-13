@@ -5,8 +5,13 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+/// The settings folder (`~/.psconnector`), where the window also keeps per-game files (`games/`).
+pub fn dir() -> PathBuf {
+    std::env::home_dir().unwrap_or_default().join(".psconnector")
+}
+
 fn path() -> PathBuf {
-    std::env::home_dir().unwrap_or_default().join(".psconnector").join("settings.json")
+    dir().join("settings.json")
 }
 
 fn read() -> Value {

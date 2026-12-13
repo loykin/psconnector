@@ -12,6 +12,9 @@ pub(super) use super::fallback::{
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
+pub(crate) use super::web_view::GuideView;
+pub(super) const GUIDE_VIEW: bool = true;
+
 pub(super) async fn wait_for_quit_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }

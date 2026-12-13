@@ -9,7 +9,8 @@
   video decoding, `psconnector/src/video/hw/`. `cfg(target_os)`, `cfg(unix)`, `cfg(windows)` and `cfg!(...)`
   appear nowhere else (tests excepted); `scripts/check-platform.sh` fails the build otherwise.
 - **Do** expose a feature as a module of `platform/mod.rs` (`process`, `files`, `desktop`, `hid`,
-  `display`, `video_surface`, `gpu_upscale`, `text`, `web_login`) that the rest of the app calls; each
+  `display`, `video_surface`, `gpu_upscale`, `text`, `web_login`, `guide_view`) that the rest of the app
+  calls; each
   system's module (`macos/`, `windows/`, `other.rs`) implements the same items.
 - **Do** answer "not available" where a system has no way (`fallback.rs`), so callers ask instead of
   checking which system they are on. An optional capability says that it cannot (`presentedTime` where the

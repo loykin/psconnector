@@ -11,9 +11,10 @@ Every control has one home, chosen by **how often it is used and whether its eff
 | Home | Holds | Code |
 |---|---|---|
 | Bar, left | what is used while playing: the stream's state (pad, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
-| Bar, right | the tools, in this order: Picture, sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
+| Bar, right | the tools, in this order: Picture, Guide, sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
 | Picture panel | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; this session only | `ui/viewer/picture_panel.rs` |
-| Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller | `ui/settings.rs` |
+| Guide panel | the game guide used while playing: game and place, the Guide / Notes / Recent tabs, search ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
+| Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide | `ui/settings.rs` |
 | ⋯ menu | actions on the session, not settings: full screen, reload macros, disconnect, rest mode | `ui/viewer/bar.rs` |
 | Start screen | finding, pairing and connecting; Settings at the top right, the same panel as in the viewer | `ui/setup.rs` |
 
@@ -24,8 +25,23 @@ Every control has one home, chosen by **how often it is used and whether its eff
   and a tool used while watching) get two homes.
 - **Do** keep the Settings panel identical on the start screen and in the viewer (one function,
   `settings::panel`). What only makes sense while streaming says so instead of disappearing.
-- **Do** open side panels beside the video, never over it: both Picture and Settings change what the video
-  looks like. One side panel is open at a time.
+- **Do** open side panels beside the video, never over it: Picture and Settings change what the video
+  looks like, and the guide is read while watching it. One side panel is open at a time.
+
+## The guide panel
+
+- **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
+  not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
+  or the window goes full screen.
+- **Don't** let the page take the game's input: the keyboard goes to the page or the search box only while it
+  has focus, and a click on the video gives it back. Pads are read by our drivers, never as key events.
+- **Don't** load anything the player did not ask for, except a named game's last page (or a search for it),
+  which a setting turns off. A page asked for opens the panel only when no other side panel is open.
+- **Do** draw notes with egui from their Markdown subset (`guide::notes`); only http and https addresses
+  become links, and they open in the Guide tab.
+- **Do** keep anything per game in its profile, never in code: a fact keeps its source, the player's
+  (directly or by picking a preset) wins over an AI's, and a place an AI reports replaces the player's
+  only after five minutes (`guide::context::PLACE_HOLD`).
 
 ## Settings that depend on each other
 

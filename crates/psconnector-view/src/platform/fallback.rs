@@ -49,3 +49,34 @@ impl NativeFrames {
         match *self {}
     }
 }
+
+/// No web view here: this type has no values, so `GuideView::new` always gives `None`.
+#[allow(dead_code)] // built only where there is no web view (`other.rs`)
+pub(crate) enum GuideView {}
+
+#[allow(dead_code)] // built only where there is no web view (`other.rs`)
+impl GuideView {
+    pub(crate) fn new<P>(_parent: &P, _events: std::sync::mpsc::Sender<super::guide_view::Event>) -> Option<Self> {
+        None
+    }
+
+    pub(crate) fn load(&mut self, _url: &str, _scroll: f32) {
+        match *self {}
+    }
+
+    pub(crate) fn loaded(&mut self, _url: &str) {
+        match *self {}
+    }
+
+    pub(crate) fn place(&mut self, _rect: [f32; 4]) {
+        match *self {}
+    }
+
+    pub(crate) fn show(&mut self, _visible: bool) {
+        match *self {}
+    }
+
+    pub(crate) fn release_keyboard(&self) {
+        match *self {}
+    }
+}

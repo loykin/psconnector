@@ -11,6 +11,9 @@ pub(super) use super::fallback::{
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
+pub(crate) use super::fallback::GuideView;
+pub(super) const GUIDE_VIEW: bool = false;
+
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
 
 pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {

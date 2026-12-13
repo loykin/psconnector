@@ -12,7 +12,7 @@ mod macos;
 mod other;
 #[cfg(unix)]
 mod unix;
-// the sign-in window, for the systems with a web view
+// the sign-in window and the guide view, for the systems with a web view
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod web_view;
 #[cfg(target_os = "windows")]
@@ -159,6 +159,31 @@ pub(crate) mod text {
     pub(crate) fn read_text(png: &[u8]) -> Result<Vec<String>, String> {
         super::imp::read_text(png)
     }
+}
+
+/// The guide panel's page: a system web view inside the main window (ADR 0004).
+pub(crate) mod guide_view {
+    /// What the view reports; the panel reads these each frame.
+    #[derive(Debug)]
+    #[allow(dead_code)] // made only by the systems with a web view
+    pub(crate) enum Event {
+        /// A page started loading (its address)
+        Started(String),
+        /// A page finished loading (its address)
+        Loaded(String),
+        /// The page's title
+        Title(String),
+        /// How far down a page was read when it was left (address, 0..1)
+        Scroll(String, f32),
+        /// A link asked for a new window: opened in the view instead
+        Open(String),
+    }
+
+    /// `new` gives None where the system has no web view; pages then open in the default browser.
+    pub(crate) use super::imp::GuideView;
+
+    /// Whether this system has a web view for the guide.
+    pub(crate) const AVAILABLE: bool = super::imp::GUIDE_VIEW;
 }
 
 /// The in-app PSN sign-in window.

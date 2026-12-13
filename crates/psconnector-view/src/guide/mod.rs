@@ -1,0 +1,295 @@
+//! The guide beside the stream (ADR 0004): which game is played and where, the guide pages read per game,
+//! and notes. Shared by the panel (`ui/viewer/guide_panel.rs`) and the command port, which lets AI clients
+//! read and add to it. Works for any game: everything per game is data in its profile.
+
+pub(crate) mod context;
+pub(crate) mod memory;
+pub(crate) mod notes;
+pub(crate) mod profiles;
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use psconnector_protocol::settings;
+use serde_json::{Value, json};
+
+pub(crate) use context::{Context, Fact, Offer, Source};
+pub(crate) use notes::{Note, web_address};
+pub(crate) use profiles::Profiles;
+
+/// Where searches go unless the settings say otherwise: the words are added to the end.
+pub(crate) const DEFAULT_SEARCH_SITE: &str = "https://www.google.com/search?q=";
+const SEARCH_SITE_KEY: &str = "guide_search_site";
+const OPEN_ON_GAME_KEY: &str = "guide_open_on_game";
+
+/// The search site from the settings.
+pub(crate) fn search_site() -> String {
+    settings::get(SEARCH_SITE_KEY)
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| web_address(s).is_some())
+        .unwrap_or_else(|| DEFAULT_SEARCH_SITE.into())
+}
+
+pub(crate) fn set_search_site(site: &str) {
+    settings::set(SEARCH_SITE_KEY, site.trim().into());
+}
+
+/// Whether a game becoming known opens its last page (or a search for it).
+pub(crate) fn open_on_game() -> bool {
+    settings::get(OPEN_ON_GAME_KEY).and_then(|v| v.as_bool()) != Some(false)
+}
+
+pub(crate) fn set_open_on_game(on: bool) {
+    settings::set(OPEN_ON_GAME_KEY, on.into());
+}
+
+/// Unix seconds now.
+pub(crate) fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// `site` followed by the words, percent-encoded.
+pub(crate) fn search_address(site: &str, words: &str) -> String {
+    let mut out = site.to_string();
+    for (i, word) in words.split_whitespace().enumerate() {
+        if i > 0 {
+            out.push('+');
+        }
+        for b in word.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+    }
+    out
+}
+
+/// A page the panel is asked to show.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Open {
+    pub(crate) url: String,
+    /// Scroll to this far down (0..1) once loaded: a remembered page
+    pub(crate) scroll: f32,
+    /// Show the panel if no other side panel is open (and not in full screen)
+    pub(crate) reveal: bool,
+}
+
+/// The guide's state, one per session (`Shared::guide`).
+pub(crate) struct Guide {
+    pub(crate) profiles: Profiles,
+    pub(crate) context: Context,
+    /// Notes written while no game is known; not kept after the session
+    pub(crate) loose_notes: Vec<Note>,
+    /// The page to open next (the last request wins)
+    pub(crate) open: Option<Open>,
+    /// The page the guide view shows: address and title
+    pub(crate) page: Option<(String, String)>,
+    /// A note arrived that the Notes tab has not shown yet
+    pub(crate) unread: bool,
+    /// Whether this computer has a web view for the Guide tab (else pages go to the default browser)
+    pub(crate) has_view: bool,
+}
+
+impl Guide {
+    pub(crate) fn new(profiles: Profiles, has_view: bool) -> Self {
+        Self {
+            profiles,
+            context: Context::default(),
+            loose_notes: Vec::new(),
+            open: None,
+            page: None,
+            unread: false,
+            has_view,
+        }
+    }
+
+    /// The current game's profile.
+    pub(crate) fn profile(&self) -> Option<&profiles::Profile> {
+        self.profiles.find(self.context.game_name()?)
+    }
+
+    fn profile_mut(&mut self) -> Option<&mut profiles::Profile> {
+        let name = self.context.game_name()?.to_string();
+        self.profiles.find_mut(&name)
+    }
+
+    fn save_profile(&self) {
+        if let Some(p) = self.profile() {
+            self.profiles.save(p);
+        }
+    }
+
+    /// Offers the game. A game that becomes known gets a profile and, unless turned off in the settings,
+    /// opens its last page or a search for its name.
+    pub(crate) fn set_game(&mut self, name: &str, source: Source, confidence: f32) -> Offer {
+        let name = name.trim();
+        // a known game is called by its first name, whichever name it was given by
+        let canonical = self.profiles.find(name).map(|p| p.name.clone()).unwrap_or_else(|| name.to_string());
+        let r = self.context.set_game(Fact::new(&canonical, source, confidence, Instant::now()));
+        if r == Offer::Changed {
+            self.profiles.named(&canonical);
+            if open_on_game() {
+                self.open_for_game(&search_site());
+            }
+        }
+        r
+    }
+
+    /// Opens the current game's last page where it was left, or a search for the game.
+    fn open_for_game(&mut self, site: &str) {
+        let Some(p) = self.profile() else { return };
+        let open = match p.memory.last() {
+            Some(page) => Open { url: page.url.clone(), scroll: page.scroll, reveal: true },
+            None => Open { url: search_address(site, &format!("{} guide", p.name)), scroll: 0.0, reveal: true },
+        };
+        // a page opened by itself needs the panel's web view; without one nothing opens unasked
+        if self.has_view {
+            self.open = Some(open);
+        }
+    }
+
+    pub(crate) fn set_place(&mut self, place: &str, source: Source, confidence: f32) -> Offer {
+        self.context.set_place(Fact::new(place, source, confidence, Instant::now()))
+    }
+
+    /// Asks the panel to show `url` (a web address only). Where there is no web view it opens in the
+    /// default browser.
+    pub(crate) fn open_url(&mut self, url: &str, scroll: f32) -> Result<(), String> {
+        let url = web_address(url).ok_or_else(|| format!("not a web address: {url}"))?.to_string();
+        if self.has_view {
+            self.open = Some(Open { url, scroll, reveal: true });
+            Ok(())
+        } else {
+            crate::platform::desktop::open_url(&url).map_err(|e| e.to_string())
+        }
+    }
+
+    /// The search for `words`, with the game's name in front unless the words already have it.
+    pub(crate) fn search(&mut self, words: &str) -> Result<String, String> {
+        let words = words.trim();
+        let query = match self.context.game_name() {
+            Some(game) if !words.to_lowercase().contains(&game.to_lowercase()) => format!("{game} {words}"),
+            _ => words.to_string(),
+        };
+        if query.trim().is_empty() {
+            return Err("nothing to search for".into());
+        }
+        let url = search_address(&search_site(), &query);
+        self.open_url(&url, 0.0)?;
+        Ok(url)
+    }
+
+    /// The guide view finished loading a page.
+    pub(crate) fn page_loaded(&mut self, url: &str, title: &str) {
+        self.page = Some((url.to_string(), title.to_string()));
+        // search results are not guide pages
+        if url.starts_with(&search_site()) {
+            return;
+        }
+        if let Some(p) = self.profile_mut() {
+            p.memory.visit(url, Some(title), now_secs());
+            self.save_profile();
+        }
+    }
+
+    pub(crate) fn page_title(&mut self, title: &str) {
+        let Some((url, t)) = &mut self.page else { return };
+        *t = title.to_string();
+        let url = url.clone();
+        if let Some(p) = self.profile_mut() {
+            p.memory.set_title(&url, title);
+            self.save_profile();
+        }
+    }
+
+    /// How far down a page was read, when the view leaves it.
+    pub(crate) fn page_scroll(&mut self, url: &str, scroll: f32) {
+        if let Some(p) = self.profile_mut() {
+            p.memory.set_scroll(url, scroll);
+            self.save_profile();
+        }
+    }
+
+    pub(crate) fn forget_page(&mut self, url: &str) {
+        if let Some(p) = self.profile_mut() {
+            p.memory.forget(url);
+            self.save_profile();
+        }
+    }
+
+    /// Forgets the current game: its profile, pages and notes.
+    pub(crate) fn forget_game(&mut self) {
+        if let Some(name) = self.context.game_name().map(str::to_string) {
+            self.profiles.forget(&name);
+            self.context = Context::default();
+        }
+    }
+
+    /// The current game's notes (or the session's, while no game is known).
+    pub(crate) fn notes(&self) -> &[Note] {
+        match self.profile() {
+            Some(p) => &p.notes,
+            None => &self.loose_notes,
+        }
+    }
+
+    pub(crate) fn add_note(&mut self, title: &str, text: &str, from: Source) -> Result<(), String> {
+        if text.trim().is_empty() && title.trim().is_empty() {
+            return Err("the note is empty".into());
+        }
+        let note = Note { title: title.trim().into(), text: text.trim_end().into(), from, when: now_secs() };
+        match self.profile_mut() {
+            Some(p) => p.notes.insert(0, note),
+            None => self.loose_notes.insert(0, note),
+        }
+        self.save_profile();
+        self.unread |= from == Source::Ai;
+        Ok(())
+    }
+
+    pub(crate) fn delete_note(&mut self, index: usize) {
+        let notes = match self.profile_mut() {
+            Some(p) => &mut p.notes,
+            None => &mut self.loose_notes,
+        };
+        if index < notes.len() {
+            notes.remove(index);
+        }
+        self.save_profile();
+    }
+
+    /// What `guide_context` reports: what the panel shows.
+    pub(crate) fn context_json(&self) -> Value {
+        let fact = |f: &Option<Fact>| match f {
+            Some(f) => json!({
+                "value": f.value, "source": f.source.name(), "confidence": f.confidence,
+                "age_s": f.age().as_secs(),
+            }),
+            None => Value::Null,
+        };
+        json!({
+            "game": fact(&self.context.game),
+            "place": fact(&self.context.place),
+            "page": self.page.as_ref().map(|(url, title)| json!({"url": url, "title": title})),
+            "recent": self.profile().map(|p| p.memory.to_json()).unwrap_or_else(|| json!([])),
+            "notes": self.notes().len(),
+            "games": self.profiles.games.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            "search_site": search_site(),
+            "web_view": self.has_view,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_addresses_are_encoded() {
+        assert_eq!(
+            search_address(DEFAULT_SEARCH_SITE, "Elden Ring  boss & map"),
+            "https://www.google.com/search?q=Elden+Ring+boss+%26+map"
+        );
+        assert_eq!(search_address("https://s.test/?q=", "용"), "https://s.test/?q=%EC%9A%A9");
+    }
+}

@@ -1,6 +1,7 @@
-//! The streaming window: video, the bar, and one side panel at a time (Picture or Settings).
+//! The streaming window: video, the bar, and one side panel at a time (Picture, Guide or Settings).
 
 pub(crate) mod bar;
+mod guide_panel;
 mod picture_panel;
 
 use std::sync::atomic::Ordering;
@@ -40,13 +41,16 @@ pub(crate) struct Viewer {
     pub(crate) rec_save: Option<RecSave>,
     /// When the mouse last moved or clicked (full screen hides a still pointer)
     pub(crate) pointer_moved: Instant,
+    /// The guide panel's tabs, fields and web view
+    pub(crate) guide: guide_panel::GuidePanel,
 }
 
-/// The side panel beside the video; one at a time, as both change what the video looks like.
+/// The side panel beside the video; one at a time, beside the video and never over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Side {
     None,
     Picture,
+    Guide,
     Settings,
 }
 
@@ -127,10 +131,11 @@ impl Viewer {
             drawn_seq: 0,
             rec_save: None,
             pointer_moved: Instant::now(),
+            guide: Default::default(),
         }
     }
 
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let quit = QUIT.load(Ordering::SeqCst);
         let typing = ctx.egui_wants_keyboard_input();
@@ -173,11 +178,14 @@ impl Viewer {
             let bar = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::symmetric(8, 6));
             egui::Panel::top("bar").frame(bar).show(ui, |ui| self.bar(ui));
         }
+        self.guide_reveal(fullscreen);
         match self.side {
             Side::None => {}
             Side::Picture => self.picture_panel(ui),
+            Side::Guide => self.guide_panel(ui, frame),
             Side::Settings => self.settings_panel(ui),
         }
+        self.guide_follow(fullscreen);
 
         let latest = self.shared.client().frame();
         let version = self.shared.picture_version.load(Ordering::SeqCst);
@@ -275,8 +283,13 @@ impl Viewer {
         }
         // draw into the remaining area at 16:9; a double click goes in or out of full screen
         let area = ui.available_rect_before_wrap();
-        if ui.interact(area, ui.scope_id().with("video"), egui::Sense::click()).double_clicked() {
+        let video = ui.interact(area, ui.scope_id().with("video"), egui::Sense::click());
+        if video.double_clicked() {
             set_fullscreen(&ctx, !fullscreen);
+        }
+        if video.clicked() {
+            // the keyboard goes back to the game from the guide's page
+            self.guide_release_keyboard();
         }
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, egui::Color32::BLACK);
