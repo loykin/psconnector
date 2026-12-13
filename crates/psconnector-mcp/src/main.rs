@@ -34,7 +34,7 @@ const INSTRUCTIONS: &str = "Tools to see a PS5 Remote Play screen and control it
 - Sticks: which=left|right, x and y in -1.0..1.0 (up is negative). With duration, the stick is held that long and then centered.
 - Input is sent in order; psconnector-view encrypts and sends everything from one place. release_all releases everything at once.
 - Macros (the list in the psconnector-view bar) can be handled with macro_list / macro_run (with optional time limit, rest mode afterwards, start time) / macro_stop / macro_status.
-- Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_set_game / guide_set_place record what you recognised (the player's own choice wins); guide_open / guide_search show a page there; guide_note writes an answer into its Notes tab (Markdown headings, lists, links).
+- Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_suggest_game suggests which game is played (the player confirms it; only the player chooses the game); guide_set_place records where the player is; guide_open / guide_search show a page there; guide_note writes an answer into its Notes tab (Markdown headings, lists, links).
 - psconnector-view must be running (it owns the PS5 connection).";
 
 /// Connection to the psconnector-view command port (connects on first use, reconnects after errors)
@@ -390,7 +390,7 @@ impl Psconnector {
     }
 
     #[tool(
-        description = "What the guide panel knows: the game and the place (value, source, confidence, age in seconds), the page shown, the game's recent pages, the number of notes and the games known."
+        description = "What the guide panel knows: the game the player chose and the place (value, source, confidence, age in seconds), a pending game suggestion, the page shown, the game's recent pages, the number of notes and the games known."
     )]
     async fn guide_context(&self) -> Result<CallToolResult, McpError> {
         ok_text(tri!(self.call(Command::GuideContext).await))
@@ -418,11 +418,11 @@ impl Psconnector {
     }
 
     #[tool(
-        description = "Records which game is being played, as you recognised it (e.g. from a screenshot). The player's own choice is kept over yours. A newly known game opens its last guide page."
+        description = "Suggests which game is being played, e.g. from a screenshot; the player confirms it in the guide panel. Shown only while the player has not chosen a game, and not again once dismissed."
     )]
-    async fn guide_set_game(&self, Parameters(a): Parameters<GuideGameArgs>) -> Result<CallToolResult, McpError> {
+    async fn guide_suggest_game(&self, Parameters(a): Parameters<GuideGameArgs>) -> Result<CallToolResult, McpError> {
         let confidence = a.confidence.unwrap_or(1.0);
-        ok_text(tri!(self.call(Command::GuideSetGame { name: a.name, confidence }).await))
+        ok_text(tri!(self.call(Command::GuideSuggestGame { name: a.name, confidence }).await))
     }
 
     #[tool(

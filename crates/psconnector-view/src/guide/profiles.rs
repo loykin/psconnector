@@ -1,5 +1,6 @@
-//! One file per game the player (or an AI) has named, `games/<id>.json` in the settings folder: its name and
-//! other names, the guide pages read ([`Memory`]) and the notes. Nothing about a game is in the code.
+//! One file per game the player has chosen, `games/<id>.json` in the settings folder: its name and other
+//! names, the guide pages read ([`Memory`]), the notes and when it was played. The game is the key that
+//! keeps one game's history apart from another's; nothing about a game is in the code.
 //! Keys this version does not know (later steps add screen regions and prints) are kept as they are.
 
 use std::path::{Path, PathBuf};
@@ -9,6 +10,17 @@ use serde_json::{Map, Value};
 use super::memory::Memory;
 use super::notes::Note;
 
+/// One time the game was chosen in a session, and for how long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Play {
+    /// Unix seconds
+    pub(crate) start: u64,
+    pub(crate) secs: u64,
+}
+
+/// Plays kept per game.
+const PLAYS_KEPT: usize = 200;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Profile {
     /// The file's name, from the name the game was first given
@@ -17,6 +29,8 @@ pub(crate) struct Profile {
     pub(crate) other_names: Vec<String>,
     pub(crate) memory: Memory,
     pub(crate) notes: Vec<Note>,
+    /// Oldest first
+    pub(crate) plays: Vec<Play>,
     /// What the file holds besides the above
     extra: Map<String, Value>,
 }
@@ -29,6 +43,7 @@ impl Profile {
             other_names: Vec::new(),
             memory: Memory::default(),
             notes: Vec::new(),
+            plays: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -39,12 +54,33 @@ impl Profile {
         self.name.eq_ignore_ascii_case(name) || self.other_names.iter().any(|n| n.eq_ignore_ascii_case(name))
     }
 
+    /// When it was last chosen (Unix seconds; 0 if never).
+    pub(crate) fn last_played(&self) -> u64 {
+        self.plays.last().map_or(0, |p| p.start)
+    }
+
+    /// A play that started now.
+    pub(crate) fn start_play(&mut self, now: u64) {
+        self.plays.push(Play { start: now, secs: 0 });
+        let over = self.plays.len().saturating_sub(PLAYS_KEPT);
+        self.plays.drain(..over);
+    }
+
+    /// The play that started at `start` lasted until `now`.
+    pub(crate) fn end_play(&mut self, start: u64, now: u64) {
+        if let Some(p) = self.plays.iter_mut().rev().find(|p| p.start == start) {
+            p.secs = now.saturating_sub(start);
+        }
+    }
+
     fn to_json(&self) -> Value {
         let mut m = self.extra.clone();
         m.insert("name".into(), self.name.clone().into());
         m.insert("other_names".into(), self.other_names.clone().into());
         m.insert("pages".into(), self.memory.to_json());
         m.insert("notes".into(), Value::Array(self.notes.iter().map(Note::to_json).collect()));
+        let plays = self.plays.iter().map(|p| serde_json::json!({"start": p.start, "secs": p.secs})).collect();
+        m.insert("plays".into(), Value::Array(plays));
         Value::Object(m)
     }
 
@@ -61,7 +97,19 @@ impl Profile {
             .remove("notes")
             .and_then(|n| n.as_array().map(|a| a.iter().filter_map(Note::from_json).collect()))
             .unwrap_or_default();
-        Some(Self { id: id.to_string(), name, other_names, memory, notes, extra: m })
+        let plays = m
+            .remove("plays")
+            .and_then(|n| {
+                n.as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            Some(Play { start: p["start"].as_u64()?, secs: p["secs"].as_u64().unwrap_or(0) })
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        Some(Self { id: id.to_string(), name, other_names, memory, notes, plays, extra: m })
     }
 }
 
@@ -109,6 +157,29 @@ impl Profiles {
             .collect();
         games.sort_by_key(|g| g.name.to_lowercase());
         Self { dir, games }
+    }
+
+    /// The games, played last first (never played ones last, by name).
+    pub(crate) fn recent(&self) -> Vec<&Profile> {
+        let mut games: Vec<&Profile> = self.games.iter().collect();
+        games.sort_by_key(|g| std::cmp::Reverse(g.last_played()));
+        games
+    }
+
+    /// Gives the game called `name` another name, unless another game already has it.
+    pub(crate) fn add_other_name(&mut self, name: &str, other: &str) -> Result<(), String> {
+        let other = other.trim();
+        if other.is_empty() {
+            return Err("the name is empty".into());
+        }
+        if let Some(g) = self.find(other) {
+            return if g.is_called(name) { Ok(()) } else { Err(format!("\"{other}\" is already {}", g.name)) };
+        }
+        let p = self.find_mut(name).ok_or_else(|| format!("no game called {name}"))?;
+        p.other_names.push(other.to_string());
+        let p = p.clone();
+        self.save(&p);
+        Ok(())
     }
 
     pub(crate) fn find(&self, name: &str) -> Option<&Profile> {
@@ -190,6 +261,8 @@ mod tests {
         p.memory.visit("https://guide.test/1", Some("World 1"), 100);
         p.memory.set_scroll("https://guide.test/1", 0.5);
         p.notes.push(Note { title: "Tip".into(), text: "- jump".into(), from: Source::Ai, when: 7 });
+        p.start_play(1000);
+        p.end_play(1000, 1600);
         ps.save(ps.find("astro bot").unwrap());
         // a key from a later version survives a save by this one
         let path = dir.join("astro-bot.json");
@@ -202,6 +275,7 @@ mod tests {
         assert_eq!(p.name, "Astro Bot");
         assert_eq!(p.memory.last().map(|p| (p.title.as_str(), p.scroll)), Some(("World 1", 0.5)));
         assert_eq!(p.notes.len(), 1);
+        assert_eq!(p.plays, vec![Play { start: 1000, secs: 600 }]);
         again.save(&p);
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(raw["regions"].is_array());

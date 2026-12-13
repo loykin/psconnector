@@ -35,6 +35,7 @@ pub(crate) struct GuidePanel {
     page_rect: Option<egui::Rect>,
     search: String,
     new_game: String,
+    other_name: String,
     place: String,
     note_title: String,
     note_text: String,
@@ -51,6 +52,7 @@ impl Default for GuidePanel {
             page_rect: None,
             search: String::new(),
             new_game: String::new(),
+            other_name: String::new(),
             place: String::new(),
             note_title: String::new(),
             note_text: String::new(),
@@ -134,62 +136,73 @@ impl Viewer {
 
     fn guide_body(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, g: &mut Guide) {
         let p = &mut self.guide;
-        // ---- the game
-        ui.horizontal(|ui| {
-            ui.label(theme::muted(ui, "Game"));
-            match &g.context.game {
-                Some(f) => {
+        // ---- the game: the player's choice, asked for up front while there is none
+        match g.context.game.clone() {
+            None => {
+                theme::section_label(ui, "Which game?");
+                if let Some(sug) = g.suggestion.clone() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Suggested: {}", sug.value));
+                        ui.label(theme::caption(ui, format!("· {}", sug.source.name())));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::ghost(ui, true, "Dismiss").clicked() {
+                                g.dismiss_suggestion();
+                            }
+                            if theme::primary(ui, true, "Use").clicked() {
+                                g.use_suggestion();
+                            }
+                        });
+                    });
+                }
+                if let Some(name) = game_picker(ui, g, &mut p.new_game) {
+                    g.set_game(&name, Source::Player, 1.0);
+                }
+                ui.label(theme::caption(ui, "Each game keeps its own pages, notes and play time."));
+            }
+            Some(f) => {
+                ui.horizontal(|ui| {
+                    ui.label(theme::muted(ui, "Game"));
                     ui.label(egui::RichText::new(&f.value).strong());
                     ui.label(theme::caption(ui, format!("· {}", f.source.name())));
-                }
-                None => {
-                    ui.label(theme::muted(ui, "not known"));
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let config = egui::containers::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                let button = egui::Button::new("Change").min_size(egui::vec2(0.0, theme::size::CONTROL));
-                egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| {
-                    ui.set_min_width(240.0);
-                    let mut picked = None;
-                    for name in g.profiles.games.iter().map(|p| p.name.clone()).collect::<Vec<_>>() {
-                        let current = g.context.game_name() == Some(name.as_str());
-                        if ui.selectable_label(current, &name).clicked() {
-                            picked = Some(name);
-                        }
-                    }
-                    if !g.profiles.games.is_empty() {
-                        ui.separator();
-                    }
-                    let r = ui.add(
-                        theme::field(&mut p.new_game, theme::size::CONTROL)
-                            .hint_text("Game name")
-                            .desired_width(f32::INFINITY),
-                    );
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.horizontal(|ui| {
-                        let name = p.new_game.trim().to_string();
-                        if (theme::primary(ui, !name.is_empty(), "Set").clicked() || enter) && !name.is_empty() {
-                            picked = Some(name);
-                        }
-                        let known = g.context.game.is_some();
-                        if theme::ghost(ui, known, &format!("{}  Forget this game", icon::TRASH))
-                            .on_hover_text("Its pages and notes are removed from this computer")
-                            .clicked()
-                        {
-                            g.forget_game();
-                            ui.close();
-                        }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let config = egui::containers::menu::MenuConfig::new()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                        let button = egui::Button::new("Change").min_size(egui::vec2(0.0, theme::size::CONTROL));
+                        egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| {
+                            ui.set_min_width(260.0);
+                            if let Some(name) = game_picker(ui, g, &mut p.new_game) {
+                                g.set_game(&name, Source::Player, 1.0);
+                                ui.close();
+                            }
+                            ui.separator();
+                            theme::section_label(ui, "Another name for this game");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    theme::field(&mut p.other_name, theme::size::CONTROL)
+                                        .hint_text("e.g. its name in another language")
+                                        .desired_width(ui.available_width() - 60.0),
+                                );
+                                let name = p.other_name.trim().to_string();
+                                if theme::secondary(ui, !name.is_empty(), "Add").clicked() {
+                                    match g.add_other_name(&name) {
+                                        Ok(()) => p.other_name.clear(),
+                                        Err(e) => p.error = Some(e),
+                                    }
+                                }
+                            });
+                            ui.separator();
+                            if theme::ghost(ui, true, &format!("{}  Forget this game", icon::TRASH))
+                                .on_hover_text("Its pages, notes and play time are removed from this computer")
+                                .clicked()
+                            {
+                                g.forget_game();
+                                ui.close();
+                            }
+                        });
                     });
-                    if let Some(name) = picked {
-                        g.set_game(&name, Source::Player, 1.0);
-                        p.new_game.clear();
-                        ui.close();
-                    }
                 });
-            });
-        });
+            }
+        }
         // ---- the place
         ui.horizontal(|ui| {
             ui.label(theme::muted(ui, "Place"));
@@ -317,6 +330,37 @@ impl Viewer {
             ui.label(theme::caption(ui, e));
         }
     }
+}
+
+/// The games played last first, and a box for a new name. Returns the game picked.
+fn game_picker(ui: &mut egui::Ui, g: &Guide, new_game: &mut String) -> Option<String> {
+    let mut picked = None;
+    let now = now_secs();
+    for p in g.profiles.recent().into_iter().take(8) {
+        let current = g.context.game_name() == Some(p.name.as_str());
+        ui.horizontal(|ui| {
+            if ui.selectable_label(current, &p.name).clicked() {
+                picked = Some(p.name.clone());
+            }
+            if p.last_played() > 0 {
+                ui.label(theme::caption(ui, ago(now.saturating_sub(p.last_played()))));
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        let r = ui.add(
+            theme::field(new_game, theme::size::CONTROL)
+                .hint_text("New game name")
+                .desired_width(ui.available_width() - 60.0),
+        );
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let name = new_game.trim().to_string();
+        if (theme::primary(ui, !name.is_empty(), "Set").clicked() || enter) && !name.is_empty() {
+            picked = Some(name);
+            new_game.clear();
+        }
+    });
+    picked
 }
 
 /// The game's notes, newest first, and a box to write one.

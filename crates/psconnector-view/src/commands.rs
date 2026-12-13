@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
-use crate::guide::{Offer, Source};
+use crate::guide::{Offer, Source, Suggest};
 use crate::macros::record::{self, Event};
 use crate::ocr;
 use crate::quality::Quality;
@@ -285,10 +285,14 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         Command::GuideNote { title, text: body } => {
             sh.guide.lock().unwrap().add_note(&title, &body, Source::Ai).map_err(|e| anyhow!(e))?
         }
-        Command::GuideSetGame { name, confidence } => {
-            let r = sh.guide.lock().unwrap().set_game(&name, Source::Ai, confidence);
+        Command::GuideSuggestGame { name, confidence } => {
+            let r = sh.guide.lock().unwrap().suggest_game(&name, confidence).map_err(|e| anyhow!(e))?;
             repaint(sh);
-            return text(offer_reply(r, "the game"));
+            return text(match r {
+                Suggest::Shown(name) => format!("ok suggested {name}: the player confirms it in the guide panel"),
+                Suggest::Chosen(game) => format!("ok not shown: the player chose {game}"),
+                Suggest::Dismissed => "ok not shown: the player dismissed it this session".into(),
+            });
         }
         Command::GuideSetPlace { place, confidence } => {
             let r = sh.guide.lock().unwrap().set_place(&place, Source::Ai, confidence);
@@ -309,7 +313,7 @@ fn repaint(sh: &Shared) {
     }
 }
 
-/// The reply to `guide_set_game` / `guide_set_place`: whether it was taken.
+/// The reply to `guide_set_place`: whether it was taken.
 fn offer_reply(r: Offer, what: &str) -> String {
     match r {
         Offer::Refused => format!("ok kept: the player set {what}"),

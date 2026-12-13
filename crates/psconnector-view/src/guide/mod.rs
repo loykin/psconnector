@@ -1,5 +1,6 @@
 //! The guide beside the stream (ADR 0004): which game is played and where, the guide pages read per game,
-//! and notes. Shared by the panel (`ui/viewer/guide_panel.rs`) and the command port, which lets AI clients
+//! notes, and when each game was played. The game is the player's choice (in the panel, or by a picture
+//! preset); an AI only suggests one, which the player confirms. Shared by the panel (`ui/viewer/guide_panel.rs`) and the command port, which lets AI clients
 //! read and add to it. Works for any game: everything per game is data in its profile.
 
 pub(crate) mod context;
@@ -7,6 +8,7 @@ pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod profiles;
 
+use std::collections::HashSet;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use psconnector_protocol::settings;
@@ -88,6 +90,23 @@ pub(crate) struct Guide {
     pub(crate) unread: bool,
     /// Whether this computer has a web view for the Guide tab (else pages go to the default browser)
     pub(crate) has_view: bool,
+    /// A game an AI suggested, shown while no game is chosen
+    pub(crate) suggestion: Option<Fact>,
+    /// Names dismissed this session (lower case): not suggested again
+    dismissed: HashSet<String>,
+    /// The game chosen now and when that play started (Unix seconds)
+    play: Option<(String, u64)>,
+}
+
+/// What suggesting a game did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Suggest {
+    /// Shown in the panel (as the known game's name, when it matched one)
+    Shown(String),
+    /// The player has chosen a game already
+    Chosen(String),
+    /// The player dismissed this name this session
+    Dismissed,
 }
 
 impl Guide {
@@ -100,7 +119,59 @@ impl Guide {
             page: None,
             unread: false,
             has_view,
+            suggestion: None,
+            dismissed: HashSet::new(),
+            play: None,
         }
+    }
+
+    /// Ends the play of the game chosen until now, recording how long it lasted.
+    fn end_play(&mut self) {
+        if let Some((name, start)) = self.play.take()
+            && let Some(p) = self.profiles.find_mut(&name)
+        {
+            p.end_play(start, now_secs());
+            let p = p.clone();
+            self.profiles.save(&p);
+        }
+    }
+
+    /// An AI's suggestion of the game: shown in the panel until the player uses or dismisses it, and only
+    /// while no game is chosen. It never sets the game.
+    pub(crate) fn suggest_game(&mut self, name: &str, confidence: f32) -> Result<Suggest, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("no game name".into());
+        }
+        if let Some(game) = self.context.game_name() {
+            return Ok(Suggest::Chosen(game.to_string()));
+        }
+        let canonical = self.profiles.find(name).map(|p| p.name.clone()).unwrap_or_else(|| name.to_string());
+        if self.dismissed.contains(&canonical.to_lowercase()) || self.dismissed.contains(&name.to_lowercase()) {
+            return Ok(Suggest::Dismissed);
+        }
+        self.suggestion = Some(Fact::new(&canonical, Source::Ai, confidence, Instant::now()));
+        Ok(Suggest::Shown(canonical))
+    }
+
+    /// The player takes the suggestion as their choice.
+    pub(crate) fn use_suggestion(&mut self) {
+        if let Some(s) = self.suggestion.take() {
+            self.set_game(&s.value, Source::Player, 1.0);
+        }
+    }
+
+    /// The player says no: the name is not suggested again this session.
+    pub(crate) fn dismiss_suggestion(&mut self) {
+        if let Some(s) = self.suggestion.take() {
+            self.dismissed.insert(s.value.to_lowercase());
+        }
+    }
+
+    /// Gives the current game another name, which then finds it too.
+    pub(crate) fn add_other_name(&mut self, other: &str) -> Result<(), String> {
+        let game = self.context.game_name().ok_or("no game is chosen")?.to_string();
+        self.profiles.add_other_name(&game, other)
     }
 
     /// The current game's profile.
@@ -119,15 +190,23 @@ impl Guide {
         }
     }
 
-    /// Offers the game. A game that becomes known gets a profile and, unless turned off in the settings,
-    /// opens its last page or a search for its name.
+    /// The player's choice of game (in the panel, or by a preset). A name that matches a known game's name
+    /// or other names is that game; a new name makes a profile. A game that becomes chosen starts a play and,
+    /// unless turned off in the settings, opens its last page or a search for its name.
     pub(crate) fn set_game(&mut self, name: &str, source: Source, confidence: f32) -> Offer {
         let name = name.trim();
         // a known game is called by its first name, whichever name it was given by
         let canonical = self.profiles.find(name).map(|p| p.name.clone()).unwrap_or_else(|| name.to_string());
         let r = self.context.set_game(Fact::new(&canonical, source, confidence, Instant::now()));
         if r == Offer::Changed {
-            self.profiles.named(&canonical);
+            self.end_play();
+            self.suggestion = None;
+            let now = now_secs();
+            let p = self.profiles.named(&canonical);
+            p.start_play(now);
+            let p = p.clone();
+            self.profiles.save(&p);
+            self.play = Some((canonical.clone(), now));
             if open_on_game() {
                 self.open_for_game(&search_site());
             }
@@ -220,6 +299,7 @@ impl Guide {
     /// Forgets the current game: its profile, pages and notes.
     pub(crate) fn forget_game(&mut self) {
         if let Some(name) = self.context.game_name().map(str::to_string) {
+            self.play = None;
             self.profiles.forget(&name);
             self.context = Context::default();
         }
@@ -269,20 +349,62 @@ impl Guide {
         };
         json!({
             "game": fact(&self.context.game),
+            // the game is only ever the player's choice (directly or by a picture preset)
+            "chosen_by_player": self.context.game.is_some(),
+            "suggestion": fact(&self.suggestion),
             "place": fact(&self.context.place),
             "page": self.page.as_ref().map(|(url, title)| json!({"url": url, "title": title})),
             "recent": self.profile().map(|p| p.memory.to_json()).unwrap_or_else(|| json!([])),
             "notes": self.notes().len(),
-            "games": self.profiles.games.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+            "games": self.profiles.recent().iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
             "search_site": search_site(),
             "web_view": self.has_view,
         })
     }
 }
 
+impl Drop for Guide {
+    /// The session ends: so does the play of its game.
+    fn drop(&mut self) {
+        self.end_play();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ai_suggests_and_the_player_decides() {
+        let dir = std::env::temp_dir().join(format!("psconnector-guide-suggest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ps = Profiles::at(dir.clone());
+        ps.named("Like a Dragon: Infinite Wealth");
+        ps.add_other_name("Like a Dragon: Infinite Wealth", "용과 같이 8").unwrap();
+        let mut g = Guide::new(ps, false);
+
+        assert_eq!(g.suggest_game("Elden Ring", 0.6), Ok(Suggest::Shown("Elden Ring".into())));
+        assert!(g.context.game.is_none(), "a suggestion never sets the game");
+        g.dismiss_suggestion();
+        assert_eq!(g.suggest_game("elden ring", 0.9), Ok(Suggest::Dismissed));
+        // another name of a known game points at that game
+        assert_eq!(g.suggest_game("용과 같이 8", 0.8), Ok(Suggest::Shown("Like a Dragon: Infinite Wealth".into())));
+        g.use_suggestion();
+        assert_eq!(
+            g.context.game.as_ref().map(|f| (f.value.as_str(), f.source)),
+            Some(("Like a Dragon: Infinite Wealth", Source::Player))
+        );
+        assert!(g.suggestion.is_none());
+        assert_eq!(g.suggest_game("Astro Bot", 1.0), Ok(Suggest::Chosen("Like a Dragon: Infinite Wealth".into())));
+        assert_eq!(g.profile().unwrap().plays.len(), 1, "choosing the game starts a play");
+        assert!(g.add_other_name("LAD8").is_ok());
+        assert_eq!(g.profiles.find("lad8").map(|p| p.name.as_str()), Some("Like a Dragon: Infinite Wealth"));
+        drop(g);
+        let again = Profiles::at(dir.clone());
+        assert_eq!(again.recent()[0].name, "Like a Dragon: Infinite Wealth");
+        assert_eq!(again.recent()[0].plays.len(), 1, "the play is kept when the session ends");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn search_addresses_are_encoded() {

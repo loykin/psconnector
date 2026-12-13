@@ -43,9 +43,13 @@ Every control has one home, chosen by **how often it is used and whether its eff
   panel is not drawn).
 - **Do** draw notes with egui from their Markdown subset (`guide::notes`); only http and https addresses
   become links, and they open in the Guide tab.
-- **Do** keep anything per game in its profile, never in code: a fact keeps its source, the player's
-  (directly or by picking a preset) wins over an AI's, and a place an AI reports replaces the player's
-  only after five minutes (`guide::context::PLACE_HOLD`).
+- **Do** keep anything per game in its profile, never in code; the game is the key that keeps one game's
+  pages, notes and play time apart from another's.
+- **Don't** let anything but the player set the game: the player picks it in the panel (asked for up front
+  while there is none) or by a preset. An AI only suggests (Use / Dismiss, shown while no game is chosen,
+  a dismissed name not again this session). A name matching a game's name or other names is that game.
+- **Do** keep a fact's source for the place: the player's wins over an AI's, and a place an AI reports
+  replaces the player's only after five minutes (`guide::context::PLACE_HOLD`).
 
 ## Settings that depend on each other
 

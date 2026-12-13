@@ -37,22 +37,29 @@ shows them. The library (`psconnector`) does not change.
 
 | Part | Holds | Fed by |
 |---|---|---|
-| `guide::Profiles` | one file per game the player has named (`games/<id>.json` in the settings folder): its name and other names, the screen regions where its place text shows, feature prints, remembered guide pages | the player, the recognizers, AI tools |
+| `guide::Profiles` | one file per game the player has chosen (`games/<id>.json` in the settings folder): its name and other names, when it was played (each session it was chosen in, and for how long), remembered guide pages, notes; later the screen regions where its place text shows and feature prints | the player, the recognizers, AI tools |
 | `guide::Context` | what is known now: the game and the place, each a `Fact` (value, source, confidence, when); the last lines read from the screen; what the panel shows | every source below |
 | `guide::Recognizer` | a way to learn a `Fact` from the screen: `ScreenText` (OCR), `ScreenPrint` (feature prints), and the AI (through the port) | frames, on request |
 | `guide::Memory` | per game, the newest five guide pages read (address, title, how far down, when) | the guide view |
 | `guide::Notes` | per game, text written into the panel: by an AI (answers, summaries) or the player | the port, the panel |
 
 A `Fact` keeps its source (`Player`, `Preset`, `ScreenText`, `ScreenPrint`, `Ai`), so the panel shows why
-it believes it, and a newer fact from a stronger source wins: the player over an AI over the recognizers.
+it believes it. The game is only ever the player's (below); for the place, a newer fact from a stronger
+source wins: the player over an AI over the recognizers.
 
 ### Which game, and where (generic)
 
-- **Game.** In order: the game the player picks in the panel or the picture preset chosen this session
-  (presets are named per game already, `video/presets.rs`); a game an AI sets through the port; a
-  suggestion from `ScreenPrint`, which compares a frame's feature print with the prints saved when the
-  player named a game (nearest, within a distance limit). A suggestion is offered, never applied without a
-  click.
+- **Game: the player chooses, others suggest.** The game is the one the player picks in the panel or the
+  picture preset chosen this session (presets are named per game already, `video/presets.rs`). While no
+  game is chosen, the top of the panel asks for it: the games played most recently first, and a field for a
+  new name. An AI only suggests (`guide_suggest_game`): the suggestion shows as "Suggested: name · AI"
+  with Use and Dismiss, only while no game is chosen; Use makes it the player's choice, and a dismissed
+  name is not suggested again this session. Later, optional steps may add suggestions from the screen
+  (`ScreenText`, `ScreenPrint`, which compares a frame's feature print with the prints saved for a game);
+  they too are only suggestions. PSN presence is not used (see Alternatives).
+- **The game is the key of its history.** Each game's profile is its own store: pages read, notes, and
+  when it was played. A name given later (by the player or a suggestion) that matches a game's name or
+  other names is that game, and the player can give a game another name.
 - **Place.** The place is the last place text seen, with its age. `ScreenText` reads the screen when asked
   (a button, an AI tool) and, for a game that has learned regions, also every few seconds in those regions
   only. Regions are learned, not written: when the player picks a line read from the screen as the place
@@ -72,7 +79,7 @@ replaces ADR 0001's separate Picture panel, not its split between kept settings 
 ```text
  guide (left)                                 video (16:9)        settings (right, with Picture)
 ┌ Guide ─────────────────────────────── × ┐
-│ [Like a Dragon 8 ▾] preset  · Change    │  game: value and source
+│ Game: Like a Dragon 8 · preset · Change │  game: the player's choice and how
 │ Place: Hawaii, Aloha Beach · 2 min ago  │  place: last seen, age, source
 │        (screen text)       · Read now   │
 ├─────────────────────────────────────────┤
@@ -113,9 +120,10 @@ AI client sees the same context the panel shows and can add to it:
 
 | Tool | Does |
 |---|---|
-| `guide_context` | the game and the place (value, source, age), the last lines read, the open page, the notes' count, pending requests |
+| `guide_context` | the game and the place (value, source, age), whether the player chose the game, a pending suggestion, the last lines read, the open page, the notes' count, pending requests |
 | `guide_read_screen` | runs `ScreenText` now (a region optional) and returns the lines |
-| `guide_set_game` / `guide_set_place` | records what the AI recognised, as source `Ai` (a place may name the region it was read from, which the game's profile learns) |
+| `guide_suggest_game` | suggests the game (e.g. from a screenshot); the player confirms it in the panel, it never sets the game |
+| `guide_set_place` | records the place the AI recognised, as source `Ai` (a place may name the region it was read from, which the game's profile learns) |
 | `guide_open` / `guide_search` | opens an address or a search in the Guide tab |
 | `guide_note` | writes a note (title, Markdown text, optional reply to a request) into the Notes tab |
 | `guide_requests` | what the player sent to the AI: a question and, with "Send screen to AI", the frame as an image; each taken once |
@@ -142,12 +150,13 @@ model with the player's key) is a later decision of its own: it changes who pays
 
 ### Order of work
 
-1. Profiles, `Context` with the player's pick and presets, the panel with the Guide, Recent and Notes tabs,
-   search, `Memory`, and the port: `guide_context`, `guide_open`, `guide_search`, `guide_note`,
-   `guide_set_game`, `guide_set_place`.
-2. `ScreenText`: reading on request, chips, learned regions, periodic reading in them; `guide_read_screen`;
-   "Send screen to AI" and `guide_requests`.
-3. `ScreenPrint`: game suggestions from feature prints (macOS).
+1. Profiles (with play history and other names), `Context` with the player's pick and presets, the panel
+   with the game choice up front, the Guide, Recent and Notes tabs, search, `Memory`, and the port:
+   `guide_context` (with the suggestion and whether the player chose the game), `guide_open`,
+   `guide_search`, `guide_note`, `guide_suggest_game`, `guide_set_place`.
+2. Optional, later: `ScreenText`: reading on request, chips, learned regions, periodic reading in them;
+   `guide_read_screen`; "Send screen to AI" and `guide_requests`; game suggestions from screen text.
+3. Optional, later: `ScreenPrint`: game suggestions from feature prints (macOS).
 
 ## Alternatives
 
