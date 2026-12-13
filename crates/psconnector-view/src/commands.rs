@@ -285,6 +285,21 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         Command::GuideNote { title, text: body } => {
             sh.guide.lock().unwrap().add_note(&title, &body, Source::Ai).map_err(|e| anyhow!(e))?
         }
+        Command::GuideBookmarks => {
+            let list = sh.guide.lock().unwrap().bookmarks_json().map_err(|e| anyhow!(e))?;
+            return text(format!("ok {list}"));
+        }
+        Command::GuideBookmarkAdd { url, title } => {
+            let url = sh.guide.lock().unwrap().bookmark_add(&url, &title).map_err(|e| anyhow!(e))?;
+            repaint(sh);
+            return text(format!("ok kept {url}"));
+        }
+        Command::GuideBookmarkRemove(key) => {
+            if !sh.guide.lock().unwrap().edit_bookmarks(|b| b.remove(&key)).map_err(|e| anyhow!(e))? {
+                bail!("no bookmark {key}");
+            }
+            repaint(sh);
+        }
         Command::GuideSuggestGame { name, confidence } => {
             let r = sh.guide.lock().unwrap().suggest_game(&name, confidence).map_err(|e| anyhow!(e))?;
             repaint(sh);

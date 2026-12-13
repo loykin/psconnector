@@ -179,6 +179,13 @@ pub enum Command {
     GuideSearch(String),
     /// `{"guide_note":"title","text":"Markdown"}`: a note in the guide panel's Notes tab
     GuideNote { title: String, text: String },
+    /// `{"guide_bookmarks":true}`: reply `ok [{"title","url"}]`, the current game's bookmarks
+    GuideBookmarks,
+    /// `{"guide_bookmark_add":"https://...","title":"Map"}`: keeps a page for the current game (`""`: the page
+    /// shown)
+    GuideBookmarkAdd { url: String, title: String },
+    /// `{"guide_bookmark_remove":"address or title"}`
+    GuideBookmarkRemove(String),
     /// `{"guide_suggest_game":"name","confidence":0.8}`: an AI's suggestion of the game, which the player
     /// confirms in the panel; it never sets the game
     GuideSuggestGame { name: String, confidence: f32 },
@@ -356,6 +363,15 @@ impl Command {
         if let Some(title) = string("guide_note") {
             return Ok(Self::GuideNote { title, text: string("text").unwrap_or_default() });
         }
+        if has("guide_bookmarks") {
+            return Ok(Self::GuideBookmarks);
+        }
+        if let Some(url) = string("guide_bookmark_add") {
+            return Ok(Self::GuideBookmarkAdd { url, title: string("title").unwrap_or_default() });
+        }
+        if let Some(key) = string("guide_bookmark_remove") {
+            return Ok(Self::GuideBookmarkRemove(key));
+        }
         if let Some(name) = string("guide_suggest_game") {
             return Ok(Self::GuideSuggestGame { name, confidence: confidence() });
         }
@@ -428,6 +444,9 @@ impl Command {
             Self::GuideOpen(url) => json!({"guide_open": url}),
             Self::GuideSearch(words) => json!({"guide_search": words}),
             Self::GuideNote { title, text } => json!({"guide_note": title, "text": text}),
+            Self::GuideBookmarks => json!({"guide_bookmarks": true}),
+            Self::GuideBookmarkAdd { url, title } => json!({"guide_bookmark_add": url, "title": title}),
+            Self::GuideBookmarkRemove(key) => json!({"guide_bookmark_remove": key}),
             Self::GuideSuggestGame { name, confidence } => {
                 json!({"guide_suggest_game": name, "confidence": confidence})
             }
@@ -503,6 +522,9 @@ mod tests {
             Command::GuideSearch("boss".into()),
             Command::GuideNote { title: "Tip".into(), text: "- go left".into() },
             Command::GuideSuggestGame { name: "Astro Bot".into(), confidence: 0.5 },
+            Command::GuideBookmarks,
+            Command::GuideBookmarkAdd { url: "".into(), title: "Map".into() },
+            Command::GuideBookmarkRemove("Map".into()),
             Command::GuideSetPlace { place: "Crash Site".into(), confidence: 1.0 },
         ];
         for c in all {

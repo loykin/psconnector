@@ -38,6 +38,10 @@ pub(crate) struct GuidePanel {
     /// The address field, and the page it was last filled from
     address: String,
     address_for: Option<String>,
+    /// The bookmarks list shown above the page, in edit mode, a bookmark being renamed
+    show_bookmarks: bool,
+    edit_bookmarks: bool,
+    rename: Option<(usize, String)>,
     new_game: String,
     other_name: String,
     place: String,
@@ -57,6 +61,9 @@ impl Default for GuidePanel {
             search: String::new(),
             address: String::new(),
             address_for: None,
+            show_bookmarks: false,
+            edit_bookmarks: false,
+            rename: None,
             new_game: String::new(),
             other_name: String::new(),
             place: String::new(),
@@ -296,6 +303,9 @@ impl Viewer {
                         if theme::icon_button(ui, icon::RELOAD, "Reload").clicked() {
                             view.navigate(Nav::Reload);
                         }
+                        if theme::icon_toggle(ui, "★", "This game's bookmarks", p.show_bookmarks).clicked() {
+                            p.show_bookmarks = !p.show_bookmarks;
+                        }
                         let r = ui.add(
                             theme::field(&mut p.address, theme::size::CONTROL)
                                 .hint_text("Address (https://…)")
@@ -316,6 +326,15 @@ impl Viewer {
                     if !field_focused && page != p.address_for {
                         p.address = page.clone().unwrap_or_default();
                         p.address_for = page;
+                    }
+                    if p.show_bookmarks {
+                        inner.add_space(4.0);
+                        let most = area.height() * 0.4;
+                        let open =
+                            bookmarks_list(&mut inner, g, most, &mut p.edit_bookmarks, &mut p.rename, &mut p.error);
+                        if let Some(url) = open {
+                            view.load(&url, 0.0);
+                        }
                     }
                     inner.add_space(4.0);
                     let top = inner.cursor().min.y;
@@ -374,6 +393,81 @@ impl Viewer {
             ui.label(theme::caption(ui, e));
         }
     }
+}
+
+/// The current game's bookmarks above the page: open one, keep the page shown, and in edit mode rename,
+/// move, remove or sort them. Returns an address to open.
+fn bookmarks_list(
+    ui: &mut egui::Ui,
+    g: &mut Guide,
+    most: f32,
+    editing: &mut bool,
+    rename: &mut Option<(usize, String)>,
+    error: &mut Option<String>,
+) -> Option<String> {
+    let Some(items) = g.profile().map(|p| p.bookmarks.items.clone()) else {
+        ui.label(theme::caption(ui, "Choose the game first: each game keeps its own bookmarks."));
+        return None;
+    };
+    let mut open = None;
+    ui.horizontal(|ui| {
+        if theme::secondary(ui, g.page.is_some(), "★ Keep this page").clicked()
+            && let Err(e) = g.bookmark_add("", "")
+        {
+            *error = Some(e);
+        }
+        if theme::ghost(ui, !items.is_empty(), if *editing { "Done" } else { "Edit" }).clicked() {
+            *editing = !*editing;
+            *rename = None;
+        }
+        if *editing && theme::ghost(ui, items.len() > 1, "Sort by name").clicked() {
+            let _ = g.edit_bookmarks(|b| b.sort_by_name());
+        }
+    });
+    if items.is_empty() {
+        ui.label(theme::caption(ui, "No bookmarks for this game yet."));
+        return None;
+    }
+    egui::ScrollArea::vertical().max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, b) in items.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if !*editing {
+                    if ui.link(&b.title).on_hover_text(&b.url).clicked() {
+                        open = Some(b.url.clone());
+                    }
+                    return;
+                }
+                match rename {
+                    Some((at, name)) if *at == i => {
+                        let r =
+                            ui.add(theme::field(name, theme::size::CONTROL).desired_width(ui.available_width() - 40.0));
+                        if r.lost_focus() || theme::icon_button(ui, "✓", "Rename").clicked() {
+                            let name = name.clone();
+                            let _ = g.edit_bookmarks(|bm| bm.rename(i, &name));
+                            *rename = None;
+                        }
+                    }
+                    _ => {
+                        if ui.link(&b.title).on_hover_text("Rename").clicked() {
+                            *rename = Some((i, b.title.clone()));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::icon_button(ui, icon::TRASH, "Remove").clicked() {
+                                let _ = g.edit_bookmarks(|bm| bm.remove(&b.url));
+                            }
+                            if theme::icon_button(ui, "↓", "Move down").clicked() {
+                                let _ = g.edit_bookmarks(|bm| bm.shift(i, 1));
+                            }
+                            if theme::icon_button(ui, "↑", "Move up").clicked() {
+                                let _ = g.edit_bookmarks(|bm| bm.shift(i, -1));
+                            }
+                        });
+                    }
+                }
+            });
+        }
+    });
+    open
 }
 
 /// The games played last first, and a box for a new name. Returns the game picked.

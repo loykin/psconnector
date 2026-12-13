@@ -3,6 +3,7 @@
 //! preset); an AI only suggests one, which the player confirms. Shared by the panel (`ui/viewer/guide_panel.rs`) and the command port, which lets AI clients
 //! read and add to it. Works for any game: everything per game is data in its profile.
 
+pub(crate) mod bookmarks;
 pub(crate) mod context;
 pub(crate) mod memory;
 pub(crate) mod notes;
@@ -183,6 +184,36 @@ impl Guide {
         if let Some(s) = self.suggestion.take() {
             self.dismissed.insert(s.value.to_lowercase());
         }
+    }
+
+    /// The current game's profile, to change and save, or why there is none.
+    fn chosen_mut(&mut self) -> Result<&mut profiles::Profile, String> {
+        self.profile_mut().ok_or_else(|| "no game is chosen in the guide panel".to_string())
+    }
+
+    /// Changes the current game's bookmarks and saves them.
+    pub(crate) fn edit_bookmarks<R>(&mut self, f: impl FnOnce(&mut bookmarks::Bookmarks) -> R) -> Result<R, String> {
+        let p = self.chosen_mut()?;
+        let r = f(&mut p.bookmarks);
+        self.save_profile();
+        Ok(r)
+    }
+
+    /// Keeps a page for the current game: `url`, or the page shown when it is empty.
+    pub(crate) fn bookmark_add(&mut self, url: &str, title: &str) -> Result<String, String> {
+        let (url, title) = if url.trim().is_empty() {
+            let (u, t) = self.page.clone().ok_or("no page is shown")?;
+            (u, if title.trim().is_empty() { t } else { title.to_string() })
+        } else {
+            (web_address(url).ok_or_else(|| format!("not a web address: {url}"))?.to_string(), title.to_string())
+        };
+        self.edit_bookmarks(|b| b.add(&url, &title))?;
+        Ok(url)
+    }
+
+    /// The current game's bookmarks, as `guide_bookmarks` reports them.
+    pub(crate) fn bookmarks_json(&self) -> Result<Value, String> {
+        Ok(self.profile().ok_or("no game is chosen in the guide panel")?.bookmarks.to_json())
     }
 
     /// Gives the current game another name, which then finds it too.
@@ -372,6 +403,7 @@ impl Guide {
             "place": fact(&self.context.place),
             "page": self.page.as_ref().map(|(url, title)| json!({"url": url, "title": title})),
             "recent": self.profile().map(|p| p.memory.to_json()).unwrap_or_else(|| json!([])),
+            "bookmarks": self.profile().map(|p| p.bookmarks.to_json()).unwrap_or_else(|| json!([])),
             "notes": self.notes().len(),
             "games": self.profiles.recent().iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
             "search_site": search_site(),

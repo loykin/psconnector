@@ -210,6 +210,20 @@ struct GuideNoteArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct BookmarkAddArgs {
+    /// The address to keep (http or https). Omit to keep the page the guide panel shows.
+    url: Option<String>,
+    /// A short name for it. Default: the page's title
+    title: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct BookmarkRemoveArgs {
+    /// The bookmark's address or name
+    bookmark: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct GuideGameArgs {
     /// The game's name
     name: String,
@@ -415,6 +429,28 @@ impl Psconnector {
     async fn guide_note(&self, Parameters(a): Parameters<GuideNoteArgs>) -> Result<CallToolResult, McpError> {
         tri!(self.call(Command::GuideNote { title: a.title, text: a.text }).await);
         ok_text("note written")
+    }
+
+    #[tool(description = "The current game's bookmarks in the guide panel (name and address), in the player's order.")]
+    async fn guide_bookmarks(&self) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideBookmarks).await))
+    }
+
+    #[tool(
+        description = "Keeps a page as a bookmark of the current game (an address, or the page the guide panel shows)."
+    )]
+    async fn guide_bookmark_add(&self, Parameters(a): Parameters<BookmarkAddArgs>) -> Result<CallToolResult, McpError> {
+        let command = Command::GuideBookmarkAdd { url: a.url.unwrap_or_default(), title: a.title.unwrap_or_default() };
+        ok_text(tri!(self.call(command).await))
+    }
+
+    #[tool(description = "Removes a bookmark of the current game, by its address or name.")]
+    async fn guide_bookmark_remove(
+        &self,
+        Parameters(a): Parameters<BookmarkRemoveArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        tri!(self.call(Command::GuideBookmarkRemove(a.bookmark.clone())).await);
+        ok_text(format!("removed {}", a.bookmark))
     }
 
     #[tool(

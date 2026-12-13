@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use super::bookmarks::Bookmarks;
 use super::memory::Memory;
 use super::notes::Note;
 
@@ -31,6 +32,7 @@ pub(crate) struct Profile {
     pub(crate) notes: Vec<Note>,
     /// Oldest first
     pub(crate) plays: Vec<Play>,
+    pub(crate) bookmarks: Bookmarks,
     /// What the file holds besides the above
     extra: Map<String, Value>,
 }
@@ -44,6 +46,7 @@ impl Profile {
             memory: Memory::default(),
             notes: Vec::new(),
             plays: Vec::new(),
+            bookmarks: Bookmarks::default(),
             extra: Map::new(),
         }
     }
@@ -81,6 +84,7 @@ impl Profile {
         m.insert("notes".into(), Value::Array(self.notes.iter().map(Note::to_json).collect()));
         let plays = self.plays.iter().map(|p| serde_json::json!({"start": p.start, "secs": p.secs})).collect();
         m.insert("plays".into(), Value::Array(plays));
+        m.insert("bookmarks".into(), self.bookmarks.to_json());
         Value::Object(m)
     }
 
@@ -109,7 +113,8 @@ impl Profile {
                 })
             })
             .unwrap_or_default();
-        Some(Self { id: id.to_string(), name, other_names, memory, notes, plays, extra: m })
+        let bookmarks = Bookmarks::from_json(&m.remove("bookmarks").unwrap_or_default());
+        Some(Self { id: id.to_string(), name, other_names, memory, notes, plays, bookmarks, extra: m })
     }
 }
 
@@ -261,6 +266,7 @@ mod tests {
         p.memory.visit("https://guide.test/1", Some("World 1"), 100);
         p.memory.set_scroll("https://guide.test/1", 0.5);
         p.notes.push(Note { title: "Tip".into(), text: "- jump".into(), from: Source::Ai, when: 7 });
+        p.bookmarks.add("https://guide.test/map", "Map");
         p.start_play(1000);
         p.end_play(1000, 1600);
         ps.save(ps.find("astro bot").unwrap());
@@ -276,6 +282,7 @@ mod tests {
         assert_eq!(p.memory.last().map(|p| (p.title.as_str(), p.scroll)), Some(("World 1", 0.5)));
         assert_eq!(p.notes.len(), 1);
         assert_eq!(p.plays, vec![Play { start: 1000, secs: 600 }]);
+        assert_eq!(p.bookmarks.items.len(), 1);
         again.save(&p);
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(raw["regions"].is_array());
