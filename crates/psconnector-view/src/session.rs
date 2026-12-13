@@ -312,6 +312,7 @@ pub(crate) fn start_session(
 /// Ends a session (Disconnect): stops its macro, frees the command port, and closes the connection.
 pub(crate) fn end_session(rt: &tokio::runtime::Handle, sh: &Arc<Shared>) {
     sh.runner.lock().unwrap().shutdown();
+    sh.guide.lock().unwrap().end_session();
     // a recording in progress is dropped with the connection it was recording
     sh.recorder.stop();
     sh.stop_play.store(true, Ordering::SeqCst);
@@ -365,8 +366,13 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
             let mut watch = PictureWatch::new(Instant::now());
             let mut client = sh.client();
             let mut frames = client.frames();
+            let mut play_kept = Instant::now();
             while !sh.ended.load(Ordering::SeqCst) {
                 let now = Instant::now();
+                if now - play_kept >= PLAY_KEPT_EVERY {
+                    play_kept = now;
+                    sh.guide.lock().unwrap().keep_play();
+                }
                 let current = sh.client();
                 if !Arc::ptr_eq(&current, &client) {
                     // a new session (quality change or restart): its first picture is still to come
@@ -416,6 +422,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                     // a window macOS keeps asleep may never draw it: close the session here instead
                     if quit_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(8) {
                         sh.runner.lock().unwrap().shutdown();
+                        sh.guide.lock().unwrap().end_session();
                         sh.release_all();
                         sh.pad_out.reset();
                         rt.block_on(sh.client().close());
@@ -458,6 +465,7 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 /// Ends the session for good (the program is ending): input released, nothing left running on the local
 /// pad, closed with the console.
 async fn end_for_exit(sh: &Shared) {
+    sh.guide.lock().unwrap().end_session();
     sh.stop_play.store(true, Ordering::SeqCst);
     sh.release_all();
     // no trigger resistance or rumble left on the local pad (written by its thread meanwhile)
@@ -637,6 +645,9 @@ mod tests {
         assert_eq!(refused.to_string(), format!("{stage}: connection refused"));
     }
 }
+
+/// How often the current play's length is written, so a crash loses at most this much of it.
+const PLAY_KEPT_EVERY: Duration = Duration::from_secs(60);
 
 /// How long the window may go without a new picture before the session is restarted. The console sends
 /// pictures at the stream's frame rate even when nothing moves, so this is never an ordinary scene.

@@ -13,9 +13,9 @@ use crate::ui::theme::icon;
 use super::{RecSave, Viewer};
 
 impl Viewer {
-    /// The bar (docs/playbooks/ui.md): on the left what is used while playing (the stream's state and one
-    /// macro widget whose contents follow its state); on the right the tools: Picture, sound, Settings and a
-    /// ⋯ menu of session actions.
+    /// The bar (docs/playbooks/ui.md): on the left what is used while playing (the Guide toggle above the
+    /// panel it opens, the stream's state and one macro widget whose contents follow its state); on the right
+    /// the tools: sound, Settings and a ⋯ menu of session actions.
     pub(crate) fn bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let runner = self.runner.clone();
@@ -23,7 +23,15 @@ impl Viewer {
         let r = &mut *r;
         ui.horizontal(|ui| {
             ui.set_min_height(theme::size::CONTROL);
-            // left: what is used while playing; the stream's state, then the macros
+            // left: what is used while playing; the Guide (its panel opens on this side), the stream's state,
+            // then the macros
+            if theme::toggle_button(ui, icon::BOOK, "Guide", self.guide_open)
+                .on_hover_text("A game guide left of the stream, notes, and the pages read per game")
+                .clicked()
+            {
+                self.guide_open = !self.guide_open;
+            }
+            theme::vsep(ui);
             let pad = self.shared.pad.lock().unwrap().clone();
             let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
             if let Some(f) = &self.shown {
@@ -41,7 +49,7 @@ impl Viewer {
             } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
                 self.shared.recorder.start();
             }
-            // right: the tools, Guide · sound · Settings · ⋯ (drawn right to left)
+            // right: the tools, sound · Settings · ⋯ (drawn right to left)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.more_menu(ui, r);
                 let open = self.side == super::Side::Settings;
@@ -58,12 +66,6 @@ impl Viewer {
                     {
                         self.shared.muted.store(!muted, Ordering::Relaxed);
                     }
-                }
-                if theme::toggle_button(ui, icon::BOOK, "Guide", self.guide_open)
-                    .on_hover_text("A game guide left of the stream, notes, and the pages read per game")
-                    .clicked()
-                {
-                    self.guide_open = !self.guide_open;
                 }
             });
         });

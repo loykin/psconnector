@@ -125,6 +125,23 @@ impl Guide {
         }
     }
 
+    /// Records how long the current play has lasted so far, so a crash loses at most the time since.
+    pub(crate) fn keep_play(&mut self) {
+        if let Some((name, start)) = self.play.clone()
+            && let Some(p) = self.profiles.find_mut(&name)
+        {
+            p.end_play(start, now_secs());
+            let p = p.clone();
+            self.profiles.save(&p);
+        }
+    }
+
+    /// The session ends (disconnect or quit): so does the play of its game. The program may exit without
+    /// dropping the guide, so this is called, not left to Drop.
+    pub(crate) fn end_session(&mut self) {
+        self.end_play();
+    }
+
     /// Ends the play of the game chosen until now, recording how long it lasted.
     fn end_play(&mut self) {
         if let Some((name, start)) = self.play.take()
@@ -399,10 +416,21 @@ mod tests {
         assert_eq!(g.profile().unwrap().plays.len(), 1, "choosing the game starts a play");
         assert!(g.add_other_name("LAD8").is_ok());
         assert_eq!(g.profiles.find("lad8").map(|p| p.name.as_str()), Some("Like a Dragon: Infinite Wealth"));
-        drop(g);
+        // the play began 90 s ago; its length is kept while it goes on and when the session ends, even if
+        // the program exits without dropping the guide
+        let (name, start) = g.play.clone().unwrap();
+        let start_early = start - 90;
+        g.play = Some((name.clone(), start_early));
+        g.profiles.find_mut(&name).unwrap().plays[0].start = start_early;
+        g.keep_play();
+        let kept = Profiles::at(dir.clone()).recent()[0].plays[0].secs;
+        assert!(kept >= 90, "kept {kept} s");
+        g.end_session();
+        std::mem::forget(g);
         let again = Profiles::at(dir.clone());
         assert_eq!(again.recent()[0].name, "Like a Dragon: Infinite Wealth");
         assert_eq!(again.recent()[0].plays.len(), 1, "the play is kept when the session ends");
+        assert!(again.recent()[0].plays[0].secs >= 90, "the play's length is kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

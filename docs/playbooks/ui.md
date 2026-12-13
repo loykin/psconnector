@@ -10,8 +10,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 | Home | Holds | Code |
 |---|---|---|
-| Bar, left | what is used while playing: the stream's state (pad, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
-| Bar, right | the tools, in this order: Guide, sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
+| Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens), the stream's state (pad, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
+| Bar, right | the tools, in this order: sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
 | Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; this session only | `ui/viewer/picture_panel.rs` |
 | Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes / Recent tabs, search ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
 | Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide (and Picture first, which is live and for this session only) | `ui/settings.rs` |
@@ -29,6 +29,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
   like, and the guide is read while watching it. The guide is on the left and opens on its own; the right
   side has one panel, the settings (Picture is its first section while streaming). Both can be open; the
   video takes what is left between them, at 16:9.
+- **Do** put a panel's toggle on the side the panel opens: Guide first on the left of the bar, Settings
+  on the right.
 
 ## The guide panel
 
