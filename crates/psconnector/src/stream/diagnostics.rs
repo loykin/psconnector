@@ -26,6 +26,23 @@ pub(super) fn damage_rate() -> Option<f64> {
     })
 }
 
+/// `PSCONNECTOR_SKEW_KEYSTREAM=secs`: that long after the first video packet, once per process, the console's
+/// packets are decrypted 4 GiB off: the state of a keystream position we no longer follow. Video and audio turn
+/// to noise until the session is restarted, for testing the recovery above the decoder.
+pub(super) fn skew_keystream_now() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static AT: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Some(at) = *AT.get_or_init(|| {
+        let s = std::env::var("PSCONNECTOR_SKEW_KEYSTREAM").ok()?.parse::<f64>().ok().filter(|s| *s > 0.0)?;
+        warn!("decrypting 4 GiB off after {s} s on purpose (PSCONNECTOR_SKEW_KEYSTREAM)");
+        Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(s))
+    }) else {
+        return false;
+    };
+    std::time::Instant::now() >= at && !DONE.swap(true, Ordering::SeqCst)
+}
+
 /// Inverts 256 bytes in the middle of a frame: the slice data, past the headers at its start.
 pub(super) fn damage(frame: &mut [u8]) {
     let start = frame.len() / 2;

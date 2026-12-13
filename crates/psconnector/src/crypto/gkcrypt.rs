@@ -113,6 +113,10 @@ pub struct StreamCipher {
     pub local: DirCipher,
     pub remote: DirCipher,
     pub key_pos: u64,
+    /// The highest key position the console's packets have reached, in full (see [`Self::decrypt`])
+    remote_pos: u64,
+    /// Added to every decrypt position (diagnostics only; 0 otherwise)
+    skew: u64,
 }
 
 impl StreamCipher {
@@ -121,8 +125,43 @@ impl StreamCipher {
             local: DirCipher::new(secret, handshake_key, 2),
             remote: DirCipher::new(secret, handshake_key, 3),
             key_pos: 0,
+            remote_pos: 0,
+            skew: 0,
         }
     }
+
+    /// Decrypts a packet from the console (video, audio, haptics). Its header carries only the low 32 bits of
+    /// the key position: past 4 GiB of stream (about 40 minutes of play at 15 Mbit/s) they start over while
+    /// the console's keystream goes on, and taking them as the position turns every packet after that into
+    /// noise. The full position is the one nearest the highest seen.
+    pub fn decrypt(&mut self, wire_key_pos: u64, data: &mut [u8]) {
+        let pos = extend_key_pos(&mut self.remote_pos, wire_key_pos as u32);
+        self.remote.xor(pos + self.skew, data);
+    }
+
+    /// Diagnostics: decrypts `by` bytes off from now on (`PSCONNECTOR_SKEW_KEYSTREAM`).
+    pub(crate) fn skew(&mut self, by: u64) {
+        self.skew = by;
+    }
+}
+
+/// The full key position for a 32-bit `wire` value: the one nearest `highest`, the highest seen so far
+/// (packets arrive a little out of order, on either side of a wrap). Raises `highest`.
+fn extend_key_pos(highest: &mut u64, wire: u32) -> u64 {
+    const SPAN: u64 = 1 << 32;
+    let mut pos = (*highest & !(SPAN - 1)) | u64::from(wire);
+    if pos + SPAN / 2 < *highest {
+        pos += SPAN;
+    } else if pos > *highest + SPAN / 2 && pos >= SPAN {
+        pos -= SPAN;
+    }
+    if pos > *highest {
+        if pos / SPAN > *highest / SPAN {
+            log::info!("stream key position passed {} GiB", pos / SPAN * 4);
+        }
+        *highest = pos;
+    }
+    pos
 }
 
 /// ECDH key exchange state.
@@ -162,5 +201,38 @@ impl Ecdh {
 impl Default for Ecdh {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod key_pos_tests {
+    use super::extend_key_pos;
+
+    #[test]
+    fn a_new_stream_and_reordered_packets_keep_their_positions() {
+        let mut high = 0;
+        assert_eq!(extend_key_pos(&mut high, 0), 0);
+        assert_eq!(extend_key_pos(&mut high, 1400), 1400);
+        // an earlier packet arriving late
+        assert_eq!(extend_key_pos(&mut high, 200), 200);
+        assert_eq!(high, 1400);
+    }
+
+    #[test]
+    fn the_position_goes_on_past_each_4_gib() {
+        let mut high = 0;
+        for wire in [0x4000_0000u32, 0x8000_0000, 0xC000_0000, 0xFFFF_FF00] {
+            assert_eq!(extend_key_pos(&mut high, wire), u64::from(wire));
+        }
+        // wrapped on the wire
+        assert_eq!(extend_key_pos(&mut high, 0x10), (1 << 32) + 0x10);
+        // a late packet from just before the wrap stays before it
+        assert_eq!(extend_key_pos(&mut high, 0xFFFF_FFF0), 0xFFFF_FFF0);
+        assert_eq!(high, (1 << 32) + 0x10);
+        // and the second wrap, reached in steps
+        for wire in [0x4000_0000u32, 0x8000_0000, 0xC000_0000, 0xFFFF_0000] {
+            assert_eq!(extend_key_pos(&mut high, wire), (1 << 32) + u64::from(wire));
+        }
+        assert_eq!(extend_key_pos(&mut high, 5), (2 << 32) + 5);
     }
 }

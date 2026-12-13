@@ -181,6 +181,11 @@ impl Shared {
         if *self.quality.lock().unwrap() == q && *self.video_codec.lock().unwrap() == codec {
             return Ok(());
         }
+        self.restart(q, codec)
+    }
+
+    /// Ends the session and opens a new one at `q` / `codec` (falling back to the current ones).
+    fn restart(self: &Arc<Self>, q: Quality, codec: VideoCodec) -> Result<(), String> {
         {
             let mut r = self.reconnecting.lock().unwrap();
             if r.as_deref().is_some_and(|n| n.starts_with("reconnecting")) {
@@ -351,7 +356,43 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
         .name("supervisor".into())
         .spawn(move || {
             let mut quit_since: Option<Instant> = None;
+            let mut watch = PictureWatch::new(Instant::now());
+            let mut client = sh.client();
+            let mut frames = client.frames();
             while !sh.ended.load(Ordering::SeqCst) {
+                let now = Instant::now();
+                let current = sh.client();
+                if !Arc::ptr_eq(&current, &client) {
+                    // a new session (quality change or restart): its first picture is still to come
+                    client = current;
+                    frames = client.frames();
+                    watch.new_session(now);
+                }
+                if frames.has_changed().unwrap_or(false) {
+                    frames.mark_unchanged();
+                    if let Some(stopped) = watch.picture(now) {
+                        log::info!("picture back {:.1} s after it stopped", stopped.as_secs_f32());
+                    }
+                }
+                let waiting = sh.leave.load(Ordering::SeqCst)
+                    || sh.reconnecting.lock().unwrap().is_some()
+                    || !matches!(client.phase(), psconnector::Phase::Ready);
+                if waiting {
+                    watch.hold(now);
+                } else if let Some(stall) = watch.stalled(now) {
+                    let (q, codec) = (*sh.quality.lock().unwrap(), *sh.video_codec.lock().unwrap());
+                    log::warn!(
+                        "video stalled: no picture for {:.1} s ({} restart(s) in a row before this); \
+                         restarting the session at {} / {}",
+                        stall.as_secs_f32(),
+                        watch.restarts - 1,
+                        q.label(),
+                        codec.name()
+                    );
+                    if let Err(e) = sh.restart(q, codec) {
+                        log::warn!("video stalled: restart not started: {e}");
+                    }
+                }
                 let ended = sh.runner.lock().unwrap().poll();
                 if let Some(ended) = ended {
                     // however the macro ended, release any input left pressed
@@ -588,5 +629,114 @@ mod tests {
         assert!(is_transient(&refused));
         assert_eq!(retry_delay(&refused, false), Duration::from_secs(3));
         assert_eq!(refused.to_string(), format!("{stage}: connection refused"));
+    }
+}
+
+/// How long the window may go without a new picture before the session is restarted. The console sends
+/// pictures at the stream's frame rate even when nothing moves, so this is never an ordinary scene.
+const STALL: Duration = Duration::from_secs(5);
+/// A new session's first picture may take longer (key frame, decoder start).
+const FIRST_PICTURE: Duration = Duration::from_secs(15);
+/// The longest wait between restarts that bring no picture back.
+const MAX_STALL: Duration = Duration::from_secs(300);
+
+/// The top of video recovery, whatever the cause: when no picture comes for a while, the session is
+/// restarted (a new session starts with new keys, a new decoder and a new key frame). Restarts that bring
+/// no picture back wait twice as long each time, so a console that cannot stream is not hammered.
+pub(crate) struct PictureWatch {
+    /// When the wait for a picture began: the last picture, or the end of a hold
+    since: Instant,
+    /// The last picture before the restarts (for the log)
+    last_picture: Option<Instant>,
+    /// Whether this session has shown a picture yet
+    seen: bool,
+    /// Restarts since the last picture
+    pub(crate) restarts: u32,
+}
+
+impl PictureWatch {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self { since: now, last_picture: None, seen: false, restarts: 0 }
+    }
+
+    /// A new picture. Returns how long the picture had stopped, if a restart brought it back.
+    pub(crate) fn picture(&mut self, now: Instant) -> Option<Duration> {
+        let back = if self.restarts > 0 { self.last_picture.map(|at| now - at) } else { None };
+        *self = Self { since: now, last_picture: Some(now), seen: true, restarts: 0 };
+        back
+    }
+
+    /// A new session has started; it gets time for its first picture.
+    pub(crate) fn new_session(&mut self, now: Instant) {
+        self.seen = false;
+        self.hold(now);
+    }
+
+    /// Nothing is expected now (connecting, leaving): the wait starts again afterwards.
+    pub(crate) fn hold(&mut self, now: Instant) {
+        self.since = now;
+    }
+
+    /// Whether to restart now; returns how long there has been no picture.
+    pub(crate) fn stalled(&mut self, now: Instant) -> Option<Duration> {
+        let base = if self.seen { STALL } else { FIRST_PICTURE };
+        let wait = base.saturating_mul(1 << self.restarts.min(8)).min(MAX_STALL);
+        (now - self.since >= wait).then(|| {
+            self.restarts += 1;
+            self.since = now;
+            now - self.last_picture.unwrap_or(self.since)
+        })
+    }
+}
+
+#[cfg(test)]
+mod picture_watch_tests {
+    use super::*;
+
+    #[test]
+    fn steady_pictures_never_restart() {
+        let t0 = Instant::now();
+        let mut w = PictureWatch::new(t0);
+        for i in 0..6000u64 {
+            let now = t0 + Duration::from_millis(16 * i);
+            assert_eq!(w.picture(now), None);
+            assert_eq!(w.stalled(now + Duration::from_millis(15)), None);
+        }
+    }
+
+    #[test]
+    fn a_stall_restarts_and_backs_off_until_a_picture() {
+        let t0 = Instant::now();
+        let mut w = PictureWatch::new(t0);
+        w.picture(t0);
+        assert_eq!(w.stalled(t0 + Duration::from_millis(4900)), None);
+        assert!(w.stalled(t0 + STALL).is_some());
+        assert_eq!(w.restarts, 1);
+        // the restart's new session: connecting holds the wait, then 15 s x 2 for its first picture
+        let t1 = t0 + STALL + Duration::from_secs(4);
+        w.new_session(t1);
+        w.hold(t1);
+        assert_eq!(w.stalled(t1 + Duration::from_secs(29)), None);
+        assert!(w.stalled(t1 + Duration::from_secs(30)).is_some());
+        assert_eq!(w.restarts, 2);
+        // the waits keep growing but stop at the cap
+        let mut t = t1 + Duration::from_secs(30);
+        for _ in 0..10 {
+            t += MAX_STALL;
+            assert!(w.stalled(t).is_some());
+        }
+        // a picture: back to normal, and it says how long it was gone
+        let back = w.picture(t + Duration::from_secs(1));
+        assert_eq!(back, Some(t + Duration::from_secs(1) - t0));
+        assert_eq!(w.restarts, 0);
+        assert_eq!(w.stalled(t + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn the_first_picture_gets_longer() {
+        let t0 = Instant::now();
+        let mut w = PictureWatch::new(t0);
+        assert_eq!(w.stalled(t0 + Duration::from_secs(14)), None);
+        assert!(w.stalled(t0 + FIRST_PICTURE).is_some());
     }
 }

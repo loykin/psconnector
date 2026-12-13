@@ -26,7 +26,7 @@ use crate::video::{self, Assembled, Assembler};
 mod diagnostics;
 mod stats;
 
-use diagnostics::{XorShift, damage, damage_rate, drop_rate, dump_unit};
+use diagnostics::{XorShift, damage, damage_rate, drop_rate, dump_unit, skew_keystream_now};
 use stats::{ArrivalStats, InputStats};
 
 pub const PORT: u16 = 9296;
@@ -448,7 +448,7 @@ impl Stream {
             self.handle_haptics(&p);
             return;
         }
-        let (Some(c), Some(a)) = (self.cipher.as_ref(), self.audio.as_mut()) else { return };
+        let (Some(c), Some(a)) = (self.cipher.as_mut(), self.audio.as_mut()) else { return };
         let now = Instant::now();
         if let Some(prev) = a.last_packet {
             a.max_gap = a.max_gap.max(now - prev);
@@ -456,7 +456,7 @@ impl Stream {
         a.last_packet = Some(now);
         self.haptics.audio_frame = Some(p.frame);
         let mut data = p.data.to_vec();
-        c.remote.xor(p.key_pos, &mut data);
+        c.decrypt(p.key_pos, &mut data);
         for frame in a.reorder.push(p.frame, p.src, p.fec, p.unit_size, &data) {
             a.frames += 1;
             if frame.is_none() {
@@ -479,10 +479,10 @@ impl Stream {
 
     /// Haptics packet: decrypt, pass each new unit on as samples (nothing listening is fine).
     fn handle_haptics(&mut self, p: &audio::AudioPacket<'_>) {
-        let Some(c) = self.cipher.as_ref() else { return };
+        let Some(c) = self.cipher.as_mut() else { return };
         let h = &mut self.haptics;
         let mut data = p.data.to_vec();
-        c.remote.xor(p.key_pos, &mut data);
+        c.decrypt(p.key_pos, &mut data);
         let now = Instant::now();
         let mut first = true;
         for (frame, unit, copy) in haptic_units(h.last, p.frame, p.src, p.fec) {
@@ -550,7 +550,7 @@ impl Stream {
 
     /// Video packet: decrypt → assemble → decoder. Requests a key frame when frames are lost.
     async fn handle_video(&mut self, pkt: &[u8]) {
-        let (Some(c), Some(v)) = (self.cipher.as_ref(), self.video.as_mut()) else { return };
+        let (Some(c), Some(v)) = (self.cipher.as_mut(), self.video.as_mut()) else { return };
         let Some(asm) = v.assembler.as_mut() else { return };
         let Some(p) = video::parse(pkt) else { return };
         // diagnostics: PSCONNECTOR_DROP_VIDEO=0.02 drops that share of video units to exercise FEC recovery
@@ -559,8 +559,12 @@ impl Stream {
         {
             return;
         }
+        if skew_keystream_now() {
+            warn!("decrypting 4 GiB off from now on (PSCONNECTOR_SKEW_KEYSTREAM)");
+            c.skew(1 << 32);
+        }
         let mut data = p.data.to_vec();
-        c.remote.xor(p.key_pos, &mut data);
+        c.decrypt(p.key_pos, &mut data);
         dump_unit(&p, &data);
         let mut out = Vec::new();
         asm.push(p.frame, p.unit, p.src_units(), p.total, data, &mut out);
@@ -873,7 +877,51 @@ pub async fn run(
 mod tests {
     use std::time::Duration;
 
-    use super::{VIDEO_RESYNC_GAP, haptic_units, video_gap_needs_resync};
+    use super::{Assembled, Assembler, VIDEO_RESYNC_GAP, haptic_units, video, video_gap_needs_resync};
+
+    /// Incident "no picture data" (`.working/video-freeze/no-picture-data.md`, K1): the console's keystream
+    /// position passes 4 GiB while its packet header carries only the low 32 bits. Runs the receive path
+    /// (parse, decrypt, assemble) on packets the console would send there.
+    #[test]
+    fn video_still_decrypts_after_the_stream_passes_4_gib() {
+        use crate::crypto::gkcrypt::StreamCipher;
+
+        let secret = [7u8; 32];
+        let handshake = [9u8; 16];
+        // the console's side: encrypts with its full key position
+        let console = StreamCipher::new(&secret, &handshake);
+        let mut receiver = StreamCipher::new(&secret, &handshake);
+        let mut asm = Assembler::new(vec![]);
+        // a slice NAL (TRAIL_R) per frame, each unit prefixed by its 2-byte padding field
+        let slice = |frame: u16| {
+            let mut u = vec![0, 0, 0, 0, 0, 1, 0x02, 0x01];
+            u.extend((0..200u16).map(|i| (i as u8) ^ (frame as u8)));
+            u
+        };
+        let mut console_pos: u64 = (1 << 32) - 600;
+        for frame in 0..4u16 {
+            let plain = slice(frame);
+            let mut enc = plain.clone();
+            console.remote.xor(console_pos, &mut enc);
+            // video header: type 2, frame index, one source unit and no FEC, key position's low 32 bits
+            let mut pkt = vec![0x02, 0, frame as u8];
+            pkt.extend(frame.to_be_bytes());
+            pkt.extend(0u32.to_be_bytes()); // unit 0 of 1 total, 0 FEC
+            pkt.extend([0; 5]);
+            pkt.extend((console_pos as u32).to_be_bytes());
+            pkt.extend([0; 3]);
+            pkt.extend(&enc);
+            console_pos += enc.len() as u64;
+
+            let p = video::parse(&pkt).expect("video packet");
+            let mut data = p.data.to_vec();
+            receiver.decrypt(p.key_pos, &mut data);
+            let mut out = Vec::new();
+            asm.push(p.frame, p.unit, p.src_units(), p.total, data, &mut out);
+            let Some(Assembled::Frame(_, unit)) = out.pop() else { panic!("frame {frame} not assembled") };
+            assert_eq!(unit, plain[2..], "frame {frame} (key position {:#x})", console_pos);
+        }
+    }
 
     #[test]
     fn a_long_video_pause_requests_resynchronisation() {

@@ -40,6 +40,11 @@ GPU supply/picture/upscale commands → window present`
 - **Don't** add periodic resets or IDR requests as a generic cure. Make the simulation express the identified
   stuck state, then make the runtime recognize or prevent that state without mistaking a legitimately static
   scene for a freeze.
+- **Don't** remove or bypass the session restart at the top of recovery (`PictureWatch` in
+  `psconnector-view/src/session.rs`): when no picture is published for 5 s, whatever the cause, the viewer
+  starts a new session, waiting longer after each restart that brings none back. Every `video stalled` line
+  in a log is an incident to diagnose by the procedure above; the restart only ends the freeze. It does not
+  see a stale picture that keeps being published.
 - **Do** use a capture or new content-progress observation only after source review shows which unresolved
   boundary it distinguishes. Record what it can falsify before collecting it; a pile of extra counters is not
   a diagnosis.

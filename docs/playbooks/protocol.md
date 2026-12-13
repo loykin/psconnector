@@ -16,6 +16,8 @@
 - **Do** send everything through the stream task: it is the only writer of the socket, so input from pads,
   macros and the MCP server is encrypted in order with one key position. Two writers once made the console
   decrypt garbage (a PS button press nobody made).
+- **Do** decrypt the console's packets through `StreamCipher::decrypt`, never with the raw header key
+  position: the header holds only its low 32 bits, and a stream passes 4 GiB within an hour of play.
 - **Do** rebuild lost video units from FEC first and ask for a key frame only when that is not enough
   (`video/fec.rs`, `video/packet.rs`).
 - **Do** test loss recovery with the diagnostics switches (`PSCONNECTOR_DROP_VIDEO`, `PSCONNECTOR_NO_FEC`,
