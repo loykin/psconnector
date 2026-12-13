@@ -59,6 +59,20 @@ pub(crate) fn web_address(url: &str) -> Option<&str> {
         .then_some(url)
 }
 
+/// The site of a web address (`ko.wikipedia.org`), as a browser shows it while the address is not being
+/// edited; anything else as it is.
+pub(crate) fn site(text: &str) -> &str {
+    let Some(url) = web_address(text) else { return text };
+    let rest = &url[url.find("://").map_or(0, |i| i + 3)..];
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = match host.rfind(':') {
+        Some(i) if !host.ends_with(']') && host[i + 1..].chars().all(|c| c.is_ascii_digit()) => &host[..i],
+        _ => host,
+    };
+    if host.is_empty() { text } else { host }
+}
+
 /// What the player typed in the guide's one input.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Typed {
@@ -231,6 +245,15 @@ mod tests {
         assert_eq!(typed("boss: malenia"), words("boss: malenia"));
         assert_eq!(typed("v1.2"), words("v1.2"));
         assert_eq!(typed("192.168.0.2/x"), address("https://192.168.0.2/x"));
+    }
+
+    #[test]
+    fn a_page_shows_as_its_site() {
+        assert_eq!(site("https://ko.wikipedia.org/wiki/%EC%97%98"), "ko.wikipedia.org");
+        assert_eq!(site("http://user@a.test:8080?q=1"), "a.test");
+        assert_eq!(site("https://a.test#x"), "a.test");
+        assert_eq!(site("elden ring"), "elden ring");
+        assert_eq!(site(""), "");
     }
 
     #[test]

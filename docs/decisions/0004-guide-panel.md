@@ -116,7 +116,9 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
 - **Guide tab is a small browser per game:** back, forward, reload, home, one input, a star and a list
   button, like a phone's browser. The input opens what looks like a web address (http or https; a bare
   host such as `example.com/x` gets `https://`; other schemes are refused) and searches anything else,
-  with the game's name added, on the search site chosen in the settings (no search API, no key). The
+  with the game's name added, on the search site chosen in the settings (no search API, no key). Like a
+  browser's, the input shows only the page's site (`ko.wikipedia.org`) until it is clicked, then the whole
+  address, selected; on the start page it is empty, with a hint. The
   star is hollow (☆) for a page not kept and full (★) for one kept: a click keeps the page shown as a
   bookmark of this game or removes it. The list button shows the game's bookmarks above the page, where
   they can also be renamed, moved, removed and sorted by name; they are above the page so that nothing

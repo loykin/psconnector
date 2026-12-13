@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 
 use crate::guide::docs::{add_item, doc_name, edit_item, item_text, remove_item};
-use crate::guide::notes::{Block, Span, Typed, blocks, typed};
+use crate::guide::notes::{Block, Span, Typed, blocks, site, typed};
 use crate::guide::{Guide, Source, now_secs, web_address};
 use crate::platform::guide_view::{Event, GuideView, Nav};
 use crate::ui::theme::{self, icon};
@@ -48,10 +48,13 @@ pub(crate) struct GuidePanel {
     events: (Sender<Event>, Receiver<Event>),
     /// Where the page goes this frame (None: hidden)
     page_rect: Option<egui::Rect>,
-    /// The one input, the page it was last filled from, and whether it takes the keyboard next frame
+    /// The one input, the page it was last filled from, whether it takes the keyboard next frame, its id,
+    /// and whether its text is selected whole next frame (it just took the keyboard)
     input: String,
     input_for: Option<String>,
     focus_input: bool,
+    input_id: Option<egui::Id>,
+    select_input: bool,
     /// The start page is shown instead of the page
     home: bool,
     /// The bookmarks list above the page, in edit mode, a bookmark being renamed
@@ -95,6 +98,8 @@ impl Default for GuidePanel {
             input: String::new(),
             input_for: None,
             focus_input: false,
+            input_id: None,
+            select_input: false,
             home: false,
             show_bookmarks: false,
             edit_bookmarks: false,
@@ -503,21 +508,42 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
                 } else {
                     p.home = true;
                     p.focus_input = true;
+                    p.input.clear();
+                    p.input_for = None;
                 }
             }
         }
         let right = if p.view.is_some() { 2.0 * tools } else { 0.0 };
-        let hint = match g.context.game_name() {
-            Some(game) => format!("{}  Search {game} or type an address", icon::SEARCH),
-            None => format!("{}  Search or type an address", icon::SEARCH),
-        };
+        // like a browser: the site only, the whole address (selected) once it takes the keyboard
+        let focused = p.input_id.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
+        if let Some(id) = p.input_id.filter(|_| focused && std::mem::take(&mut p.select_input)) {
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let all = egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(p.input.chars().count()),
+            );
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), id);
+        }
+        let mut shown_site = site(&p.input).to_string();
+        let text = if focused { &mut p.input } else { &mut shown_site };
         let r = ui.add(
-            theme::field(&mut p.input, theme::size::CONTROL)
-                .hint_text(hint)
+            theme::field(text, theme::size::CONTROL)
+                .id_salt("guide_input")
+                .hint_text(format!("{}  Search or enter address", icon::SEARCH))
                 .desired_width(ui.available_width() - right),
         );
+        if !focused && r.changed() {
+            // typed in the same frame it took the keyboard
+            p.input = shown_site;
+        }
+        p.input_id = Some(r.id);
         if std::mem::take(&mut p.focus_input) {
             r.request_focus();
+        }
+        if r.gained_focus() && !p.input.is_empty() {
+            p.select_input = true;
+            ui.ctx().request_repaint();
         }
         input_focused = r.has_focus();
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
