@@ -179,6 +179,15 @@ pub(crate) mod guide_view {
         Open(String),
     }
 
+    /// A move in the page's history.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[allow(dead_code)] // used only by the systems with a web view
+    pub(crate) enum Nav {
+        Back,
+        Forward,
+        Reload,
+    }
+
     /// `new` gives None where the system has no web view; pages then open in the default browser.
     pub(crate) use super::imp::GuideView;
 

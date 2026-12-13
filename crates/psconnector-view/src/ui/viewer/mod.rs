@@ -194,7 +194,7 @@ impl Viewer {
         if self.guide_open && !fullscreen {
             self.guide_panel(ui, frame);
         }
-        self.guide_follow(fullscreen);
+        self.guide_follow(fullscreen, egui::Popup::is_any_open(&ctx));
 
         let latest = self.shared.client().frame();
         let version = self.shared.picture_version.load(Ordering::SeqCst);

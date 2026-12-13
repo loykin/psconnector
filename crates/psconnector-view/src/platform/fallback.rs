@@ -79,4 +79,8 @@ impl GuideView {
     pub(crate) fn release_keyboard(&self) {
         match *self {}
     }
+
+    pub(crate) fn navigate(&mut self, _to: super::guide_view::Nav) {
+        match *self {}
+    }
 }

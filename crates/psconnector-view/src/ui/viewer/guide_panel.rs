@@ -7,9 +7,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
 
+use crate::guide::notes::typed_address;
 use crate::guide::notes::{Block, Span, blocks};
 use crate::guide::{Guide, Source, now_secs, web_address};
-use crate::platform::guide_view::{Event, GuideView};
+use crate::platform::guide_view::{Event, GuideView, Nav};
 use crate::ui::theme::{self, icon};
 
 use super::Viewer;
@@ -34,6 +35,9 @@ pub(crate) struct GuidePanel {
     /// Where the page goes this frame (None: hidden)
     page_rect: Option<egui::Rect>,
     search: String,
+    /// The address field, and the page it was last filled from
+    address: String,
+    address_for: Option<String>,
     new_game: String,
     other_name: String,
     place: String,
@@ -51,6 +55,8 @@ impl Default for GuidePanel {
             events: channel(),
             page_rect: None,
             search: String::new(),
+            address: String::new(),
+            address_for: None,
             new_game: String::new(),
             other_name: String::new(),
             place: String::new(),
@@ -84,9 +90,9 @@ impl Viewer {
     }
 
     /// After the side panels: the page follows the Guide tab's area, or hides; what the page reported is
-    /// taken in.
-    pub(crate) fn guide_follow(&mut self, fullscreen: bool) {
-        let rect = if self.guide_open && !fullscreen { self.guide.page_rect.take() } else { None };
+    /// taken in. While an egui popup is open the page hides, as the popup would be drawn under it.
+    pub(crate) fn guide_follow(&mut self, fullscreen: bool, popup_open: bool) {
+        let rect = if self.guide_open && !fullscreen && !popup_open { self.guide.page_rect.take() } else { None };
         self.guide.page_rect = None;
         let Some(view) = &mut self.guide.view else { return };
         match rect {
@@ -275,8 +281,46 @@ impl Viewer {
             ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
         let mut open_link = None;
         match p.tab {
-            Tab::Guide => match &p.view {
-                Some(_) => p.page_rect = Some(area),
+            Tab::Guide => match &mut p.view {
+                Some(view) => {
+                    // ---- address, history
+                    let page = g.page.as_ref().map(|(u, _)| u.clone());
+                    let mut field_focused = false;
+                    inner.horizontal(|ui| {
+                        if theme::icon_button(ui, "←", "Back").clicked() {
+                            view.navigate(Nav::Back);
+                        }
+                        if theme::icon_button(ui, "→", "Forward").clicked() {
+                            view.navigate(Nav::Forward);
+                        }
+                        if theme::icon_button(ui, icon::RELOAD, "Reload").clicked() {
+                            view.navigate(Nav::Reload);
+                        }
+                        let r = ui.add(
+                            theme::field(&mut p.address, theme::size::CONTROL)
+                                .hint_text("Address (https://…)")
+                                .desired_width(ui.available_width()),
+                        );
+                        field_focused = r.has_focus();
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            match typed_address(&p.address) {
+                                Ok(url) => {
+                                    p.error = None;
+                                    view.load(&url, 0.0);
+                                    p.address = url;
+                                }
+                                Err(e) => p.error = Some(e),
+                            }
+                        }
+                    });
+                    if !field_focused && page != p.address_for {
+                        p.address = page.clone().unwrap_or_default();
+                        p.address_for = page;
+                    }
+                    inner.add_space(4.0);
+                    let top = inner.cursor().min.y;
+                    p.page_rect = Some(egui::Rect::from_min_max(egui::pos2(area.min.x, top), area.max));
+                }
                 None => {
                     inner.label(theme::caption(
                         &inner,

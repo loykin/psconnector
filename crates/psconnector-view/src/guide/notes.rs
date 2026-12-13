@@ -56,6 +56,23 @@ pub(crate) fn web_address(url: &str) -> Option<&str> {
         .then_some(url)
 }
 
+/// What the player typed in the address field, as an address to open: http and https only, and a bare host
+/// (`example.com/path`) as https.
+pub(crate) fn typed_address(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if let Some(url) = web_address(text) {
+        return Ok(url.to_string());
+    }
+    if text.contains("://") || text.contains(':') && !text.contains('.') {
+        return Err("only http and https addresses open".into());
+    }
+    let host = text.split('/').next().unwrap_or_default();
+    if host.contains('.') && !text.contains(char::is_whitespace) && !host.starts_with('.') {
+        return Ok(format!("https://{text}"));
+    }
+    Err("not a web address (search for words below)".into())
+}
+
 /// Reads a note's text.
 pub(crate) fn blocks(text: &str) -> Vec<Block> {
     text.lines()
@@ -144,6 +161,16 @@ mod tests {
         );
         assert_eq!(b[4], Block::Line(vec![text("#tag")]));
         assert_eq!(b[5], Block::Line(vec![text("[run](javascript:alert(1))")]));
+    }
+
+    #[test]
+    fn typed_addresses_are_web_addresses_only() {
+        assert_eq!(typed_address(" https://a.test/x "), Ok("https://a.test/x".into()));
+        assert_eq!(typed_address("fextralife.com/elden"), Ok("https://fextralife.com/elden".into()));
+        assert!(typed_address("file:///etc/passwd").is_err());
+        assert!(typed_address("javascript:alert(1)").is_err());
+        assert!(typed_address("about:blank").is_err());
+        assert!(typed_address("elden ring boss").is_err());
     }
 
     #[test]

@@ -180,6 +180,18 @@ impl GuideView {
         let _ = self.view.set_visible(visible);
     }
 
+    /// Back, forward or reload, in the page's own history.
+    pub(crate) fn navigate(&mut self, to: super::guide_view::Nav) {
+        use super::guide_view::Nav;
+        self.remember_scroll();
+        let _ = match to {
+            Nav::Back => self.view.go_back(),
+            // wry has no call for it; the page's history does the same
+            Nav::Forward => self.view.evaluate_script("history.forward()"),
+            Nav::Reload => self.view.reload(),
+        };
+    }
+
     /// Gives the keyboard back to the window (a click on the video).
     pub(crate) fn release_keyboard(&self) {
         if self.visible {

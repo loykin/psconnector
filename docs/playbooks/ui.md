@@ -36,7 +36,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 - **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
-  or the window goes full screen. It asks sites for their phone layout (an iPhone Safari user agent), since
+  the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
   the panel is narrow; a site that still overflows is the site's own layout.
 - **Don't** let the page take the game's input: the keyboard goes to the page or the search box only while it
   has focus, and a click on the video gives it back. Pads are read by our drivers, never as key events.
