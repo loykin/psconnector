@@ -94,7 +94,8 @@ replaces ADR 0001's separate Picture panel, not its split between kept settings 
 - **Guide tab:** the page, in the system web view placed over the tab's area (moved with `set_bounds` when
   the area changes), hidden when the panel is closed or the window is in full screen. A system without a
   web view opens the address in the default browser. The view keeps its site data (cookies, consents, a
-  site's sign-in), unlike the PSN sign-in window, which keeps nothing.
+  site's sign-in), unlike the PSN sign-in window, which keeps nothing. It presents itself as Safari on an
+  iPhone, so sites serve the narrow layout the panel's width needs.
 - **Notes tab:** notes drawn by egui as plain text with headings, lists and links (a small Markdown
   subset). Notes never run scripts; a link opens in the Guide tab.
 - **Recent tab:** the game's remembered pages.

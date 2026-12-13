@@ -88,6 +88,11 @@ pub(crate) struct GuideView {
     page: Option<String>,
 }
 
+/// The guide view says it is Safari on an iPhone: the panel is about 400 points wide, and sites serve their
+/// narrow layout to a phone (a desktop layout is cut off on the right).
+const PHONE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 \
+    (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+
 /// Reports how far down the page is read, 0..1.
 const SCROLL_FRACTION: &str = "(() => { const h = document.documentElement.scrollHeight - window.innerHeight; \
     return h > 0 ? window.scrollY / h : 0; })()";
@@ -101,6 +106,7 @@ impl GuideView {
         let (loaded, titled, opened) = (events.clone(), events.clone(), events.clone());
         let view = wry::WebViewBuilder::new()
             .with_visible(false)
+            .with_user_agent(PHONE_USER_AGENT)
             .with_on_page_load_handler(move |event, url| {
                 let _ = loaded.send(match event {
                     wry::PageLoadEvent::Started => Event::Started(url),
