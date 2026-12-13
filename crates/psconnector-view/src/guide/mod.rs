@@ -279,6 +279,11 @@ impl Guide {
         self.context.set_place(Fact::new(place, source, confidence, Instant::now()))
     }
 
+    /// The player says the place is not known any more.
+    pub(crate) fn clear_place(&mut self) {
+        self.context.place = None;
+    }
+
     /// Asks the panel to show `url` (a web address only). Where there is no web view it opens in the
     /// default browser.
     pub(crate) fn open_url(&mut self, url: &str, scroll: f32) -> Result<(), String> {

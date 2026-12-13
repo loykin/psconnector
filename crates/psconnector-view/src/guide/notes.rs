@@ -59,21 +59,48 @@ pub(crate) fn web_address(url: &str) -> Option<&str> {
         .then_some(url)
 }
 
-/// What the player typed in the address field, as an address to open: http and https only, and a bare host
-/// (`example.com/path`) as https.
-pub(crate) fn typed_address(text: &str) -> Result<String, String> {
+/// What the player typed in the guide's one input.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Typed {
+    /// An http or https address to open
+    Address(String),
+    /// Words to search for
+    Words(String),
+}
+
+/// Reads the guide's input like a browser does: an http or https address opens, a bare host with a top-level
+/// domain (`example.com/path`) opens as https, another scheme is refused, and anything else is searched.
+pub(crate) fn typed(text: &str) -> Result<Typed, String> {
     let text = text.trim();
+    if text.is_empty() {
+        return Err("nothing typed".into());
+    }
     if let Some(url) = web_address(text) {
-        return Ok(url.to_string());
+        return Ok(Typed::Address(url.to_string()));
     }
-    if text.contains("://") || text.contains(':') && !text.contains('.') {
-        return Err("only http and https addresses open".into());
+    if !text.contains(char::is_whitespace) {
+        // another scheme (file:, javascript:, about:, ...) is refused, not searched
+        let scheme = text.split(':').next().unwrap_or_default();
+        let has_scheme = text.contains(':')
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            && !text[scheme.len() + 1..].starts_with(|c: char| c.is_ascii_digit());
+        if text.contains("://") || has_scheme {
+            return Err("only http and https addresses open".into());
+        }
+        let host = text.split('/').next().unwrap_or_default();
+        let host_name = host.split(':').next().unwrap_or_default();
+        let top = host_name.rsplit('.').next().unwrap_or_default();
+        let ip = host_name.split('.').count() == 4 && host_name.split('.').all(|n| n.parse::<u8>().is_ok());
+        let domain = host_name.contains('.')
+            && !host_name.starts_with('.')
+            && top.len() >= 2
+            && top.chars().all(|c| c.is_ascii_alphabetic());
+        if domain || ip {
+            return Ok(Typed::Address(format!("https://{text}")));
+        }
     }
-    let host = text.split('/').next().unwrap_or_default();
-    if host.contains('.') && !text.contains(char::is_whitespace) && !host.starts_with('.') {
-        return Ok(format!("https://{text}"));
-    }
-    Err("not a web address (search for words below)".into())
+    Ok(Typed::Words(text.to_string()))
 }
 
 /// Reads a note's text.
@@ -190,12 +217,20 @@ mod tests {
 
     #[test]
     fn typed_addresses_are_web_addresses_only() {
-        assert_eq!(typed_address(" https://a.test/x "), Ok("https://a.test/x".into()));
-        assert_eq!(typed_address("fextralife.com/elden"), Ok("https://fextralife.com/elden".into()));
-        assert!(typed_address("file:///etc/passwd").is_err());
-        assert!(typed_address("javascript:alert(1)").is_err());
-        assert!(typed_address("about:blank").is_err());
-        assert!(typed_address("elden ring boss").is_err());
+        let address = |u: &str| Ok(Typed::Address(u.into()));
+        let words = |w: &str| Ok(Typed::Words(w.into()));
+        assert_eq!(typed(" https://a.test/x "), address("https://a.test/x"));
+        assert_eq!(typed("fextralife.com/elden"), address("https://fextralife.com/elden"));
+        assert_eq!(typed("localhost.test:8080/x"), address("https://localhost.test:8080/x"));
+        assert!(typed("file:///etc/passwd").is_err());
+        assert!(typed("javascript:alert(1)").is_err());
+        assert!(typed("about:blank").is_err());
+        assert!(typed("  ").is_err());
+        assert_eq!(typed("elden ring boss"), words("elden ring boss"));
+        assert_eq!(typed("malenia"), words("malenia"));
+        assert_eq!(typed("boss: malenia"), words("boss: malenia"));
+        assert_eq!(typed("v1.2"), words("v1.2"));
+        assert_eq!(typed("192.168.0.2/x"), address("https://192.168.0.2/x"));
     }
 
     #[test]

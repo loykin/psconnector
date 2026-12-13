@@ -65,6 +65,93 @@ pub(crate) fn tick(text: &str, item: usize, set: Option<bool>) -> Option<(String
     state.map(|s| (out, s))
 }
 
+/// The line of checklist item `item`: its byte range in `text` and where its box is.
+fn item_line(text: &str, item: usize) -> Option<(usize, &str, usize)> {
+    let mut seen = 0;
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some((at, _)) = check_box(line) {
+            if seen == item {
+                return Some((start, line, at));
+            }
+            seen += 1;
+        }
+        start += line.len();
+    }
+    None
+}
+
+/// One line of item text: no line breaks.
+fn one_line(words: &str) -> String {
+    words.split(['\n', '\r']).map(str::trim).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The words of checklist item `item`.
+pub(crate) fn item_text(text: &str, item: usize) -> Option<String> {
+    let (_, line, at) = item_line(text, item)?;
+    Some(line[at + 2..].trim().to_string())
+}
+
+/// Gives checklist item `item` new words, keeping its box. None if there is no such item.
+pub(crate) fn edit_item(text: &str, item: usize, words: &str) -> Option<String> {
+    let (start, line, at) = item_line(text, item)?;
+    let end = if line.ends_with("\r\n") {
+        "\r\n"
+    } else if line.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let words = one_line(words);
+    let mut out = String::with_capacity(text.len() + words.len());
+    out.push_str(&text[..start]);
+    out.push_str(&line[..at + 2]);
+    if !words.is_empty() {
+        out.push(' ');
+        out.push_str(&words);
+    }
+    out.push_str(end);
+    out.push_str(&text[start + line.len()..]);
+    Some(out)
+}
+
+/// Removes checklist item `item`'s line. None if there is no such item.
+pub(crate) fn remove_item(text: &str, item: usize) -> Option<String> {
+    let (start, line, _) = item_line(text, item)?;
+    Some(format!("{}{}", &text[..start], &text[start + line.len()..]))
+}
+
+/// Adds an unticked checklist item after item `after` (with its indent and bullet), or at the end of the
+/// text when `after` is None. None if there is no such item or no words.
+pub(crate) fn add_item(text: &str, after: Option<usize>, words: &str) -> Option<String> {
+    let words = one_line(words);
+    if words.is_empty() {
+        return None;
+    }
+    match after {
+        Some(item) => {
+            let (start, line, at) = item_line(text, item)?;
+            let end = start + line.len();
+            let mut out = text[..end].to_string();
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&line[..at - 1]);
+            out.push_str(&format!("[ ] {words}\n"));
+            out.push_str(&text[end..]);
+            Some(out)
+        }
+        None => {
+            let mut out = text.to_string();
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&format!("- [ ] {words}\n"));
+            Some(out)
+        }
+    }
+}
+
 /// One game's documents.
 pub(crate) struct Docs {
     dir: PathBuf,
@@ -165,6 +252,13 @@ impl Docs {
         Ok(state)
     }
 
+    /// Changes a document's text with `f` (None: nothing to change) and writes it back.
+    pub(crate) fn change(&self, name: &str, f: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+        let text = self.read(name)?;
+        let text = f(&text).ok_or_else(|| format!("{name} changed; try again"))?;
+        self.write(name, &text)
+    }
+
     /// A name not taken yet, from `base`.
     pub(crate) fn free_name(&self, base: &str) -> String {
         let base = doc_name(base).unwrap_or_else(|_| "Note".into());
@@ -208,6 +302,22 @@ mod tests {
         assert!(t.contains("- [x]\n"));
         assert!(tick(&t, 3, None).is_none());
         assert_eq!(t.lines().count(), text.lines().count());
+    }
+
+    #[test]
+    fn checklist_items_change_in_place() {
+        let text = "# Run\n- [ ] key\n  * [x] map\nend";
+        assert_eq!(item_text(text, 1).as_deref(), Some("map"));
+        assert_eq!(edit_item(text, 0, "gold\nkey ").unwrap(), "# Run\n- [ ] gold key\n  * [x] map\nend");
+        assert_eq!(edit_item(text, 1, "").unwrap(), "# Run\n- [ ] key\n  * [x]\nend");
+        assert_eq!(remove_item(text, 0).unwrap(), "# Run\n  * [x] map\nend");
+        assert_eq!(add_item(text, Some(1), "boss").unwrap(), "# Run\n- [ ] key\n  * [x] map\n  * [ ] boss\nend");
+        assert_eq!(add_item("- [ ] a", Some(0), "b").unwrap(), "- [ ] a\n- [ ] b\n");
+        assert_eq!(add_item("# Run", None, "a").unwrap(), "# Run\n- [ ] a\n");
+        assert!(add_item(text, None, "  ").is_none());
+        assert!(edit_item(text, 2, "x").is_none());
+        assert!(remove_item(text, 2).is_none());
+        assert_eq!(edit_item("- [ ] a\r\n", 0, "b").unwrap(), "- [ ] b\r\n");
     }
 
     #[test]
