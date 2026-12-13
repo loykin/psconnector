@@ -21,8 +21,9 @@ use super::Viewer;
 const WIDTH: f32 = 420.0;
 /// The narrowest page the panel keeps: phone layouts are made for 375 CSS pixels and up.
 const MIN_PAGE: f32 = 375.0;
-/// The most of the window the panel takes when dragged.
+/// The most of the window the panel takes when dragged, and when expanded.
 const MAX_SHARE: f32 = 0.5;
+const EXPANDED_SHARE: f32 = 0.6;
 /// The narrowest the video gets beside the panel: it is never hidden.
 const MIN_VIDEO: f32 = 320.0;
 /// The recent games offered as one-click choices.
@@ -38,8 +39,9 @@ enum Tab {
 /// The panel's own state, kept while the panel is closed.
 pub(crate) struct GuidePanel {
     tab: Tab,
-    /// The width the player chose (kept between runs)
+    /// The width the player chose (kept between runs), and whether the panel is expanded over it
     width: f32,
+    expanded: bool,
     view: Option<GuideView>,
     /// A web view was asked for (made once, on first showing the Guide tab)
     tried_view: bool,
@@ -85,6 +87,7 @@ impl Default for GuidePanel {
         Self {
             tab: Tab::default(),
             width: crate::guide::panel_width().unwrap_or(WIDTH),
+            expanded: false,
             view: None,
             tried_view: false,
             events: channel(),
@@ -207,14 +210,29 @@ impl Viewer {
         let window = ui.ctx().content_rect().width();
         let room = ui.available_width() - MIN_VIDEO;
         let min = MIN_PAGE + 2.0 * f32::from(theme::size::PANEL_PAD);
-        let width = panel_width(self.guide.width, min, window * MAX_SHARE, room);
-        let (closed, rect) =
-            theme::left_panel_fixed(ui, "guide", width, "Guide", |_| {}, |ui| self.guide_body(ui, frame, &mut g));
+        let share = if self.guide.expanded { EXPANDED_SHARE } else { MAX_SHARE };
+        let wanted = if self.guide.expanded { window * EXPANDED_SHARE } else { self.guide.width };
+        let width = panel_width(wanted, min, window * share, room);
+        let mut expanded = self.guide.expanded;
+        let (closed, rect) = theme::left_panel_fixed(
+            ui,
+            "guide",
+            width,
+            "Guide",
+            |ui| {
+                let tip = if expanded { "Back to the width you set" } else { "Widen the guide; the video shrinks" };
+                if theme::toggle_button(ui, "↔", "Expand", expanded).on_hover_text(tip).clicked() {
+                    expanded = !expanded;
+                }
+            },
+            |ui| self.guide_body(ui, frame, &mut g),
+        );
+        self.guide.expanded = expanded;
         if closed {
             self.guide_open = false;
         }
-        // the edge between the panel and the video: drag to set the width
-        {
+        // the edge between the panel and the video: drag to set the width (not while expanded)
+        if !self.guide.expanded {
             let edge = egui::Rect::from_x_y_ranges(rect.max.x - 6.0..=rect.max.x, rect.y_range());
             let r = ui.interact(edge, ui.scope_id().with("guide_edge"), egui::Sense::drag());
             if r.hovered() || r.dragged() {

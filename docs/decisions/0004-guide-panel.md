@@ -80,7 +80,8 @@ replaces ADR 0001's separate Picture panel, not its split between kept settings 
 The player sets the guide's width by dragging the edge between the panel and the video; the width is kept
 between runs. It is at least wide enough for a phone layout (a page of 375 CSS pixels), at most half the
 window, and never so wide that the video gets less than 320 points; the video takes the rest at 16:9 and
-the page follows the panel every frame.
+the page follows the panel every frame. "Expand" in the panel's header widens it to about 60% of the
+window (the video shrinks into what is left, never hidden); turning it off returns to the width set.
 
 The panel is for a player in the middle of a game, not for someone managing data: it reads like a
 phone's browser and notes app, says nothing about where things are kept, and never shows where a fact
