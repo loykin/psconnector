@@ -325,12 +325,12 @@ pub fn side_panel(
     description: Option<&str>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    side_panel_with(ui, id, width, title, description, true, body)
+    side_panel_with(ui, egui::Panel::right(id.to_string()), width, title, description, true, body)
 }
 
-/// A [`side_panel`] whose body fills the panel's height without scrolling, for a panel that lays out its
-/// own areas (the guide: a web page over one of them).
-pub fn side_panel_fixed(
+/// A [`side_panel`] on the left of the video whose body fills the panel's height without scrolling, for a
+/// panel that lays out its own areas (the guide: a web page over one of them).
+pub fn left_panel_fixed(
     ui: &mut Ui,
     id: &str,
     width: f32,
@@ -338,12 +338,12 @@ pub fn side_panel_fixed(
     description: Option<&str>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    side_panel_with(ui, id, width, title, description, false, body)
+    side_panel_with(ui, egui::Panel::left(id.to_string()), width, title, description, false, body)
 }
 
 fn side_panel_with(
     ui: &mut Ui,
-    id: &str,
+    panel: egui::Panel,
     width: f32,
     title: &str,
     description: Option<&str>,
@@ -360,7 +360,7 @@ fn side_panel_with(
         bottom: pad,
     });
     let mut closed = false;
-    egui::Panel::right(id.to_string()).exact_size(width).resizable(false).frame(frame).show(ui, |ui| {
+    panel.exact_size(width).resizable(false).frame(frame).show(ui, |ui| {
         egui::Frame::new().inner_margin(Margin { right: gutter, ..Margin::ZERO }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).strong().size(size::TITLE));

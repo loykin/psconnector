@@ -63,9 +63,14 @@ it believes it, and a newer fact from a stronger source wins: the player over an
 
 ### What is shown: the guide panel
 
-A third side panel (`Side::Guide`) beside the video, next to Picture and Settings:
+A panel on the **left** of the video, open or closed on its own (`Viewer::guide_open`, the Guide button in
+the bar). The right side keeps the settings, so the guide and the settings can be open together; the video
+takes what is left between them, at 16:9. To make room on the right, the Picture panel becomes the first
+section of the settings panel (shown only while streaming), still beside the video and applied live: this
+replaces ADR 0001's separate Picture panel, not its split between kept settings and live tools.
 
 ```text
+ guide (left)                                 video (16:9)        settings (right, with Picture)
 ┌ Guide ─────────────────────────────── × ┐
 │ [Like a Dragon 8 ▾] preset  · Change    │  game: value and source
 │ Place: Hawaii, Aloha Beach · 2 min ago  │  place: last seen, age, source
@@ -97,7 +102,8 @@ A third side panel (`Side::Guide`) beside the video, next to Picture and Setting
   address to the search site chosen in the settings (no search API, no key).
 - **When the game becomes known** (picked, preset, a suggestion accepted, set by an AI), the panel opens on
   that game's last page at the place it was left; a game with nothing saved opens the search for its name.
-  A setting turns the opening off; full screen leaves the panel closed.
+  A setting turns the opening off; full screen leaves the panel closed. A page asked for (by the port or a
+  game becoming known) opens the guide panel whatever the right side shows.
 
 ### Open to AI: the command port and MCP
 

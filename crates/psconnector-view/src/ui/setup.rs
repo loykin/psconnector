@@ -527,7 +527,7 @@ impl Setup {
             enabled: idle,
             live: false,
         };
-        let (closed, picked) = settings::panel(ui, &mut self.settings_section, &stream, gpu, pad);
+        let (closed, picked) = settings::panel(ui, &mut self.settings_section, &stream, gpu, pad, None);
         if let Some(s) = picked {
             self.set_stream(s);
         }

@@ -1,14 +1,16 @@
 //! Settings: choices kept between runs, in one panel that is the same on the start screen and in the viewer
 //! (docs/playbooks/ui.md). A list on the left picks a section; each section is one purpose:
 //!
+//! - Picture (only while streaming): the live picture adjustment and the game presets
+//!   (`ui/viewer/picture_panel.rs`), for this session only; the panel sits beside the video so the change
+//!   can be watched.
 //! - Stream: what the console sends (agreed when connecting, so a change while streaming reconnects), with
 //!   the common combinations in Quick setup on top.
 //! - Display: how this computer scales the picture to the window.
 //! - Controller: the connected pad's own settings.
 //! - Guide: the guide panel's search site and whether a known game opens its page (ADR 0004).
 //!
-//! What a section offers follows the stream's plan (`Stream::plan`). The picture adjustment is not here: it
-//! is a tool used while watching (`ui/viewer/picture_panel.rs`).
+//! What a section offers follows the stream's plan (`Stream::plan`).
 //!
 //! Measured button to changed frame on a PS5 (M2 Pro, wired): every SDR stream 161-176 ms whatever the
 //! resolution or codec, HDR 15-20 ms more, AI upscaling 3-5 ms more.
@@ -31,6 +33,7 @@ const LIST_WIDTH: f32 = 104.0;
 /// The sections, one per purpose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Section {
+    Picture,
     #[default]
     Stream,
     Display,
@@ -39,13 +42,15 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 4] = [Section::Stream, Section::Display, Section::Controller, Section::Guide];
+    const ALL: [Section; 5] =
+        [Section::Picture, Section::Stream, Section::Display, Section::Controller, Section::Guide];
 
     fn label(self) -> &'static str {
         match self {
             Self::Stream => "Stream",
             Self::Display => "Display",
             Self::Controller => "Controller",
+            Self::Picture => "Picture",
             Self::Guide => "Guide",
         }
     }
@@ -127,20 +132,24 @@ pub(crate) struct StreamState {
 }
 
 /// The settings panel. Returns whether it was closed and a new stream when one was picked; display and
-/// controller changes are applied here.
+/// controller changes are applied here. `picture` draws the Picture section, which only the viewer has.
 pub(crate) fn panel(
     ui: &mut egui::Ui,
     section: &mut Section,
     stream: &StreamState,
     gpu: Option<&GpuVideo>,
     pad: Pad,
+    mut picture: Option<&mut dyn FnMut(&mut egui::Ui)>,
 ) -> (bool, Option<Stream>) {
+    if picture.is_none() && *section == Section::Picture {
+        *section = Section::default();
+    }
     let mut picked = None;
     let closed = theme::side_panel(ui, "settings", WIDTH, "Settings", None, |ui| {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(LIST_WIDTH);
-                for s in Section::ALL {
+                for s in Section::ALL.into_iter().filter(|s| *s != Section::Picture || picture.is_some()) {
                     if theme::nav_item(ui, *section == s, s.label(), LIST_WIDTH).clicked() {
                         *section = s;
                     }
@@ -148,6 +157,11 @@ pub(crate) fn panel(
             });
             ui.separator();
             ui.vertical(|ui| match section {
+                Section::Picture => {
+                    if let Some(draw) = picture.as_mut() {
+                        draw(ui);
+                    }
+                }
                 Section::Stream => picked = stream_section(ui, stream, gpu),
                 Section::Display => match gpu {
                     Some(g) => display(ui, g, stream.current),

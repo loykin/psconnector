@@ -1,5 +1,6 @@
-//! The picture panel beside the video: a tool used while watching the game (game presets, colour range and
-//! the adjustment sliders), for this session only. Settings kept between runs are in `ui::settings`.
+//! The Picture section of the settings panel, shown only while streaming: a tool used while watching the game
+//! (game presets, colour range and the adjustment sliders), for this session only. The panel sits beside the
+//! video, so the change can be watched while sliding.
 
 use eframe::egui;
 use psconnector::VideoRange;
@@ -11,8 +12,8 @@ use crate::video::{picture, presets};
 use super::Viewer;
 
 impl Viewer {
-    /// The picture controls, as a panel beside the video so the change can be watched while sliding.
-    pub(crate) fn picture_panel(&mut self, ui: &mut egui::Ui) {
+    /// The picture controls (the settings panel's Picture section).
+    pub(crate) fn picture_section(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui);
         let mut p = *self.shared.picture.lock().unwrap();
         let before = p;
@@ -26,7 +27,9 @@ impl Viewer {
         } else {
             "Not used with this stream: HDR is shown as the console sends it."
         };
-        let closed = theme::side_panel(ui, "picture", 320.0, "Picture", Some(description), |ui| {
+        ui.label(theme::caption(ui, description));
+        ui.add_space(8.0);
+        ui.scope(|ui| {
             // HDR10 goes past the adjustment (`video::plan`)
             ui.add_enabled_ui(plan.adjust, |ui| {
                 let current_range = *self.shared.video_range.lock().unwrap();
@@ -138,9 +141,6 @@ impl Viewer {
                 }
             });
         });
-        if closed {
-            self.side = super::Side::None;
-        }
         if p != before {
             self.shared.set_picture(p);
         }

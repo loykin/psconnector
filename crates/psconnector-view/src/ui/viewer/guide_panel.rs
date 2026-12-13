@@ -1,4 +1,4 @@
-//! The guide panel beside the video (ADR 0004): the game and the place, then the Guide, Notes and Recent
+//! The guide panel on the left of the video (ADR 0004): the game and the place, then the Guide, Notes and Recent
 //! tabs, and a search box. The Guide tab is a system web view (`platform::guide_view`) placed over the tab's
 //! area; the window only reserves the space, so drawing the stream does not change. Notes are drawn here as
 //! plain text and never run as a page.
@@ -12,7 +12,7 @@ use crate::guide::{Guide, Source, now_secs, web_address};
 use crate::platform::guide_view::{Event, GuideView};
 use crate::ui::theme::{self, icon};
 
-use super::{Side, Viewer};
+use super::Viewer;
 
 const WIDTH: f32 = 420.0;
 
@@ -70,15 +70,13 @@ fn ago(secs: u64) -> String {
 }
 
 impl Viewer {
-    /// Before the side panels: a page asked for opens the panel when no other side panel is open.
+    /// Before the panels: a page asked for opens the guide on its Guide tab (not in full screen).
     pub(crate) fn guide_reveal(&mut self, fullscreen: bool) {
         let mut g = self.shared.guide.lock().unwrap();
         let Some(open) = g.open.as_mut().filter(|o| o.reveal) else { return };
         open.reveal = false;
-        if self.side == Side::None && !fullscreen {
-            self.side = Side::Guide;
-        }
-        if self.side == Side::Guide {
+        if !fullscreen {
+            self.guide_open = true;
             self.guide.tab = Tab::Guide;
         }
     }
@@ -86,7 +84,7 @@ impl Viewer {
     /// After the side panels: the page follows the Guide tab's area, or hides; what the page reported is
     /// taken in.
     pub(crate) fn guide_follow(&mut self, fullscreen: bool) {
-        let rect = if self.side == Side::Guide && !fullscreen { self.guide.page_rect.take() } else { None };
+        let rect = if self.guide_open && !fullscreen { self.guide.page_rect.take() } else { None };
         self.guide.page_rect = None;
         let Some(view) = &mut self.guide.view else { return };
         match rect {
@@ -126,11 +124,11 @@ impl Viewer {
     pub(crate) fn guide_panel(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let shared = self.shared.clone();
         let mut g = shared.guide.lock().unwrap();
-        let closed = theme::side_panel_fixed(ui, "guide", WIDTH, "Guide", None, |ui| {
+        let closed = theme::left_panel_fixed(ui, "guide", WIDTH, "Guide", None, |ui| {
             self.guide_body(ui, frame, &mut g);
         });
         if closed {
-            self.side = Side::None;
+            self.guide_open = false;
         }
     }
 

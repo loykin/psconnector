@@ -41,11 +41,12 @@ impl Viewer {
             } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
                 self.shared.recorder.start();
             }
-            // right: the tools, Picture · Guide · sound · Settings · ⋯ (drawn right to left)
+            // right: the tools, Guide · sound · Settings · ⋯ (drawn right to left)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.more_menu(ui, r);
                 let open = self.side == super::Side::Settings;
-                let settings = theme::icon_toggle(ui, icon::GEAR, "Settings: stream, display, controller", open);
+                let settings =
+                    theme::icon_toggle(ui, icon::GEAR, "Settings: picture, stream, display, controller, guide", open);
                 if settings.clicked() {
                     self.toggle_side(super::Side::Settings);
                 }
@@ -58,17 +59,11 @@ impl Viewer {
                         self.shared.muted.store(!muted, Ordering::Relaxed);
                     }
                 }
-                if theme::toggle_button(ui, icon::BOOK, "Guide", self.side == super::Side::Guide)
-                    .on_hover_text("A game guide beside the stream, notes, and the pages read per game")
+                if theme::toggle_button(ui, icon::BOOK, "Guide", self.guide_open)
+                    .on_hover_text("A game guide left of the stream, notes, and the pages read per game")
                     .clicked()
                 {
-                    self.toggle_side(super::Side::Guide);
-                }
-                if theme::toggle_button(ui, icon::PICTURE, "Picture", self.side == super::Side::Picture)
-                    .on_hover_text("Brightness, colours and game presets, adjusted while watching")
-                    .clicked()
-                {
-                    self.toggle_side(super::Side::Picture);
+                    self.guide_open = !self.guide_open;
                 }
             });
         });

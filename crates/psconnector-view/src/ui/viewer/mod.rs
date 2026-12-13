@@ -1,4 +1,5 @@
-//! The streaming window: video, the bar, and one side panel at a time (Picture, Guide or Settings).
+//! The streaming window: video, the bar, the guide on the left and the settings (with Picture) on the right;
+//! the video takes what is left between them.
 
 pub(crate) mod bar;
 mod guide_panel;
@@ -27,8 +28,10 @@ pub(crate) struct Viewer {
     pub(crate) fps: FpsMeter,
     /// Picture adjustment: tables for the version in use and the settings window
     pub(crate) lut: Option<(u64, picture::Lut)>,
-    /// The side panel open beside the video
+    /// The panel on the right of the video
     pub(crate) side: Side,
+    /// The guide panel on the left of the video, open or not whatever the right side shows
+    pub(crate) guide_open: bool,
     pub(crate) settings_section: crate::ui::settings::Section,
     pub(crate) preset_name: String,
     /// Time spent turning frames into the window texture, logged every 10 s
@@ -45,12 +48,10 @@ pub(crate) struct Viewer {
     pub(crate) guide: guide_panel::GuidePanel,
 }
 
-/// The side panel beside the video; one at a time, beside the video and never over it.
+/// The panel on the right of the video, beside it and never over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Side {
     None,
-    Picture,
-    Guide,
     Settings,
 }
 
@@ -71,13 +72,19 @@ impl Viewer {
             enabled: !busy,
             live: true,
         };
+        let shared = self.shared.clone();
+        let gpu = self.gpu_video.clone();
+        let mut section = self.settings_section;
+        let mut picture = |ui: &mut egui::Ui| self.picture_section(ui);
         let (closed, picked) = crate::ui::settings::panel(
             ui,
-            &mut self.settings_section,
+            &mut section,
             &stream,
-            self.gpu_video.as_ref(),
-            crate::ui::settings::Pad { name: self.shared.pad.lock().unwrap().clone(), output: &*self.shared.pad_out },
+            gpu.as_ref(),
+            crate::ui::settings::Pad { name: shared.pad.lock().unwrap().clone(), output: &*shared.pad_out },
+            Some(&mut picture),
         );
+        self.settings_section = section;
         if let Some(s) = picked {
             let _ = self.shared.reconnect(s.quality, s.codec);
         }
@@ -124,7 +131,8 @@ impl Viewer {
             fps: FpsMeter::default(),
             lut: None,
             side: Side::None,
-            settings_section: Default::default(),
+            guide_open: false,
+            settings_section: crate::ui::settings::Section::Picture,
             preset_name: String::new(),
             upload: (0, Duration::ZERO, None),
             draw_delay: Vec::new(),
@@ -179,11 +187,12 @@ impl Viewer {
             egui::Panel::top("bar").frame(bar).show(ui, |ui| self.bar(ui));
         }
         self.guide_reveal(fullscreen);
-        match self.side {
-            Side::None => {}
-            Side::Picture => self.picture_panel(ui),
-            Side::Guide => self.guide_panel(ui, frame),
-            Side::Settings => self.settings_panel(ui),
+        if self.side == Side::Settings {
+            self.settings_panel(ui);
+        }
+        // not in full screen, where the video takes the whole screen
+        if self.guide_open && !fullscreen {
+            self.guide_panel(ui, frame);
         }
         self.guide_follow(fullscreen);
 

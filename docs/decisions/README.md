@@ -6,7 +6,7 @@ in a [playbook](../playbooks/), which links back here.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](0001-settings-split-by-role.md) | Picture, Settings and ⋯ are three homes, by how a control is used | Accepted |
+| [0001](0001-settings-split-by-role.md) | Picture, Settings and ⋯ are three homes, by how a control is used | Accepted; Picture became a section of the settings panel in 0004 |
 | [0002](0002-stage-contracts-in-types.md) | Stage interfaces are traits, and what passes between stages is a type | Accepted; how implementations are picked superseded by 0003 |
 | [0003](0003-registered-stages-and-one-decode-runtime.md) | Stage implementations are registered entries, and one runtime runs the decoding stages | Accepted |
 | [0004](0004-guide-panel.md) | A guide panel that knows the game and the place, open to AI through the command port | Accepted; step 1 done |
