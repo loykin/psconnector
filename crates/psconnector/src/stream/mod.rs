@@ -40,6 +40,13 @@ const CONGESTION_INTERVAL: Duration = Duration::from_millis(500);
 /// Delay before re-sending a button event packet unchanged. Guards against losing the last event
 /// (usually a release).
 const EVENT_RESEND: Duration = Duration::from_millis(30);
+/// A discontinuity this long can leave an inter-frame decoder returning a concealed old picture even when
+/// subsequent decode callbacks succeed. Ask the encoder for an independent picture after one.
+const VIDEO_RESYNC_GAP: Duration = Duration::from_millis(250);
+
+fn video_gap_needs_resync(gap: Duration) -> bool {
+    gap >= VIDEO_RESYNC_GAP
+}
 
 #[derive(Clone, Debug)]
 pub struct StreamConfig {
@@ -567,7 +574,13 @@ impl Stream {
                         damage(&mut h264);
                     }
                     let now = std::time::Instant::now();
-                    v.arrival.frame(now);
+                    if v.arrival.frame(now).is_some_and(video_gap_needs_resync) {
+                        warn!(
+                            "video paused for at least {} ms; asking for an independent frame",
+                            VIDEO_RESYNC_GAP.as_millis()
+                        );
+                        v.need_key.ask_key_frame();
+                    }
                     let _ = v.tx.send(crate::video::decode::AccessUnit { index: i, queued: now, data: h264 });
                 }
                 Assembled::Lost(start, end) => {
@@ -858,7 +871,16 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::haptic_units;
+    use std::time::Duration;
+
+    use super::{VIDEO_RESYNC_GAP, haptic_units, video_gap_needs_resync};
+
+    #[test]
+    fn a_long_video_pause_requests_resynchronisation() {
+        assert!(!video_gap_needs_resync(VIDEO_RESYNC_GAP - Duration::from_millis(1)));
+        assert!(video_gap_needs_resync(VIDEO_RESYNC_GAP));
+        assert!(video_gap_needs_resync(Duration::from_millis(409)));
+    }
 
     #[test]
     fn haptic_copies_fill_what_was_lost() {

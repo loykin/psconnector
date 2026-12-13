@@ -8,7 +8,7 @@
 //! The H.265 reference-picture repair follows macos-media-toolkit's `HevcDecoder` (MIT OR Apache-2.0),
 //! using its public slice-header helpers.
 
-use std::ffi::c_void;
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use cidre::{arc, cf, cm, cv, os, vt};
@@ -28,26 +28,56 @@ pub(crate) enum HevcError {
 pub(crate) type PixelBuf = arc::R<cv::PixelBuf>;
 
 struct Shared {
-    output: Mutex<Option<Result<PixelBuf, String>>>,
+    output: Mutex<Option<Result<CallbackOutput, String>>>,
+}
+
+struct CallbackOutput {
+    buffer: PixelBuf,
+    meta: CallbackMeta,
+}
+
+#[derive(Clone, Copy)]
+struct CallbackMeta {
+    frame: i64,
+    flags: vt::DecodeInfoFlags,
+    pts: cm::Time,
 }
 
 extern "C" fn output_callback(
     ctx: *mut Shared,
-    _frame_ref: *mut c_void,
+    frame_ref: *mut i64,
     status: os::Status,
-    _flags: vt::DecodeInfoFlags,
+    flags: vt::DecodeInfoFlags,
     image_buf: Option<&cv::ImageBuf>,
-    _pts: cm::Time,
+    pts: cm::Time,
     _duration: cm::Time,
 ) {
     // SAFETY: `ctx` is the Box::into_raw'd Shared registered with the session; it outlives the session
     // (reclaimed only after invalidate) and decoding is synchronous, so there is no concurrent access.
     let shared = unsafe { &*ctx };
-    let result = status
-        .result()
-        .map_err(|e| format!("decode failed: {e:?}"))
-        .and_then(|()| image_buf.map(|i| i.retained()).ok_or_else(|| "no image buffer".to_string()));
+    let result = status.result().map_err(|e| format!("decode failed: {e:?}")).and_then(|()| {
+        let buffer = image_buf.map(|i| i.retained()).ok_or_else(|| "no image buffer".to_string())?;
+        if frame_ref.is_null() {
+            return Err("decode callback has no source frame".into());
+        }
+        // SAFETY: synchronous decode calls the callback before returning, while the caller's frame token lives.
+        let frame = unsafe { *frame_ref };
+        Ok(CallbackOutput { buffer, meta: CallbackMeta { frame, flags, pts } })
+    });
     *shared.output.lock().unwrap() = Some(result);
+}
+
+fn validate_callback(expected: i64, meta: CallbackMeta) -> Result<(), String> {
+    if meta.flags.contains(vt::DecodeInfoFlags::FRAME_DROPPED) {
+        return Err(format!("frame {expected} dropped"));
+    }
+    if meta.frame != expected {
+        return Err(format!("output is for frame {}, expected {expected}", meta.frame));
+    }
+    if !meta.pts.is_valid() || meta.pts.value != expected || meta.pts.scale != 60 {
+        return Err(format!("output timestamp {:?}, expected {expected}/60", meta.pts));
+    }
+    Ok(())
 }
 
 /// One decompression session: its format description and the slot the output callback fills.
@@ -55,6 +85,9 @@ struct Session {
     session: arc::R<vt::DecompressionSession>,
     format: arc::R<cm::VideoFormatDesc>,
     shared: *mut Shared,
+    /// Monotonic identity and presentation time for samples in this session. The console's 16-bit index wraps,
+    /// so it cannot be used as a VideoToolbox timeline.
+    next_frame: Cell<i64>,
 }
 
 impl Drop for Session {
@@ -87,7 +120,7 @@ impl Session {
         );
         let record = vt::DecompressionOutputCbRecord::new(shared, Some(output_callback));
         match vt::DecompressionSession::new(&format, None, Some(&attrs), Some(&record)) {
-            Ok(session) => Ok(Self { session, format, shared }),
+            Ok(session) => Ok(Self { session, format, shared, next_frame: Cell::new(0) }),
             Err(e) => {
                 // SAFETY: no session was created, nothing else holds `shared`.
                 unsafe { drop(Box::from_raw(shared)) };
@@ -98,11 +131,13 @@ impl Session {
 
     /// Decodes one access unit of length-prefixed (4-byte) NAL units, synchronously.
     fn decode(&self, packed: &[u8]) -> Result<PixelBuf, String> {
+        let mut frame = self.next_frame.get();
+        self.next_frame.set(frame.checked_add(1).ok_or("video timestamp exhausted")?);
         let mut block = cm::BlockBuf::with_mem_block(packed.len()).map_err(|e| format!("block buffer: {e:?}"))?;
         block.as_mut_slice().map_err(|e| format!("block buffer: {e:?}"))?.copy_from_slice(packed);
         let timing = cm::SampleTimingInfo {
             duration: cm::Time::new(1, 60),
-            pts: cm::Time::new(0, 60),
+            pts: cm::Time::new(frame, 60),
             dts: cm::Time::invalid(),
         };
         let sizes = [packed.len()];
@@ -129,9 +164,21 @@ impl Session {
         // SAFETY: see Session; the callback fills `output` before decode returns (synchronous decoding).
         let shared = unsafe { &*self.shared };
         *shared.output.lock().unwrap() = None;
-        let submitted = self.session.decode(&sample, vt::DecodeFrameFlags::default());
+        let mut submitted_flags = vt::DecodeInfoFlags::default();
+        // SAFETY: asynchronous and temporal flags are clear, so VideoToolbox calls the callback before this
+        // returns. `frame` and `submitted_flags` live through the call.
+        let submitted = unsafe {
+            self.session.decode_frame(&sample, vt::DecodeFrameFlags::default(), &mut frame, &mut submitted_flags)
+        };
         let result = shared.output.lock().unwrap().take();
-        submitted.map_err(|e| format!("submit: {e:?}")).and_then(|()| result.unwrap_or(Err("no output".into())))
+        submitted.map_err(|e| format!("submit: {e:?}")).and_then(|()| {
+            if submitted_flags.contains(vt::DecodeInfoFlags::FRAME_DROPPED) {
+                return Err(format!("frame {frame} dropped at submission"));
+            }
+            let output = result.unwrap_or(Err("no output".into()))?;
+            validate_callback(frame, output.meta)?;
+            Ok(output.buffer)
+        })
     }
 }
 
@@ -422,5 +469,20 @@ mod tests {
         let (entries, missing) = conceal_rps(&rps, 10, 256, &[8]);
         assert!(missing);
         assert_eq!(entries, vec![hevc::RpsEntry { delta_poc: -2, used: true }]);
+    }
+
+    #[test]
+    fn callback_must_advance_with_the_submitted_frame() {
+        let meta = |frame| CallbackMeta { frame, flags: vt::DecodeInfoFlags::default(), pts: cm::Time::new(frame, 60) };
+        assert!(validate_callback(42, meta(42)).is_ok());
+        assert!(validate_callback(42, meta(41)).unwrap_err().contains("output is for frame 41"));
+
+        let mut dropped = meta(42);
+        dropped.flags.insert(vt::DecodeInfoFlags::FRAME_DROPPED);
+        assert!(validate_callback(42, dropped).unwrap_err().contains("dropped"));
+
+        let mut stale_pts = meta(42);
+        stale_pts.pts = cm::Time::new(0, 60);
+        assert!(validate_callback(42, stale_pts).unwrap_err().contains("timestamp"));
     }
 }

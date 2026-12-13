@@ -1,7 +1,7 @@
 # Workflow
 
-> Read this when: starting any task, deciding whether a change is done, or about to try something on the
-> console, a controller or the display.
+> Read this when: starting any task, diagnosing a failure, deciding whether a change is done, or about to
+> try something on the console, a controller or the display.
 > Parent: [architecture/README.md](../architecture/README.md)
 
 ## Before changing
@@ -13,6 +13,44 @@
   nodes gets its contract written in components.md first.
 - **Do** write an ADR in [decisions/](../decisions/README.md) for a choice between real alternatives that
   constrains later work.
+
+## Diagnose before testing or changing
+
+A test confirms or rejects a source-level explanation; it is not a substitute for finding one. For an
+observed failure, do these in order before changing code or trying a fault on real hardware:
+
+1. **State the incident.** Give the timeline, the visible symptom, what the user did, what the app and system
+   did, and the last known-good and first known-bad events. Keep observations, interpretations and unknowns
+   separate. A normal user-requested shutdown is not evidence that the failure ended the session.
+2. **Define the failure signature.** Name every observation an explanation must account for, including
+   negative evidence. Say exactly what a metric measures: submitted work is not completed work, a returned
+   frame object is not proof that its pixels advanced, and one live connection is not proof that another
+   stream is healthy.
+3. **Split the path at its boundaries.** For each relevant edge in
+   [components](../architecture/components.md), mark what the existing evidence proves and does not prove.
+   Use logs and read-only system state first. Do not collapse arrival, assembly, decode callback, decoded
+   content, GPU submission and presentation into one claim such as "video is healthy."
+4. **Read the source path.** Follow the data and the success, failure and recovery state transitions through
+   every boundary that can produce the signature. Check what each counter increments on, what clears a
+   failure, which errors are ignored, object and buffer lifetimes, ordering, and the conditions that make a
+   recovery branch reachable. Review the change claimed to fix the problem against this exact path.
+5. **Write ranked causal hypotheses.** Each hypothesis names a mechanism in the source, explains the whole
+   signature, identifies evidence against it, and states what would falsify it. Do not promote correlation
+   (the nearest warning or timing gap) to a cause. Do not call a downstream event a cause when its timestamp
+   makes it a consequence.
+6. **Then simulate the cause.** Inject the hypothesised state at the narrowest owned interface and reproduce
+   the same signature. Random loss, a forced reset or a different error does not reproduce the incident merely
+   because the screen also stops. If no hypothesis yet explains the signature, return to source review or add
+   the smallest boundary observation needed to distinguish the remaining hypotheses; do not start speculative
+   fault tests.
+7. **Fix the mechanism and prove both sides.** First make the causal simulation fail on the old code, then
+   pass with the fix. Check that the fix's recovery branch is reachable and that normal, static and degraded
+   inputs do not trigger it. Only after that run the broader checks and, with the required permission, the
+   real-session check.
+
+The diagnosis handed off with a change records the incident signature, the source path, the selected cause
+and rejected alternatives, the causal simulation, and what remains unverified. Logs, captures and scratch
+analysis stay in `.working/`; durable conclusions become this kind of rule, a regression test or an ADR.
 
 ## Done means checked
 

@@ -129,14 +129,16 @@ impl Default for ArrivalStats {
 }
 
 impl ArrivalStats {
-    pub(super) fn frame(&mut self, at: std::time::Instant) {
-        if let Some(last) = self.last {
-            let gap = at - last;
+    /// Records an assembled frame and returns the wait since the previous one.
+    pub(super) fn frame(&mut self, at: std::time::Instant) -> Option<Duration> {
+        let gap = self.last.map(|last| at - last);
+        if let Some(gap) = gap {
             self.bunched += u32::from(gap < Duration::from_millis(4));
             self.gaps.record(gap);
         }
         self.last = Some(at);
         self.frames += 1;
+        gap
     }
 
     /// Frames `start..=end` could not be assembled (wrapping 16-bit frame numbers).
@@ -196,5 +198,14 @@ mod tests {
         assert!(summary.contains("p99=99.00"), "{summary}");
         assert!(summary.contains("max=100.00"), "{summary}");
         assert!(values.summary().is_none());
+    }
+
+    #[test]
+    fn arrival_reports_the_gap_between_complete_frames() {
+        let mut arrival = ArrivalStats::default();
+        let start = std::time::Instant::now();
+        assert_eq!(arrival.frame(start), None);
+        assert_eq!(arrival.frame(start + Duration::from_millis(17)), Some(Duration::from_millis(17)));
+        assert_eq!(arrival.frame(start + Duration::from_millis(426)), Some(Duration::from_millis(409)));
     }
 }

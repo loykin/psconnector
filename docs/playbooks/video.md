@@ -1,7 +1,7 @@
 # Video stages
 
-> Read this when: adding a codec, a decoder output, an upscaler or another stage branch, or a setting that
-> depends on the stream.
+> Read this when: diagnosing a video failure, adding a codec, a decoder output, an upscaler or another stage
+> branch, or a setting that depends on the stream.
 > Parent: [components § Video pipeline](../architecture/components.md#video-pipeline)
 
 ## The path is decided in one place
@@ -15,6 +15,34 @@
 - **Do** ask the system for limits it owns (the AI scaler's supported sizes: the stage entry's `takes`,
   through `stage::takes`, which caches it) instead of copying them.
 - **Do** add a test next to `decode_path` or `plan` for the new branch (`path.rs`, `ui/settings.rs` tests).
+
+## A picture that stops
+
+Follow the source-first procedure in [workflow](workflow.md#diagnose-before-testing-or-changing). For this
+pipeline, keep these boundaries distinct:
+
+`video packet arrival → assembled AccessUnit → decoder callback → decoded pixel content → frame publication →
+GPU supply/picture/upscale commands → window present`
+
+- **Don't** infer moving picture content from packet, decode, shown or GPU-upload counts. Those counters may
+  prove that objects crossed their boundaries while every object still contains the same picture. State the
+  exact increment site in the diagnosis.
+- **Don't** infer a healthy video stream from a live control connection or a shutdown message. They establish
+  only the channel that carried them. Likewise, timestamp a controller disconnect before treating it as a
+  cause: an idle disconnect after the picture stopped is a consequence compatible with the user ceasing input.
+- **Do** inspect both halves of a successful-but-stale path. At the decoder boundary check access-unit identity
+  and content, sample timing, callback status and flags, the returned surface and when decoder failure state is
+  cleared. At the renderer boundary check surface lifetime, texture rebinding, command ordering, upscaler
+  execution and presentation. A successful API return alone does not select either half as the cause.
+- **Do** require a freeze hypothesis to reproduce success counters continuing while visible content stops.
+  A test that damages a frame, forces a decoder reset or stops packet arrival exercises a different state and
+  cannot validate that hypothesis.
+- **Don't** add periodic resets or IDR requests as a generic cure. Make the simulation express the identified
+  stuck state, then make the runtime recognize or prevent that state without mistaking a legitimately static
+  scene for a freeze.
+- **Do** use a capture or new content-progress observation only after source review shows which unresolved
+  boundary it distinguishes. Record what it can falsify before collecting it; a pile of extra counters is not
+  a diagnosis.
 
 ## Implementations
 
@@ -41,6 +69,14 @@
   since it started or was reset, whatever the decoder reports: that is the one message the console answers
   with a key frame, in about a second. Without it a reset stops the picture for good.
   `PSCONNECTOR_RESET_VIDEO=10` resets the decoder every 10 s to test it.
+- **Do** resynchronise after a long break between assembled frames even when the next decode succeeds. A
+  temporal discontinuity can otherwise leave an inter-frame decoder successfully presenting a concealed old
+  picture, which never reaches the ordinary failure recovery. The stream task asks for one independent frame
+  after `VIDEO_RESYNC_GAP`; its existing one-second limiter prevents repeated IDR requests.
+- **Do** give a system decoder a monotonic sample timeline and carry a source-frame identity through its
+  callback. Reject a dropped frame, a callback for another source frame or a timestamp that did not advance;
+  an image-buffer pointer by itself is not a successful decode contract. Do not use the console's wrapping
+  16-bit frame index as that timeline.
 - **Do** make a decoder skip work a frame nobody will see does not need (`wanted` false: the unit is still
   decoded, but not converted).
 - **Do** read and write what the stage's edge carries ([contracts](../architecture/components.md#contracts-between-stages)),
