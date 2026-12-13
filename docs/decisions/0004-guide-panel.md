@@ -37,11 +37,12 @@ shows them. The library (`psconnector`) does not change.
 
 | Part | Holds | Fed by |
 |---|---|---|
-| `guide::Profiles` | one file per game the player has chosen (`games/<id>.json` in the settings folder): its name and other names, when it was played (each session it was chosen in, and for how long), remembered guide pages, notes; later the screen regions where its place text shows and feature prints | the player, the recognizers, AI tools |
+| `guide::Profiles` | one file per game the player has chosen (`games/<id>.json` in the settings folder): its name and other names, when it was played (each session it was chosen in, and for how long), remembered guide pages, bookmarks; later the screen regions where its place text shows and feature prints | the player, the recognizers, AI tools |
 | `guide::Context` | what is known now: the game and the place, each a `Fact` (value, source, confidence, when); the last lines read from the screen; what the panel shows | every source below |
 | `guide::Recognizer` | a way to learn a `Fact` from the screen: `ScreenText` (OCR), `ScreenPrint` (feature prints), and the AI (through the port) | frames, on request |
 | `guide::Memory` | per game, the newest five guide pages read (address, title, how far down, when) | the guide view |
-| `guide::Notes` | per game, text written into the panel: by an AI (answers, summaries) or the player | the port, the panel |
+| `guide::Bookmarks` | per game, the pages the player keeps (title, address), in the player's order; in the game's profile | the panel, AI tools |
+| `guide::Docs` | per game, Markdown documents: plain `.md` files in the game's folder (`games/<id>/notes/`), which the player can also open and drop files into; checklists in them | the panel, AI tools, the player's own editor |
 
 A `Fact` keeps its source (`Player`, `Preset`, `ScreenText`, `ScreenPrint`, `Ai`), so the panel shows why
 it believes it. The game is only ever the player's (below); for the place, a newer fact from a stronger
@@ -83,8 +84,10 @@ replaces ADR 0001's separate Picture panel, not its split between kept settings 
 │ Place: Hawaii, Aloha Beach · 2 min ago  │  place: last seen, age, source
 │        (screen text)       · Read now   │
 ├─────────────────────────────────────────┤
-│  Guide │ Notes ● │ Recent               │  ● = new note from the AI
+│  Guide │ Notes ● │ Recent               │  ● = a document an AI wrote
 ├─────────────────────────────────────────┤
+│ ← → ⟳ [https://…address…    ] ★         │  Guide tab: address, history, bookmarks
+│ (bookmarks, when shown: above the page) │
 │                                         │
 │   the guide page (system web view)      │
 │   or the notes (drawn by egui)          │
@@ -103,8 +106,18 @@ replaces ADR 0001's separate Picture panel, not its split between kept settings 
   web view opens the address in the default browser. The view keeps its site data (cookies, consents, a
   site's sign-in), unlike the PSN sign-in window, which keeps nothing. It presents itself as Safari on an
   iPhone, so sites serve the narrow layout the panel's width needs.
-- **Notes tab:** notes drawn by egui as plain text with headings, lists and links (a small Markdown
-  subset). Notes never run scripts; a link opens in the Guide tab.
+- **Guide tab is a small browser per game:** an address field that opens any http or https address
+  (anything else is refused; a bare host gets `https://`), back, forward and reload, and the game's
+  bookmarks (add the current page, rename, remove, move, sort by name), shown in a list above the page so
+  that nothing egui draws lies under the native view. While an egui popup is open, the page is hidden so
+  the popup is not drawn behind it.
+- **Notes tab is a notebook per game:** the game's Markdown documents, listed by name, one shown rendered
+  by egui (headings, lists, links, checklists) and editable as plain text. A checklist item (`- [ ]` /
+  `- [x]`) toggles on click and the file is written back. The player creates, renames and deletes
+  documents (deleted ones go to the system's trash where there is one), and can open the folder to add
+  files with any editor; a file changed outside is read again. Documents never run anything: only http
+  and https addresses become links, and they open in the Guide tab. The notes kept in the profile by the
+  first version are moved into files once.
 - **Recent tab:** the game's remembered pages.
 - **Search:** the game's name, the place if the player keeps it, and the words or chips added, sent as an
   address to the search site chosen in the settings (no search API, no key).
@@ -125,13 +138,16 @@ AI client sees the same context the panel shows and can add to it:
 | `guide_suggest_game` | suggests the game (e.g. from a screenshot); the player confirms it in the panel, it never sets the game |
 | `guide_set_place` | records the place the AI recognised, as source `Ai` (a place may name the region it was read from, which the game's profile learns) |
 | `guide_open` / `guide_search` | opens an address or a search in the Guide tab |
-| `guide_note` | writes a note (title, Markdown text, optional reply to a request) into the Notes tab |
+| `guide_bookmarks` / `guide_bookmark_add` / `guide_bookmark_remove` | the current game's bookmarks: list, add (an address, or the page shown), remove |
+| `guide_docs` / `guide_doc_read` | the current game's documents: their names; one document's text |
+| `guide_doc_write` / `guide_doc_append` | creates or replaces a document; adds text to its end (an answer, a summary, steps). Marks the Notes tab |
+| `guide_doc_check` | ticks or clears a checklist item of a document (by its number among the document's items) |
 | `guide_requests` | what the player sent to the AI: a question and, with "Send screen to AI", the frame as an image; each taken once |
 
 The existing `screenshot` tool stays the way an AI looks at the screen whenever it wants. "Send screen to
 AI" in the panel queues a request with the frame and an optional question; because MCP is pull only, an AI
 client answers it the next time it calls `guide_requests` (the player asks it to, or a client loop does),
-and its `guide_note` shows up in the Notes tab with a mark. A direct AI connection (the window calling a
+and what it writes with `guide_doc_append` shows up in the Notes tab with a mark. A direct AI connection (the window calling a
 model with the player's key) is a later decision of its own: it changes who pays and what leaves the Mac.
 
 ### Rules
@@ -147,16 +163,22 @@ model with the player's key) is a later decision of its own: it changes who pays
   limited to small regions. With the panel open, the window's frame and latency logs (`window: … frames
   shown`, `decoded to drawn`) must stay as they are with it closed, checked on a real session.
 - **No game is special in code.** Anything per game is in its profile.
+- **Documents are the player's files.** The port reads and writes only the current game's documents, by
+  name inside its folder (no paths, no other folders); a name is a plain file name ending in `.md`.
 
 ### Order of work
 
 1. Profiles (with play history and other names), `Context` with the player's pick and presets, the panel
    with the game choice up front, the Guide, Recent and Notes tabs, search, `Memory`, and the port:
    `guide_context` (with the suggestion and whether the player chose the game), `guide_open`,
-   `guide_search`, `guide_note`, `guide_suggest_game`, `guide_set_place`.
-2. Optional, later: `ScreenText`: reading on request, chips, learned regions, periodic reading in them;
+   `guide_search`, `guide_suggest_game`, `guide_set_place`.
+2. The per-game browser and notebook: the address field, back, forward and reload; bookmarks; Markdown
+   documents with checklists in the game's folder (the first version's JSON notes moved into files); the
+   port: `guide_bookmarks`, `guide_bookmark_add`, `guide_bookmark_remove`, `guide_docs`, `guide_doc_read`,
+   `guide_doc_write`, `guide_doc_append`, `guide_doc_check` (these replace `guide_note`).
+3. Optional, later: `ScreenText`: reading on request, chips, learned regions, periodic reading in them;
    `guide_read_screen`; "Send screen to AI" and `guide_requests`; game suggestions from screen text.
-3. Optional, later: `ScreenPrint`: game suggestions from feature prints (macOS).
+4. Optional, later: `ScreenPrint`: game suggestions from feature prints (macOS).
 
 ## Alternatives
 
@@ -184,5 +206,6 @@ model with the player's key) is a later decision of its own: it changes who pays
 - The window gains a native view egui does not draw: the panel reserves the space, the view follows it.
 - Feature prints are macOS only at first (Vision); text reading is where `ocr::read_text` is (macOS today).
   Elsewhere the game comes from the player, the presets and an AI.
-- Per game, this Mac keeps the game's name, regions, prints, pages read and notes, in the settings folder;
-  the search words are not kept. The player can forget a page, the notes or a whole game.
+- Per game, this Mac keeps the game's name, regions, prints, pages read, bookmarks and play history in
+  `games/<id>.json`, and its documents in `games/<id>/notes/`, in the settings folder; the search words are
+  not kept. The player can forget a page, a bookmark, a document or a whole game.
