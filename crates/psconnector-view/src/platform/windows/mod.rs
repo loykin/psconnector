@@ -1,5 +1,7 @@
 //! Windows.
 
+mod guide_window;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
@@ -13,6 +15,7 @@ pub(super) use super::fallback::{
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
 pub(crate) use super::web_view::GuideView;
+pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) const GUIDE_VIEW: bool = true;
 
 pub(super) async fn wait_for_quit_signal() {

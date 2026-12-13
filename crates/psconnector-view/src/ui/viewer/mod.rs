@@ -45,7 +45,7 @@ pub(crate) struct Viewer {
     /// When the mouse last moved or clicked (full screen hides a still pointer)
     pub(crate) pointer_moved: Instant,
     /// The guide panel's tabs, fields and web view
-    pub(crate) guide: guide_panel::GuidePanel,
+    pub(crate) guide: guide_panel::SharedPanel,
 }
 
 /// The panel on the right of the video, beside it and never over it.
@@ -190,11 +190,14 @@ impl Viewer {
         if self.side == Side::Settings {
             self.settings_panel(ui);
         }
-        // not in full screen, where the video takes the whole screen
-        if self.guide_open && !fullscreen {
-            self.guide_panel(ui, frame);
+        // not in full screen, where the video takes the whole screen; in its own window, whatever the main one does
+        let detached = self.guide_detached();
+        if self.guide_open && detached {
+            self.guide_window(&ctx);
+        } else if self.guide_open && !fullscreen {
+            self.guide_panel(ui);
         }
-        self.guide_follow(fullscreen, egui::Popup::is_any_open(&ctx));
+        self.guide_follow(&ctx, frame, fullscreen);
 
         let latest = self.shared.client().frame();
         let version = self.shared.picture_version.load(Ordering::SeqCst);

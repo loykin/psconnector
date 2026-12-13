@@ -72,6 +72,14 @@ impl GuideView {
         match *self {}
     }
 
+    pub(crate) fn move_to_window_named(&mut self, _title: &str) -> bool {
+        match *self {}
+    }
+
+    pub(crate) fn move_to_window_of<P>(&mut self, _parent: &P) -> bool {
+        match *self {}
+    }
+
     pub(crate) fn show(&mut self, _visible: bool) {
         match *self {}
     }

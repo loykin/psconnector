@@ -146,6 +146,11 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
   turns the opening off; full screen leaves the panel closed. A page asked for (by the port or a game
   becoming known) opens the guide panel whatever the right side shows.
 - **Words stay English** for now, like the rest of the app.
+- **Prototype, not decided:** "Detach" moves the guide into a window of its own (an egui viewport; the
+  platform module finds its native window by title and moves the web view into it with wry's
+  `reparent`), which can go to another screen and keeps its place and size; "Attach" or closing it
+  puts the guide back. It is kept only if the main window's frame pacing (frames per 10 s,
+  decoded-to-drawn p50/p95/max) is the same with the guide detached as attached.
 - Later (step 3): lines read from the screen as chips to add to a search or to set as the place, and
   "Send screen to AI", in the Guide tab.
 

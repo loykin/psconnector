@@ -5,6 +5,7 @@
 //! stream does not change. Notes are drawn here from Markdown and never run as a page.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
@@ -42,6 +43,12 @@ pub(crate) struct GuidePanel {
     /// The width the player chose (kept between runs), and whether the panel is expanded over it
     width: f32,
     expanded: bool,
+    /// The guide is in its own window; the page is in that window; the window's builder (made once, so
+    /// egui does not move the window back), and its place last seen (to keep it once it stays put)
+    detached: bool,
+    view_in_window: bool,
+    window_builder: Option<egui::ViewportBuilder>,
+    window_seen: Option<([f32; 4], Instant)>,
     view: Option<GuideView>,
     /// A web view was asked for (made once, on first showing the Guide tab)
     tried_view: bool,
@@ -91,6 +98,10 @@ impl Default for GuidePanel {
             tab: Tab::default(),
             width: crate::guide::panel_width().unwrap_or(WIDTH),
             expanded: false,
+            detached: false,
+            view_in_window: false,
+            window_builder: None,
+            window_seen: None,
             view: None,
             tried_view: false,
             events: channel(),
@@ -157,33 +168,91 @@ fn icon_menu(ui: &mut egui::Ui, glyph: &str, tooltip: &str, body: impl FnOnce(&m
     r.on_hover_text(tooltip);
 }
 
+/// The guide's own window (detached): its title, by which the platform finds it to move the page in.
+const WINDOW_TITLE: &str = "PsConnector Guide";
+
+fn window_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("guide_window")
+}
+
+/// The guide's own window as the player left it (`[x, y, width, height]` in points), or a first size.
+fn window_builder() -> egui::ViewportBuilder {
+    let min = MIN_PAGE + 2.0 * f32::from(theme::size::PANEL_PAD);
+    let b = egui::ViewportBuilder::default().with_title(WINDOW_TITLE).with_min_inner_size([min, 360.0]);
+    match crate::guide::window_rect() {
+        Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w.max(min), h.max(360.0)]),
+        None => b.with_inner_size([WIDTH + 40.0, 820.0]),
+    }
+}
+
+/// The guide panel's state, shared with the guide's own window (an egui viewport drawn in a callback of its
+/// own, on the main thread like the main window).
+pub(crate) type SharedPanel = Arc<Mutex<GuidePanel>>;
+
 impl Viewer {
-    /// Before the panels: a page asked for opens the guide on its Guide tab (not in full screen).
+    /// Before the panels: a page asked for opens the guide on its Guide tab (not in full screen, unless the
+    /// guide has its own window).
     pub(crate) fn guide_reveal(&mut self, fullscreen: bool) {
+        let mut p = self.guide.lock().unwrap();
         let mut g = self.shared.guide.lock().unwrap();
         let Some(open) = g.open.as_mut().filter(|o| o.reveal) else { return };
         open.reveal = false;
-        if !fullscreen {
+        if !fullscreen || p.detached {
             self.guide_open = true;
-            self.guide.tab = Tab::Guide;
+            p.tab = Tab::Guide;
         }
     }
 
-    /// After the side panels: the page follows the Guide tab's area, or hides; what the page reported is
+    /// Whether the guide is in its own window.
+    pub(crate) fn guide_detached(&self) -> bool {
+        self.guide.lock().unwrap().detached
+    }
+
+    /// After the side panels: the page is made (once), moved back from the guide's own window when that
+    /// closes, and follows the Guide tab's area in the main window, or hides; what the page reported is
     /// taken in. While an egui popup is open the page hides, as the popup would be drawn under it.
-    pub(crate) fn guide_follow(&mut self, fullscreen: bool, popup_open: bool) {
-        let rect = if self.guide_open && !fullscreen && !popup_open { self.guide.page_rect.take() } else { None };
-        self.guide.page_rect = None;
-        let Some(view) = &mut self.guide.view else { return };
-        match rect {
-            Some(r) => {
-                view.place([r.min.x, r.min.y, r.width(), r.height()]);
-                view.show(true);
-            }
-            None => view.show(false),
-        }
+    pub(crate) fn guide_follow(&mut self, ctx: &egui::Context, frame: &eframe::Frame, fullscreen: bool) {
+        let mut p = self.guide.lock().unwrap();
+        let p = &mut *p;
         let mut g = self.shared.guide.lock().unwrap();
-        while let Ok(event) = self.guide.events.1.try_recv() {
+        if self.guide_open && !p.tried_view && g.has_view {
+            p.tried_view = true;
+            p.view = GuideView::new(frame, p.events.0.clone());
+            g.has_view = p.view.is_some();
+        }
+        let in_window = self.guide_open && p.detached;
+        let rect = if self.guide_open && !p.detached && !fullscreen && !egui::Popup::is_any_open(ctx) {
+            p.page_rect.take()
+        } else {
+            None
+        };
+        if !p.detached {
+            p.page_rect = None;
+        }
+        let Some(view) = &mut p.view else { return };
+        // the guide's window closes: the page comes back first (a window's children go with it on Windows)
+        if p.view_in_window && !in_window {
+            view.show(false);
+            if view.move_to_window_of(frame) {
+                p.view_in_window = false;
+            }
+        }
+        if in_window && !p.view_in_window {
+            // not moved into the guide's window yet: hidden in the main one meanwhile
+            view.show(false);
+        }
+        if !in_window {
+            match rect {
+                Some(r) => {
+                    view.place([r.min.x, r.min.y, r.width(), r.height()]);
+                    view.show(true);
+                }
+                None => view.show(false),
+            }
+        }
+        let mut any = false;
+        while let Ok(event) = p.events.1.try_recv() {
+            any = true;
             match event {
                 Event::Started(url) => g.page = Some((url, String::new())),
                 Event::Loaded(url) => {
@@ -200,44 +269,80 @@ impl Viewer {
                 }
             }
         }
+        if any && in_window {
+            ctx.request_repaint_of(window_id());
+        }
     }
 
-    /// A click on the video: the keyboard goes back to the game.
+    /// A click on the video: the keyboard goes back to the game (the page in the main window gives it up;
+    /// the guide's own window loses it by the click itself).
     pub(crate) fn guide_release_keyboard(&self) {
-        if let Some(view) = &self.guide.view {
+        let p = self.guide.lock().unwrap();
+        if let Some(view) = &p.view
+            && !p.view_in_window
+        {
             view.release_keyboard();
         }
     }
 
-    pub(crate) fn guide_panel(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+    /// The guide in its own window, while it is detached.
+    pub(crate) fn guide_window(&mut self, ctx: &egui::Context) {
+        let panel = self.guide.clone();
+        let shared = self.shared.clone();
+        let builder = {
+            let mut p = panel.lock().unwrap();
+            p.window_builder.get_or_insert_with(window_builder).clone()
+        };
+        ctx.show_viewport_deferred(window_id(), builder, move |ui, _| {
+            let mut p = panel.lock().unwrap();
+            let mut g = shared.guide.lock().unwrap();
+            guide_window_ui(ui, &mut p, &mut g);
+        });
+    }
+
+    pub(crate) fn guide_panel(&mut self, ui: &mut egui::Ui) {
+        let panel = self.guide.clone();
+        let mut p = panel.lock().unwrap();
+        let p = &mut *p;
         let shared = self.shared.clone();
         let mut g = shared.guide.lock().unwrap();
         let window = ui.ctx().content_rect().width();
         let room = ui.available_width() - MIN_VIDEO;
         let min = MIN_PAGE + 2.0 * f32::from(theme::size::PANEL_PAD);
-        let share = if self.guide.expanded { EXPANDED_SHARE } else { MAX_SHARE };
-        let wanted = if self.guide.expanded { window * EXPANDED_SHARE } else { self.guide.width };
+        let share = if p.expanded { EXPANDED_SHARE } else { MAX_SHARE };
+        let wanted = if p.expanded { window * EXPANDED_SHARE } else { p.width };
         let width = panel_width(wanted, min, window * share, room);
-        let mut expanded = self.guide.expanded;
+        let (mut expanded, mut detach) = (p.expanded, false);
         let (closed, rect) = theme::left_panel_fixed(
             ui,
             "guide",
             width,
             "Guide",
             |ui| {
+                if theme::toggle_button(ui, "↗", "Detach", false)
+                    .on_hover_text("Move the guide into a window of its own, e.g. on another screen")
+                    .clicked()
+                {
+                    detach = true;
+                }
                 let tip = if expanded { "Back to the width you set" } else { "Widen the guide; the video shrinks" };
                 if theme::toggle_button(ui, "↔", "Expand", expanded).on_hover_text(tip).clicked() {
                     expanded = !expanded;
                 }
             },
-            |ui| self.guide_body(ui, frame, &mut g),
+            |ui| guide_body(ui, p, &mut g),
         );
-        self.guide.expanded = expanded;
+        p.expanded = expanded;
+        if detach {
+            p.detached = true;
+            p.page_rect = None;
+            ui.ctx().request_repaint();
+        }
         if closed {
             self.guide_open = false;
         }
         // the edge between the panel and the video: drag to set the width (not while expanded)
-        if !self.guide.expanded {
+        if !p.expanded {
             let edge = egui::Rect::from_x_y_ranges(rect.max.x - 6.0..=rect.max.x, rect.y_range());
             let r = ui.interact(edge, ui.scope_id().with("guide_edge"), egui::Sense::drag());
             if r.hovered() || r.dragged() {
@@ -248,78 +353,157 @@ impl Viewer {
             if r.dragged()
                 && let Some(x) = r.interact_pointer_pos().map(|p| p.x)
             {
-                self.guide.width = panel_width(x - rect.min.x, min, window * MAX_SHARE, room);
+                p.width = panel_width(x - rect.min.x, min, window * MAX_SHARE, room);
             }
             if r.drag_stopped() {
-                crate::guide::set_panel_width(self.guide.width);
+                crate::guide::set_panel_width(p.width);
+            }
+        }
+    }
+}
+
+/// How long the guide's window must stay put before its place is written to the settings.
+const WINDOW_SETTLE: Duration = Duration::from_secs(1);
+
+/// The guide's own window: a header with Attach, the panel's body, and the page placed in this window.
+fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
+    let ctx = ui.ctx().clone();
+    let attach = |p: &mut GuidePanel| {
+        p.detached = false;
+        p.page_rect = None;
+        // the next window opens where this one was left (read from the settings again)
+        p.window_builder = None;
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    };
+    if ctx.input(|i| i.viewport().close_requested()) {
+        // closing the window puts the guide back beside the video
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        attach(p);
+    }
+    let t = theme::tokens(ui);
+    let pad = theme::size::PANEL_PAD;
+    let frame = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::same(pad));
+    frame.show(ui, |ui| {
+        ui.set_min_size(ui.available_size());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Guide").strong().size(theme::size::TITLE));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::toggle_button(ui, "↙", "Attach", false)
+                    .on_hover_text("Put the guide back beside the video")
+                    .clicked()
+                {
+                    attach(p);
+                }
+            });
+        });
+        ui.add_space(8.0);
+        guide_body(ui, p, g);
+    });
+    if !p.detached {
+        return;
+    }
+    // the page: moved into this window once it is open, then placed over the Guide tab's area
+    let popup = egui::Popup::is_any_open(&ctx);
+    let rect = p.page_rect.take();
+    if let Some(view) = &mut p.view {
+        if !p.view_in_window {
+            if view.move_to_window_named(WINDOW_TITLE) {
+                p.view_in_window = true;
+            } else {
+                // the window is made after this frame: look again
+                ctx.request_repaint();
+            }
+        }
+        if p.view_in_window {
+            match rect.filter(|_| !popup) {
+                Some(r) => {
+                    view.place([r.min.x, r.min.y, r.width(), r.height()]);
+                    view.show(true);
+                }
+                None => view.show(false),
+            }
+        }
+    }
+    // remember where the window is, once it has stayed put a moment
+    let seen = ctx.input(|i| {
+        let v = i.viewport();
+        v.outer_rect.zip(v.inner_rect).map(|(o, r)| [o.min.x, o.min.y, r.width(), r.height()])
+    });
+    if let Some(rect) = seen
+        && crate::guide::window_rect() != Some(rect)
+    {
+        match p.window_seen {
+            Some((r, at)) if r == rect && at.elapsed() >= WINDOW_SETTLE => {
+                crate::guide::set_window_rect(rect);
+                p.window_seen = None;
+            }
+            Some((r, _)) if r == rect => ctx.request_repaint_after(WINDOW_SETTLE),
+            _ => {
+                p.window_seen = Some((rect, Instant::now()));
+                ctx.request_repaint_after(WINDOW_SETTLE);
+            }
+        }
+    }
+}
+
+/// The panel's body, in the main window or the guide's own: the game, the tabs and the tab's area.
+fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
+    // ---- the game: asked for up front while there is none
+    if g.context.game.is_none() || p.choosing {
+        game_chooser(ui, p, g);
+        ui.add_space(8.0);
+    } else {
+        game_line(ui, p, g);
+        ui.add_space(4.0);
+    }
+
+    // ---- tabs
+    let notes = if g.unread { "Notes ●" } else { "Notes" };
+    theme::segmented(ui, &mut p.tab, &[(Tab::Guide, "Guide"), (Tab::Notes, notes)]);
+    if p.tab == Tab::Notes {
+        g.unread = false;
+    }
+    ui.add_space(6.0);
+
+    // a page asked for opens once the view is there (made by the main window), or in the browser
+    if (p.view.is_some() || !g.has_view)
+        && let Some(open) = g.open.take()
+    {
+        match &mut p.view {
+            Some(view) => {
+                view.load(&open.url, open.scroll);
+                p.home = false;
+            }
+            None => {
+                if let Err(e) = crate::platform::desktop::open_url(&open.url) {
+                    p.error = Some(format!("cannot open the browser: {e}"));
+                }
             }
         }
     }
 
-    fn guide_body(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, g: &mut Guide) {
-        let p = &mut self.guide;
-        // ---- the game: asked for up front while there is none
-        if g.context.game.is_none() || p.choosing {
-            game_chooser(ui, p, g);
-            ui.add_space(8.0);
-        } else {
-            game_line(ui, p, g);
-            ui.add_space(4.0);
-        }
-
-        // ---- tabs
-        let notes = if g.unread { "Notes ●" } else { "Notes" };
-        theme::segmented(ui, &mut p.tab, &[(Tab::Guide, "Guide"), (Tab::Notes, notes)]);
-        if p.tab == Tab::Notes {
-            g.unread = false;
-        }
-        ui.add_space(6.0);
-
-        // the page view is made once, when the Guide tab first shows
-        if p.tab == Tab::Guide && !p.tried_view && g.has_view {
-            p.tried_view = true;
-            p.view = GuideView::new(frame, p.events.0.clone());
-            g.has_view = p.view.is_some();
-        }
-        if (p.view.is_some() || !g.has_view)
-            && let Some(open) = g.open.take()
-        {
-            match &mut p.view {
-                Some(view) => {
-                    view.load(&open.url, open.scroll);
-                    p.home = false;
-                }
-                None => {
-                    if let Err(e) = crate::platform::desktop::open_url(&open.url) {
-                        p.error = Some(format!("cannot open the browser: {e}"));
-                    }
-                }
+    // ---- the tab's area
+    let area = ui.available_rect_before_wrap();
+    ui.allocate_rect(area, egui::Sense::hover());
+    let mut inner =
+        ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut open_link = None;
+    match p.tab {
+        Tab::Guide => guide_tab(&mut inner, area, p, g, &mut open_link),
+        Tab::Notes => {
+            notes_tab(&mut inner, p, g, &mut open_link);
+            if let Some(e) = &p.error {
+                inner.label(theme::caption(&inner, e));
             }
         }
-
-        // ---- the tab's area
-        let area = ui.available_rect_before_wrap();
-        ui.allocate_rect(area, egui::Sense::hover());
-        let mut inner =
-            ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
-        let mut open_link = None;
-        match p.tab {
-            Tab::Guide => guide_tab(&mut inner, area, p, g, &mut open_link),
-            Tab::Notes => {
-                notes_tab(&mut inner, p, g, &mut open_link);
-                if let Some(e) = &p.error {
-                    inner.label(theme::caption(&inner, e));
-                }
-            }
+    }
+    if let Some((url, scroll)) = open_link {
+        match g.open_url(&url, scroll) {
+            Ok(()) => p.error = None,
+            Err(e) => p.error = Some(e),
         }
-        if let Some((url, scroll)) = open_link {
-            match g.open_url(&url, scroll) {
-                Ok(()) => p.error = None,
-                Err(e) => p.error = Some(e),
-            }
-            p.tab = Tab::Guide;
-            ui.ctx().request_repaint();
-        }
+        p.tab = Tab::Guide;
+        ui.ctx().request_repaint();
     }
 }
 

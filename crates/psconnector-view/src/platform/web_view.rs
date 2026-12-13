@@ -86,12 +86,24 @@ pub(crate) struct GuideView {
     scroll_to: Option<(String, f32)>,
     /// The page last loaded. Kept here because wry's `url()` panics on a view with no page yet.
     page: Option<String>,
+    /// The window the view is in, once it has been moved (None: the one it was made in)
+    host: Option<super::imp::NativeWindow>,
 }
+
+// SAFETY: the view is made and used on the main thread only: eframe runs the main window and every other
+// viewport (the guide's own window) there. `Send` only lets the panel's state sit behind a lock that a
+// viewport's callback can reach; `assert_main` checks the thread where the view is touched.
+unsafe impl Send for GuideView {}
 
 /// The guide view says it is Safari on an iPhone: the panel is about 400 points wide, and sites serve their
 /// narrow layout to a phone (a desktop layout is cut off on the right).
 const PHONE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 \
     (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+
+/// The guide view is touched on the main thread only (see `unsafe impl Send`).
+fn assert_main() {
+    debug_assert_eq!(std::thread::current().name(), Some("main"), "the guide view is used on the main thread only");
+}
 
 /// Reports how far down the page is read, 0..1.
 const SCROLL_FRACTION: &str = "(() => { const h = document.documentElement.scrollHeight - window.innerHeight; \
@@ -123,7 +135,9 @@ impl GuideView {
             })
             .build_as_child(parent);
         match view {
-            Ok(view) => Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None }),
+            Ok(view) => {
+                Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None, host: None })
+            }
             Err(e) => {
                 log::warn!("guide: no web view ({e}); pages open in the default browser");
                 None
@@ -133,6 +147,7 @@ impl GuideView {
 
     /// Loads a page; `scroll` (0..1) is where to go once it has loaded.
     pub(crate) fn load(&mut self, url: &str, scroll: f32) {
+        assert_main();
         self.remember_scroll();
         self.scroll_to = (scroll > 0.0).then(|| (url.to_string(), scroll));
         if let Err(e) = self.view.load_url(url) {
@@ -154,8 +169,40 @@ impl GuideView {
         }
     }
 
+    /// Moves the view into the app's window titled `title` (the guide's own window). False while that
+    /// window is not open yet.
+    pub(crate) fn move_to_window_named(&mut self, title: &str) -> bool {
+        match super::imp::window_named(title) {
+            Some(w) => self.move_to(w),
+            None => false,
+        }
+    }
+
+    /// Moves the view back into the window behind `parent` (the main window).
+    pub(crate) fn move_to_window_of(&mut self, parent: &impl wry::raw_window_handle::HasWindowHandle) -> bool {
+        match parent.window_handle().ok().and_then(|h| super::imp::window_of(h.as_raw())) {
+            Some(w) => self.move_to(w),
+            None => false,
+        }
+    }
+
+    fn move_to(&mut self, window: super::imp::NativeWindow) -> bool {
+        assert_main();
+        if self.host == Some(window) {
+            return true;
+        }
+        if !super::imp::reparent_guide(&self.view, window) {
+            return false;
+        }
+        self.host = Some(window);
+        // placed again in the new window's points
+        self.bounds = None;
+        true
+    }
+
     /// Places the view over `[x, y, width, height]` in the window's points.
     pub(crate) fn place(&mut self, rect: [f32; 4]) {
+        assert_main();
         if self.bounds == Some(rect) {
             return;
         }

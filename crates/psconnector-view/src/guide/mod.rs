@@ -57,6 +57,20 @@ pub(crate) fn set_panel_width(width: f32) {
     settings::set(WIDTH_KEY, (width.round() as f64).into());
 }
 
+const WINDOW_KEY: &str = "guide_window";
+
+/// Where the guide's own window was left: `[x, y, width, height]` in points.
+pub(crate) fn window_rect() -> Option<[f32; 4]> {
+    let v: Vec<f32> =
+        settings::get(WINDOW_KEY)?.as_array()?.iter().filter_map(|n| n.as_f64()).map(|n| n as f32).collect();
+    let r: [f32; 4] = v.try_into().ok()?;
+    (r.iter().all(|n| n.is_finite()) && r[2] > 0.0 && r[3] > 0.0).then_some(r)
+}
+
+pub(crate) fn set_window_rect(r: [f32; 4]) {
+    settings::set(WINDOW_KEY, r.iter().map(|n| f64::from(n.round())).collect::<Vec<_>>().into());
+}
+
 /// Unix seconds now.
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
