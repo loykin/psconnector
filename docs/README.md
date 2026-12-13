@@ -7,6 +7,7 @@ Each kind of document has one home. Put new text in the file whose question it a
 | [`architecture/`](architecture/README.md) | Explanation | How is the program shaped? Which part owns what, behind which interface, and what passes between parts? | A part, an interface, a contract or a stage changes |
 | [`playbooks/`](playbooks/) | Rules | When I change X, which rules must the code follow? | A rule is added, changed or removed |
 | [`decisions/`](decisions/) | ADR | What did we decide, when, and what did we give up? | Never edited once accepted; a new ADR supersedes it |
+| [`reference/`](reference/) | Reference | What commands, tools, options and switches are there, and what do they do? | A command, tool, option or switch is added or changed |
 
 ## Where to start
 

@@ -21,7 +21,7 @@
 - **Do** rebuild lost video units from FEC first and ask for a key frame only when that is not enough
   (`video/fec.rs`, `video/packet.rs`).
 - **Do** test loss recovery with the diagnostics switches (`PSCONNECTOR_DROP_VIDEO`, `PSCONNECTOR_NO_FEC`,
-  `PSCONNECTOR_DUMP_VIDEO`; see README.md), not by changing the code.
+  `PSCONNECTOR_DUMP_VIDEO`; see [diagnostics](../reference/diagnostics.md#test-switches)), not by changing the code.
 
 ## Connecting
 
