@@ -13,7 +13,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 | Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens), the stream's state (pad, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
 | Bar, right | the tools, in this order: sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
 | Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; this session only | `ui/viewer/picture_panel.rs` |
-| Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes / Recent tabs, search ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
+| Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
 | Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide (and Picture first, which is live and for this session only) | `ui/settings.rs` |
 | ⋯ menu | actions on the session, not settings: full screen, reload macros, disconnect, rest mode | `ui/viewer/bar.rs` |
 | Start screen | finding, pairing and connecting; Settings at the top right, the same panel as in the viewer | `ui/setup.rs` |
@@ -34,11 +34,22 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 ## The guide panel
 
+- **Do** write the panel for a player in the middle of a game: few words, one obvious action, nothing
+  about storage or about where a fact came from (that is for `guide_context`). A choice the player makes
+  often (the game, a recent page, a bookmark) is one click; typing is the fallback ("Other game…").
+- **Do** show a fact only when it is known: the place is a small chip beside the game, and no row at all
+  while it is unknown. Rare actions (change game, set the place, another name, forget; rename, delete,
+  edit as Markdown) go in a ⋯ menu.
+- **Do** make the Guide tab behave like a phone's browser: one input that opens an address or searches
+  (with the game's name added), a ☆/★ star that keeps or drops the page shown, a list button for the
+  bookmarks, and a start page (bookmarks, recently read pages, the input) instead of an empty page.
+- **Do** let checklists be edited where they are shown (tick, edit an item, remove it, "+ Add item");
+  editing the raw Markdown is an advanced mode.
 - **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
-  the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
+  the start page shows, the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
   the panel is narrow; a site that still overflows is the site's own layout.
-- **Don't** let the page take the game's input: the keyboard goes to the page or the search box only while it
+- **Don't** let the page take the game's input: the keyboard goes to the page or the panel's input only while it
   has focus, and a click on the video gives it back. Pads are read by our drivers, never as key events.
 - **Don't** load anything the player did not ask for, except a named game's last page (or a search for it),
   which a setting turns off. A page asked for opens the guide panel (not in full screen, where the guide
@@ -50,8 +61,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** keep anything per game in its profile, never in code; the game is the key that keeps one game's
   pages, notes and play time apart from another's.
 - **Don't** let anything but the player set the game: the player picks it in the panel (asked for up front
-  while there is none) or by a preset. An AI only suggests (Use / Dismiss, shown while no game is chosen,
-  a dismissed name not again this session). A name matching a game's name or other names is that game.
+  while there is none) or by a preset. An AI only suggests, as a question ("Playing name?" Yes / No, shown while no
+  game is chosen; a name answered No not again this session). A name matching a game's name or other names is that game.
 - **Do** keep a fact's source for the place: the player's wins over an AI's, and a place an AI reports
   replaces the player's only after five minutes (`guide::context::PLACE_HOLD`).
 

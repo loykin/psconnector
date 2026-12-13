@@ -128,7 +128,7 @@ Code: `psconnector-view/src/ui`. Rules: [UI playbook](../playbooks/ui.md).
 | Screens | the start screen until connected, then the viewer (`app.rs` switches) | `setup.rs`, `viewer/` |
 | Settings | one panel for choices kept between runs, the same on both screens; sections by purpose (Stream, Display, Controller); it offers what `video::plan` says a stream uses | `settings.rs` |
 | Picture | the live adjustment, the settings panel's first section while streaming | `viewer/picture_panel.rs` |
-| Guide | the guide panel on the left of the video, open on its own beside the settings: game and place, a page in the system web view, notes, recent pages ([ADR 0004](../decisions/0004-guide-panel.md)) | `viewer/guide_panel.rs` |
+| Guide | the guide panel on the left of the video, open on its own beside the settings: the game (one click on a recent one) and the place, a small browser with a start page (bookmarks, recently read pages), and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `viewer/guide_panel.rs` |
 | Look | tokens and components from `design/tokens.json` | `theme.rs` |
 
 ## Console protocol
