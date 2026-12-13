@@ -84,6 +84,8 @@ pub(crate) struct GuideView {
     visible: bool,
     /// Scroll there once this address has loaded
     scroll_to: Option<(String, f32)>,
+    /// The page last loaded. Kept here because wry's `url()` panics on a view with no page yet.
+    page: Option<String>,
 }
 
 /// Reports how far down the page is read, 0..1.
@@ -115,7 +117,7 @@ impl GuideView {
             })
             .build_as_child(parent);
         match view {
-            Ok(view) => Some(Self { view, events, bounds: None, visible: false, scroll_to: None }),
+            Ok(view) => Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None }),
             Err(e) => {
                 log::warn!("guide: no web view ({e}); pages open in the default browser");
                 None
@@ -134,6 +136,7 @@ impl GuideView {
 
     /// A page finished loading: scroll it to where it was left, if it is the one asked for.
     pub(crate) fn loaded(&mut self, url: &str) {
+        self.page = Some(url.to_string());
         if let Some((want, f)) = self.scroll_to.take() {
             if want == url {
                 let js =
@@ -180,10 +183,7 @@ impl GuideView {
 
     /// Asks the page how far down it is read; the answer comes as an event.
     fn remember_scroll(&self) {
-        let Ok(url) = self.view.url() else { return };
-        if url.is_empty() || url == "about:blank" {
-            return;
-        }
+        let Some(url) = self.page.clone().filter(|u| !u.is_empty() && u != "about:blank") else { return };
         let events = self.events.clone();
         let _ = self.view.evaluate_script_with_callback(SCROLL_FRACTION, move |v| {
             if let Ok(f) = v.trim().parse::<f32>() {
