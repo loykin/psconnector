@@ -4,9 +4,11 @@
 //! plain text and never run as a page.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
+use crate::guide::docs::doc_name;
 use crate::guide::notes::typed_address;
 use crate::guide::notes::{Block, Span, blocks};
 use crate::guide::{Guide, Source, now_secs, web_address};
@@ -45,8 +47,16 @@ pub(crate) struct GuidePanel {
     new_game: String,
     other_name: String,
     place: String,
-    note_title: String,
-    note_text: String,
+    /// The Notes tab: the documents' names, the one shown and its text (and the file state it was read
+    /// at), the editor's text while editing, when the folder was last looked at, and the name fields
+    doc_names: Vec<String>,
+    doc: Option<String>,
+    doc_text: String,
+    doc_seen: Option<(String, Option<SystemTime>)>,
+    editing: Option<String>,
+    doc_polled: Option<Instant>,
+    new_doc: String,
+    rename_doc: String,
     error: Option<String>,
 }
 
@@ -67,8 +77,14 @@ impl Default for GuidePanel {
             new_game: String::new(),
             other_name: String::new(),
             place: String::new(),
-            note_title: String::new(),
-            note_text: String::new(),
+            doc_names: Vec::new(),
+            doc: None,
+            doc_text: String::new(),
+            doc_seen: None,
+            editing: None,
+            doc_polled: None,
+            new_doc: String::new(),
+            rename_doc: String::new(),
             error: None,
         }
     }
@@ -501,54 +517,195 @@ fn game_picker(ui: &mut egui::Ui, g: &Guide, new_game: &mut String) -> Option<St
     picked
 }
 
-/// The game's notes, newest first, and a box to write one.
+/// How often the Notes tab looks at the folder, to see files added or changed outside.
+const DOCS_POLL: Duration = Duration::from_secs(1);
+
+/// The game's Markdown documents: pick one, read it rendered (checklist items tick on click), edit it as
+/// text, make, rename and delete them, or open their folder.
 fn notes_tab(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &mut Option<(String, f32)>) {
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        let mut delete = None;
-        if g.notes().is_empty() {
-            ui.label(theme::caption(ui, "No notes yet. An AI can write here through the guide_note tool."));
+    let Ok(docs) = g.docs() else {
+        ui.label(theme::caption(ui, "Choose the game first: each game keeps its own documents."));
+        return;
+    };
+    // a document an AI just wrote is the one shown
+    if let Some(name) = g.unread_doc.take() {
+        p.doc = Some(name);
+        p.editing = None;
+        p.doc_polled = None;
+    }
+    if p.doc_polled.is_none_or(|t| t.elapsed() >= DOCS_POLL) {
+        p.doc_polled = Some(Instant::now());
+        p.doc_names = docs.list();
+        if !p.doc.as_ref().is_some_and(|d| p.doc_names.contains(d)) {
+            p.doc = p.doc_names.first().cloned();
+            p.editing = None;
         }
-        let now = now_secs();
-        for (i, note) in g.notes().iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(if note.title.is_empty() { "Note" } else { &note.title }).strong());
-                ui.label(theme::caption(
-                    ui,
-                    format!("· {} · {}", note.from.name(), ago(now.saturating_sub(note.when))),
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::icon_button(ui, icon::TRASH, "Delete this note").clicked() {
-                        delete = Some(i);
-                    }
-                });
-            });
-            draw_note(ui, &note.text, open);
-            ui.separator();
-        }
-        if let Some(i) = delete {
-            g.delete_note(i);
-        }
-        ui.add_space(8.0);
-        theme::section_label(ui, "Write a note");
-        ui.add(theme::field(&mut p.note_title, theme::size::CONTROL).hint_text("Title").desired_width(f32::INFINITY));
-        ui.add(
-            egui::TextEdit::multiline(&mut p.note_text)
-                .hint_text("Text: # heading, - list, links")
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-        let ready = !p.note_text.trim().is_empty() || !p.note_title.trim().is_empty();
-        if theme::secondary(ui, ready, "Add note").clicked()
-            && g.add_note(&p.note_title, &p.note_text, Source::Player).is_ok()
+        // read again when it changed (outside too), unless it is being edited here
+        if let Some(name) = &p.doc
+            && p.editing.is_none()
         {
-            p.note_title.clear();
-            p.note_text.clear();
+            let seen = (name.clone(), docs.modified(name));
+            if p.doc_seen.as_ref() != Some(&seen) {
+                p.doc_text = docs.read(name).unwrap_or_default();
+                p.doc_seen = Some(seen);
+            }
+        }
+    }
+    let mut changed = false;
+
+    // ---- the documents: pick, new, folder
+    ui.horizontal(|ui| {
+        let shown = p.doc.clone().unwrap_or_else(|| "No documents".into());
+        egui::ComboBox::from_id_salt("guide_docs").selected_text(&shown).width(170.0).show_ui(ui, |ui| {
+            for name in &p.doc_names {
+                if ui.selectable_label(p.doc.as_ref() == Some(name), name).clicked() && p.doc.as_ref() != Some(name) {
+                    p.doc = Some(name.clone());
+                    p.editing = None;
+                    changed = true;
+                }
+            }
+        });
+        let config =
+            egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let new = egui::Button::new("New").min_size(egui::vec2(0.0, theme::size::CONTROL));
+        egui::containers::menu::MenuButton::from_button(new).config(config).ui(ui, |ui| {
+            ui.set_min_width(220.0);
+            let r = ui.add(
+                theme::field(&mut p.new_doc, theme::size::CONTROL)
+                    .hint_text("Document name")
+                    .desired_width(f32::INFINITY),
+            );
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ready = !p.new_doc.trim().is_empty();
+            if (theme::primary(ui, ready, "Create").clicked() || enter) && ready {
+                match doc_name(&p.new_doc) {
+                    Ok(name) if p.doc_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) => {
+                        p.error = Some(format!("there is a document called {name} already"));
+                    }
+                    Ok(name) => match docs.write(&name, &format!("# {name}\n\n")) {
+                        Ok(()) => {
+                            p.editing = Some(format!("# {name}\n\n"));
+                            p.doc = Some(name);
+                            p.new_doc.clear();
+                            changed = true;
+                            ui.close();
+                        }
+                        Err(e) => p.error = Some(e),
+                    },
+                    Err(e) => p.error = Some(e),
+                }
+            }
+        });
+        if theme::ghost(ui, true, "Folder")
+            .on_hover_text("Open this game's folder, to add or edit files with any editor")
+            .clicked()
+        {
+            let _ = std::fs::create_dir_all(docs.dir());
+            if let Err(e) = crate::platform::desktop::open_url(&docs.dir().to_string_lossy()) {
+                p.error = Some(format!("cannot open the folder: {e}"));
+            }
         }
     });
+    let Some(name) = p.doc.clone() else {
+        ui.label(theme::caption(
+            ui,
+            "No documents yet. Make one, drop .md files into the folder, or let an AI write one (guide_doc_write).",
+        ));
+        return;
+    };
+
+    // ---- this document: edit or view, rename, delete
+    ui.horizontal(|ui| {
+        match &p.editing {
+            Some(text) => {
+                if theme::primary(ui, true, "Save").clicked() {
+                    match docs.write(&name, text) {
+                        Ok(()) => {
+                            p.editing = None;
+                            changed = true;
+                        }
+                        Err(e) => p.error = Some(e),
+                    }
+                }
+                if theme::ghost(ui, true, "Cancel").clicked() {
+                    p.editing = None;
+                }
+            }
+            None => {
+                if theme::secondary(ui, true, "Edit").clicked() {
+                    p.editing = Some(docs.read(&name).unwrap_or_else(|_| p.doc_text.clone()));
+                }
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let config =
+                egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let delete =
+                egui::Button::new(icon::TRASH).min_size(egui::vec2(theme::size::CONTROL, theme::size::CONTROL));
+            egui::containers::menu::MenuButton::from_button(delete).config(config).ui(ui, |ui| {
+                ui.label(format!("Delete \"{name}\"?"));
+                ui.label(theme::caption(ui, "It goes to the system's trash where there is one."));
+                if theme::destructive(ui, true, "Delete").clicked() {
+                    let trash = std::env::home_dir().and_then(|h| crate::platform::files::trash_dir(&h));
+                    match docs.delete(&name, trash.as_deref()) {
+                        Ok(()) => {
+                            p.doc = None;
+                            p.editing = None;
+                            changed = true;
+                        }
+                        Err(e) => p.error = Some(e),
+                    }
+                    ui.close();
+                }
+            });
+            let config =
+                egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let rename = egui::Button::new("Rename").min_size(egui::vec2(0.0, theme::size::CONTROL));
+            egui::containers::menu::MenuButton::from_button(rename).config(config).ui(ui, |ui| {
+                ui.set_min_width(220.0);
+                if p.rename_doc.is_empty() {
+                    p.rename_doc = name.clone();
+                }
+                ui.add(theme::field(&mut p.rename_doc, theme::size::CONTROL).desired_width(f32::INFINITY));
+                if theme::primary(ui, true, "Rename").clicked() {
+                    match docs.rename(&name, &p.rename_doc) {
+                        Ok(to) => {
+                            p.doc = Some(to);
+                            changed = true;
+                            ui.close();
+                        }
+                        Err(e) => p.error = Some(e),
+                    }
+                    p.rename_doc.clear();
+                }
+            });
+        });
+    });
+    ui.add_space(4.0);
+
+    // ---- the document
+    let mut tick = None;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &mut p.editing {
+        Some(text) => {
+            ui.add(egui::TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(24));
+        }
+        None => draw_doc(ui, &p.doc_text, open, &mut tick),
+    });
+    if let Some(item) = tick {
+        match docs.tick(&name, item, None) {
+            Ok(_) => changed = true,
+            Err(e) => p.error = Some(e),
+        }
+    }
+    if changed {
+        p.doc_polled = None;
+        p.doc_seen = None;
+    }
 }
 
-/// A note's text as headings, list items and lines; a link opens in the Guide tab.
-fn draw_note(ui: &mut egui::Ui, text: &str, open: &mut Option<(String, f32)>) {
+/// A document as headings, list items, checklist items and lines; a link opens in the Guide tab, and a
+/// clicked checklist item is put in `tick`.
+fn draw_doc(ui: &mut egui::Ui, text: &str, open: &mut Option<(String, f32)>, tick: &mut Option<usize>) {
     let spans = |ui: &mut egui::Ui, spans: &[Span], size: Option<f32>, open: &mut Option<(String, f32)>| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -576,6 +733,15 @@ fn draw_note(ui: &mut egui::Ui, text: &str, open: &mut Option<(String, f32)>) {
             Block::Item(s) => {
                 ui.horizontal_top(|ui| {
                     ui.label("•");
+                    spans(ui, &s, None, open);
+                });
+            }
+            Block::Check { ticked, item, spans: s } => {
+                ui.horizontal_top(|ui| {
+                    let mut on = ticked;
+                    if ui.checkbox(&mut on, "").changed() {
+                        *tick = Some(item);
+                    }
                     spans(ui, &s, None, open);
                 });
             }

@@ -1,11 +1,12 @@
-//! Notes written into the panel, by an AI through the command port or by the player. Their text is a small
-//! Markdown subset (headings, list items, links) read into [`Block`]s that egui draws as plain text: a note
-//! never becomes a page and never runs anything.
+//! The Markdown subset the Notes tab draws (headings, list items, checklists, links), read into [`Block`]s
+//! that egui draws as plain text: a document never becomes a page and never runs anything. Also the notes
+//! the first version kept in a game's profile, read once to move them into documents.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::context::Source;
 
+/// A note as the first version kept it in the profile.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Note {
     pub(crate) title: String,
@@ -16,10 +17,6 @@ pub(crate) struct Note {
 }
 
 impl Note {
-    pub(crate) fn to_json(&self) -> Value {
-        json!({"title": self.title, "text": self.text, "from": self.from.name(), "when": self.when})
-    }
-
     pub(crate) fn from_json(v: &Value) -> Option<Self> {
         Some(Self {
             title: v["title"].as_str().unwrap_or_default().to_string(),
@@ -44,6 +41,12 @@ pub(crate) enum Block {
     Heading(u8, Vec<Span>),
     /// `- ` or `* `
     Item(Vec<Span>),
+    /// `- [ ] ` or `- [x] `: `item` is its number among the text's checklist items
+    Check {
+        ticked: bool,
+        item: usize,
+        spans: Vec<Span>,
+    },
     Line(Vec<Span>),
     Blank,
 }
@@ -75,11 +78,18 @@ pub(crate) fn typed_address(text: &str) -> Result<String, String> {
 
 /// Reads a note's text.
 pub(crate) fn blocks(text: &str) -> Vec<Block> {
+    let mut items = 0;
     text.lines()
         .map(|line| {
             let t = line.trim();
             if t.is_empty() {
                 return Block::Blank;
+            }
+            if let Some(ticked) = super::docs::is_check(line) {
+                let item = items;
+                items += 1;
+                let rest = t[2..].get(3..).unwrap_or_default().trim();
+                return Block::Check { ticked, item, spans: spans(rest) };
             }
             let hashes = t.chars().take_while(|c| *c == '#').count();
             if (1..=3).contains(&hashes) && t[hashes..].starts_with(' ') {
@@ -161,6 +171,21 @@ mod tests {
         );
         assert_eq!(b[4], Block::Line(vec![text("#tag")]));
         assert_eq!(b[5], Block::Line(vec![text("[run](javascript:alert(1))")]));
+    }
+
+    #[test]
+    fn checklist_items_are_numbered() {
+        let b = blocks("- [ ] key\n- note\n- [x] [map](https://m.test)");
+        assert_eq!(b[0], Block::Check { ticked: false, item: 0, spans: vec![text("key")] });
+        assert_eq!(b[1], Block::Item(vec![text("note")]));
+        assert_eq!(
+            b[2],
+            Block::Check {
+                ticked: true,
+                item: 1,
+                spans: vec![Span::Link { text: "map".into(), url: "https://m.test".into() }]
+            }
+        );
     }
 
     #[test]

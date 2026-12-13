@@ -43,8 +43,10 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Don't** load anything the player did not ask for, except a named game's last page (or a search for it),
   which a setting turns off. A page asked for opens the guide panel (not in full screen, where the guide
   panel is not drawn).
-- **Do** draw notes with egui from their Markdown subset (`guide::notes`); only http and https addresses
-  become links, and they open in the Guide tab.
+- **Do** draw documents with egui from their Markdown subset (`guide::notes`: headings, lists, checklists,
+  links); only http and https addresses become links, and they open in the Guide tab. Documents are the
+  player's files (`games/<id>/notes/*.md`): read and written by name inside the game's folder only, read
+  again when they change outside, and deleted into the system's trash where there is one.
 - **Do** keep anything per game in its profile, never in code; the game is the key that keeps one game's
   pages, notes and play time apart from another's.
 - **Don't** let anything but the player set the game: the player picks it in the panel (asked for up front

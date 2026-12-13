@@ -57,7 +57,7 @@ fn image(width: usize, height: usize, rgb: &[u8]) -> Result<Reply> {
 
 pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
     let command = Command::parse_line(line)?;
-    let command_changes_guide = matches!(command, Command::GuideOpen(_) | Command::GuideNote { .. });
+    let command_changes_guide = matches!(command, Command::GuideOpen(_));
     let c = &sh.client();
     let frame = || c.frame().ok_or_else(|| anyhow!("no frame yet"));
     match command {
@@ -282,8 +282,23 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             repaint(sh);
             return text(format!("ok {url}"));
         }
-        Command::GuideNote { title, text: body } => {
-            sh.guide.lock().unwrap().add_note(&title, &body, Source::Ai).map_err(|e| anyhow!(e))?
+        Command::GuideDocs => {
+            let names = sh.guide.lock().unwrap().docs().map_err(|e| anyhow!(e))?.list();
+            return text(format!("ok {}", serde_json::to_string(&names)?));
+        }
+        Command::GuideDocRead(name) => {
+            let body = sh.guide.lock().unwrap().docs().map_err(|e| anyhow!(e))?.read(&name).map_err(|e| anyhow!(e))?;
+            return text(format!("ok {}", serde_json::json!({"name": name, "text": body})));
+        }
+        Command::GuideDocWrite { name, text: body } => return write_doc(sh, &name, &body, false),
+        Command::GuideDocAppend { name, text: body } => return write_doc(sh, &name, &body, true),
+        Command::GuideDocCheck { name, item, checked } => {
+            let mut g = sh.guide.lock().unwrap();
+            let on = g.docs().map_err(|e| anyhow!(e))?.tick(&name, item, checked).map_err(|e| anyhow!(e))?;
+            g.written_by_ai(&name);
+            drop(g);
+            repaint(sh);
+            return text(if on { "ok checked" } else { "ok unchecked" });
         }
         Command::GuideBookmarks => {
             let list = sh.guide.lock().unwrap().bookmarks_json().map_err(|e| anyhow!(e))?;
@@ -319,6 +334,18 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         repaint(sh);
     }
     text("ok")
+}
+
+/// `guide_doc_write` / `guide_doc_append`: a document of the current game, by an AI.
+fn write_doc(sh: &Shared, name: &str, body: &str, append: bool) -> Result<Reply> {
+    let mut g = sh.guide.lock().unwrap();
+    let docs = g.docs().map_err(|e| anyhow!(e))?;
+    let name = crate::guide::docs::doc_name(name).map_err(|e| anyhow!(e))?;
+    if append { docs.append(&name, body) } else { docs.write(&name, body) }.map_err(|e| anyhow!(e))?;
+    g.written_by_ai(&name);
+    drop(g);
+    repaint(sh);
+    text(format!("ok {} {name}", if append { "appended to" } else { "wrote" }))
 }
 
 /// Wakes the window, so a change to the guide shows now.

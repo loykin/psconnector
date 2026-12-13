@@ -177,8 +177,17 @@ pub enum Command {
     GuideOpen(String),
     /// `{"guide_search":"words"}`: searches the guide's search site (the game's name is added)
     GuideSearch(String),
-    /// `{"guide_note":"title","text":"Markdown"}`: a note in the guide panel's Notes tab
-    GuideNote { title: String, text: String },
+    /// `{"guide_docs":true}`: reply `ok ["name", ...]`, the current game's Markdown documents
+    GuideDocs,
+    /// `{"guide_doc_read":"name"}`: reply `ok {"name","text"}`
+    GuideDocRead(String),
+    /// `{"guide_doc_write":"name","text":"Markdown"}`: creates or replaces a document
+    GuideDocWrite { name: String, text: String },
+    /// `{"guide_doc_append":"name","text":"Markdown"}`: adds text at a document's end (made if there is none)
+    GuideDocAppend { name: String, text: String },
+    /// `{"guide_doc_check":"name","item":0,"checked":true}`: ticks or clears checklist item `item` (0 is the
+    /// first); without `checked` it turns it. Reply `ok checked` / `ok unchecked`
+    GuideDocCheck { name: String, item: usize, checked: Option<bool> },
     /// `{"guide_bookmarks":true}`: reply `ok [{"title","url"}]`, the current game's bookmarks
     GuideBookmarks,
     /// `{"guide_bookmark_add":"https://...","title":"Map"}`: keeps a page for the current game (`""`: the page
@@ -360,8 +369,21 @@ impl Command {
         if let Some(words) = string("guide_search") {
             return Ok(Self::GuideSearch(words));
         }
-        if let Some(title) = string("guide_note") {
-            return Ok(Self::GuideNote { title, text: string("text").unwrap_or_default() });
+        if has("guide_docs") {
+            return Ok(Self::GuideDocs);
+        }
+        if let Some(name) = string("guide_doc_read") {
+            return Ok(Self::GuideDocRead(name));
+        }
+        if let Some(name) = string("guide_doc_write") {
+            return Ok(Self::GuideDocWrite { name, text: string("text").unwrap_or_default() });
+        }
+        if let Some(name) = string("guide_doc_append") {
+            return Ok(Self::GuideDocAppend { name, text: string("text").unwrap_or_default() });
+        }
+        if let Some(name) = string("guide_doc_check") {
+            let Some(item) = m["item"].as_u64() else { return bad("guide_doc_check needs item (0 is the first)") };
+            return Ok(Self::GuideDocCheck { name, item: item as usize, checked: m["checked"].as_bool() });
         }
         if has("guide_bookmarks") {
             return Ok(Self::GuideBookmarks);
@@ -443,7 +465,14 @@ impl Command {
             Self::GuideContext => json!({"guide_context": true}),
             Self::GuideOpen(url) => json!({"guide_open": url}),
             Self::GuideSearch(words) => json!({"guide_search": words}),
-            Self::GuideNote { title, text } => json!({"guide_note": title, "text": text}),
+            Self::GuideDocs => json!({"guide_docs": true}),
+            Self::GuideDocRead(name) => json!({"guide_doc_read": name}),
+            Self::GuideDocWrite { name, text } => json!({"guide_doc_write": name, "text": text}),
+            Self::GuideDocAppend { name, text } => json!({"guide_doc_append": name, "text": text}),
+            Self::GuideDocCheck { name, item, checked } => match checked {
+                Some(c) => json!({"guide_doc_check": name, "item": item, "checked": c}),
+                None => json!({"guide_doc_check": name, "item": item}),
+            },
             Self::GuideBookmarks => json!({"guide_bookmarks": true}),
             Self::GuideBookmarkAdd { url, title } => json!({"guide_bookmark_add": url, "title": title}),
             Self::GuideBookmarkRemove(key) => json!({"guide_bookmark_remove": key}),
@@ -520,7 +549,12 @@ mod tests {
             Command::GuideContext,
             Command::GuideOpen("https://guide.test/a".into()),
             Command::GuideSearch("boss".into()),
-            Command::GuideNote { title: "Tip".into(), text: "- go left".into() },
+            Command::GuideDocs,
+            Command::GuideDocRead("Route".into()),
+            Command::GuideDocWrite { name: "Route".into(), text: "- [ ] key".into() },
+            Command::GuideDocAppend { name: "Route".into(), text: "more".into() },
+            Command::GuideDocCheck { name: "Route".into(), item: 2, checked: Some(false) },
+            Command::GuideDocCheck { name: "Route".into(), item: 0, checked: None },
             Command::GuideSuggestGame { name: "Astro Bot".into(), confidence: 0.5 },
             Command::GuideBookmarks,
             Command::GuideBookmarkAdd { url: "".into(), title: "Map".into() },
@@ -554,7 +588,14 @@ mod tests {
             parse(json!({"guide_set_place": "Harbour", "confidence": 3})),
             Ok(Command::GuideSetPlace { place: "Harbour".into(), confidence: 1.0 })
         );
-        assert_eq!(parse(json!({"guide_note": ""})), Ok(Command::GuideNote { title: "".into(), text: "".into() }));
+        assert_eq!(
+            parse(json!({"guide_doc_append": "Route"})),
+            Ok(Command::GuideDocAppend { name: "Route".into(), text: "".into() })
+        );
+        assert_eq!(
+            parse(json!({"guide_doc_check": "Route"})).unwrap_err().0,
+            "guide_doc_check needs item (0 is the first)"
+        );
         assert_eq!(
             parse(json!({"input_bench": {}})),
             Ok(Command::InputBench(InputBench { seconds: 12.0, interval_ms: 10, burst: 4, amplitude: 0.01 }))

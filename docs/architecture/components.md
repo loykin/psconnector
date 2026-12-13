@@ -164,7 +164,7 @@ app never touches the protocol below it.
 | Files | trash, private files (keys) (`platform::files`) | macOS Trash, Unix permissions; plain delete elsewhere |
 | Desktop | open a URL, UI font (`platform::desktop`) | per OS |
 | Command port | commands from the MCP server and scripts (`psconnector-protocol`) | `commands.rs` in the app |
-| Guide | what is known about the game and the place, per-game profiles, one store per game (`games/<id>.json` in the settings folder: names, the newest 5 pages read, notes, play history, bookmarks), searches (`guide/`, [ADR 0004](../decisions/0004-guide-panel.md)) | `Profiles`, `Context` (the game is the player's or a preset's; an AI only suggests it; the place may come from an AI), `Memory`, `Notes` |
+| Guide | what is known about the game and the place, per-game profiles, one store per game (`games/<id>.json` in the settings folder: names, the newest 5 pages read, play history, bookmarks; documents in `games/<id>/notes/*.md`), searches (`guide/`, [ADR 0004](../decisions/0004-guide-panel.md)) | `Profiles`, `Context` (the game is the player's or a preset's; an AI only suggests it; the place may come from an AI), `Memory`, `Notes` |
 | Guide page | a system web view inside the main window, placed over the Guide tab (`platform::guide_view`) | WKWebView (macOS), WebView2 (Windows); elsewhere pages open in the default browser |
 
 ## Platform code

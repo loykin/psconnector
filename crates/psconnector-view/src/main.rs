@@ -31,7 +31,10 @@
 //! `{"should_stop":true}` (reply `ok yes` once the time limit is up, else `ok no`)
 //! `{"quality":"low|720p|1080p"}` reconnect at that picture quality (`""` only reports it; reply `ok {JSON}`)
 //! Guide panel: `{"guide_context":true}` (reply `ok {JSON}`) `{"guide_open":"https://..."}` `{"guide_search":"words"}`
-//! `{"guide_note":"title","text":"Markdown"}` `{"guide_suggest_game":"name"}` (the player confirms it)
+//! `{"guide_bookmarks":true}` `{"guide_bookmark_add":"https://..."}` `{"guide_bookmark_remove":"..."}`
+//! `{"guide_docs":true}` `{"guide_doc_read":"name"}` `{"guide_doc_write":"name","text":"Markdown"}`
+//! `{"guide_doc_append":"name","text":"..."}` `{"guide_doc_check":"name","item":0}`
+//! `{"guide_suggest_game":"name"}` (the player confirms it)
 //! `{"guide_set_place":"text"}` (as an AI)
 //! OCR with `"rel":true` takes corners `[x0,y0,x1,y1]` as fractions of the frame.
 //! Replies are one line: `ok` / `ok playing` / `ok idle` / `err REASON`.

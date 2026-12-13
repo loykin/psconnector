@@ -34,7 +34,7 @@ const INSTRUCTIONS: &str = "Tools to see a PS5 Remote Play screen and control it
 - Sticks: which=left|right, x and y in -1.0..1.0 (up is negative). With duration, the stick is held that long and then centered.
 - Input is sent in order; psconnector-view encrypts and sends everything from one place. release_all releases everything at once.
 - Macros (the list in the psconnector-view bar) can be handled with macro_list / macro_run (with optional time limit, rest mode afterwards, start time) / macro_stop / macro_status.
-- Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_suggest_game suggests which game is played (the player confirms it; only the player chooses the game); guide_set_place records where the player is; guide_open / guide_search show a page there; guide_note writes an answer into its Notes tab (Markdown headings, lists, links).
+- Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_suggest_game suggests which game is played (the player confirms it; only the player chooses the game); guide_set_place records where the player is; guide_open / guide_search show a page there; the current game's bookmarks (guide_bookmarks, guide_bookmark_add, guide_bookmark_remove) and Markdown documents in its Notes tab (guide_docs, guide_doc_read, guide_doc_write, guide_doc_append, guide_doc_check; headings, lists, - [ ] checklists, links) are yours to read and add to.
 - psconnector-view must be running (it owns the PS5 connection).";
 
 /// Connection to the psconnector-view command port (connects on first use, reconnects after errors)
@@ -202,11 +202,27 @@ struct GuideSearchArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-struct GuideNoteArgs {
-    /// Short title
-    title: String,
-    /// The note: plain text with Markdown headings (#), list items (-) and links ([text](https://...))
+struct DocArgs {
+    /// The document's name (a plain file name; ".md" is optional)
+    name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DocWriteArgs {
+    /// The document's name (a plain file name; ".md" is optional)
+    name: String,
+    /// Markdown: headings (#), list items (-), checklists (- [ ] / - [x]), links ([text](https://...))
     text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DocCheckArgs {
+    /// The document's name
+    name: String,
+    /// Which checklist item: 0 is the document's first "- [ ]" / "- [x]" line
+    item: u32,
+    /// true ticks it, false clears it; omit to turn it
+    checked: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -423,12 +439,34 @@ impl Psconnector {
         ok_text(format!("opened {}", tri!(self.call(Command::GuideSearch(a.words)).await)))
     }
 
+    #[tool(description = "The names of the current game's Markdown documents (the guide panel's Notes tab).")]
+    async fn guide_docs(&self) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideDocs).await))
+    }
+
+    #[tool(description = "Reads one of the current game's Markdown documents.")]
+    async fn guide_doc_read(&self, Parameters(a): Parameters<DocArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideDocRead(a.name)).await))
+    }
+
     #[tool(
-        description = "Writes a note into the guide panel's Notes tab for the current game (an answer, a summary, steps). Shown as text, never as a page."
+        description = "Creates or replaces a Markdown document of the current game (the player's file: replace only what they asked for). Shown in the Notes tab as text, never as a page."
     )]
-    async fn guide_note(&self, Parameters(a): Parameters<GuideNoteArgs>) -> Result<CallToolResult, McpError> {
-        tri!(self.call(Command::GuideNote { title: a.title, text: a.text }).await);
-        ok_text("note written")
+    async fn guide_doc_write(&self, Parameters(a): Parameters<DocWriteArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideDocWrite { name: a.name, text: a.text }).await))
+    }
+
+    #[tool(
+        description = "Adds text at the end of a Markdown document of the current game (made if there is none): an answer, a summary, steps."
+    )]
+    async fn guide_doc_append(&self, Parameters(a): Parameters<DocWriteArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::GuideDocAppend { name: a.name, text: a.text }).await))
+    }
+
+    #[tool(description = "Ticks, clears or turns a checklist item (- [ ] / - [x]) of a document of the current game.")]
+    async fn guide_doc_check(&self, Parameters(a): Parameters<DocCheckArgs>) -> Result<CallToolResult, McpError> {
+        let command = Command::GuideDocCheck { name: a.name, item: a.item as usize, checked: a.checked };
+        ok_text(tri!(self.call(command).await))
     }
 
     #[tool(description = "The current game's bookmarks in the guide panel (name and address), in the player's order.")]

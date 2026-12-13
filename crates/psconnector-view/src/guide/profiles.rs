@@ -1,5 +1,6 @@
 //! One file per game the player has chosen, `games/<id>.json` in the settings folder: its name and other
-//! names, the guide pages read ([`Memory`]), the notes and when it was played. The game is the key that
+//! names, the guide pages read ([`Memory`]), bookmarks and when it was played; its documents are files in
+//! `games/<id>/notes/` ([`Docs`]). The game is the key that
 //! keeps one game's history apart from another's; nothing about a game is in the code.
 //! Keys this version does not know (later steps add screen regions and prints) are kept as they are.
 
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::bookmarks::Bookmarks;
+use super::docs::Docs;
 use super::memory::Memory;
 use super::notes::Note;
 
@@ -29,7 +31,8 @@ pub(crate) struct Profile {
     pub(crate) name: String,
     pub(crate) other_names: Vec<String>,
     pub(crate) memory: Memory,
-    pub(crate) notes: Vec<Note>,
+    /// Notes the first version kept here, until they are moved into documents
+    legacy_notes: Vec<Note>,
     /// Oldest first
     pub(crate) plays: Vec<Play>,
     pub(crate) bookmarks: Bookmarks,
@@ -44,7 +47,7 @@ impl Profile {
             name: name.trim().to_string(),
             other_names: Vec::new(),
             memory: Memory::default(),
-            notes: Vec::new(),
+            legacy_notes: Vec::new(),
             plays: Vec::new(),
             bookmarks: Bookmarks::default(),
             extra: Map::new(),
@@ -81,7 +84,6 @@ impl Profile {
         m.insert("name".into(), self.name.clone().into());
         m.insert("other_names".into(), self.other_names.clone().into());
         m.insert("pages".into(), self.memory.to_json());
-        m.insert("notes".into(), Value::Array(self.notes.iter().map(Note::to_json).collect()));
         let plays = self.plays.iter().map(|p| serde_json::json!({"start": p.start, "secs": p.secs})).collect();
         m.insert("plays".into(), Value::Array(plays));
         m.insert("bookmarks".into(), self.bookmarks.to_json());
@@ -97,7 +99,7 @@ impl Profile {
         };
         let other_names = strings(m.remove("other_names"));
         let memory = Memory::from_json(&m.remove("pages").unwrap_or_default());
-        let notes = m
+        let legacy_notes = m
             .remove("notes")
             .and_then(|n| n.as_array().map(|a| a.iter().filter_map(Note::from_json).collect()))
             .unwrap_or_default();
@@ -114,7 +116,7 @@ impl Profile {
             })
             .unwrap_or_default();
         let bookmarks = Bookmarks::from_json(&m.remove("bookmarks").unwrap_or_default());
-        Some(Self { id: id.to_string(), name, other_names, memory, notes, plays, bookmarks, extra: m })
+        Some(Self { id: id.to_string(), name, other_names, memory, legacy_notes, plays, bookmarks, extra: m })
     }
 }
 
@@ -161,7 +163,32 @@ impl Profiles {
             })
             .collect();
         games.sort_by_key(|g| g.name.to_lowercase());
-        Self { dir, games }
+        let profiles = Self { dir, games };
+        profiles.move_legacy_notes();
+        profiles
+    }
+
+    /// A game's documents.
+    pub(crate) fn docs(&self, p: &Profile) -> Docs {
+        Docs::at(self.dir.join(&p.id).join("notes"))
+    }
+
+    /// Moves notes the first version kept in a profile into documents, once: each becomes a file named by
+    /// its title, and the profile is written without them.
+    fn move_legacy_notes(&self) {
+        for p in self.games.iter().filter(|p| !p.legacy_notes.is_empty()) {
+            let docs = self.docs(p);
+            let moved = p.legacy_notes.iter().all(|n| {
+                let name = docs.free_name(if n.title.trim().is_empty() { "Note" } else { &n.title });
+                docs.write(&name, &format!("{}\n", n.text.trim_end())).is_ok()
+            });
+            if moved {
+                let mut p = p.clone();
+                p.legacy_notes.clear();
+                self.save(&p);
+                log::info!("guide: moved the notes of {} into {}", p.name, docs.dir().display());
+            }
+        }
     }
 
     /// The games, played last first (never played ones last, by name).
@@ -224,11 +251,28 @@ impl Profiles {
         }
     }
 
-    /// Forgets a whole game: its file is removed.
+    /// Forgets a whole game: its file is removed, and its folder of documents goes to the system's trash
+    /// (deleted where there is none).
     pub(crate) fn forget(&mut self, name: &str) {
         if let Some(i) = self.games.iter().position(|g| g.is_called(name)) {
             let p = self.games.remove(i);
             let _ = std::fs::remove_file(self.path(&p.id));
+            let folder = self.dir.join(&p.id);
+            if folder.exists() {
+                let trash = std::env::home_dir().and_then(|h| crate::platform::files::trash_dir(&h));
+                let moved = trash.is_some_and(|t| {
+                    let mut to = t.join(format!("{} notes", p.name));
+                    let mut n = 2;
+                    while to.exists() {
+                        to = t.join(format!("{} notes {n}", p.name));
+                        n += 1;
+                    }
+                    std::fs::rename(&folder, to).is_ok()
+                });
+                if !moved {
+                    let _ = std::fs::remove_dir_all(&folder);
+                }
+            }
         }
     }
 }
@@ -241,7 +285,6 @@ fn write(dir: &Path, path: &Path, v: &Value) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::guide::context::Source;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("psconnector-guide-{name}-{}", std::process::id()));
@@ -265,7 +308,6 @@ mod tests {
         p.other_names.push("アストロボット".into());
         p.memory.visit("https://guide.test/1", Some("World 1"), 100);
         p.memory.set_scroll("https://guide.test/1", 0.5);
-        p.notes.push(Note { title: "Tip".into(), text: "- jump".into(), from: Source::Ai, when: 7 });
         p.bookmarks.add("https://guide.test/map", "Map");
         p.start_play(1000);
         p.end_play(1000, 1600);
@@ -280,7 +322,6 @@ mod tests {
         let p = again.find("アストロボット").expect("found by another name").clone();
         assert_eq!(p.name, "Astro Bot");
         assert_eq!(p.memory.last().map(|p| (p.title.as_str(), p.scroll)), Some(("World 1", 0.5)));
-        assert_eq!(p.notes.len(), 1);
         assert_eq!(p.plays, vec![Play { start: 1000, secs: 600 }]);
         assert_eq!(p.bookmarks.items.len(), 1);
         again.save(&p);
@@ -292,6 +333,27 @@ mod tests {
         again.forget("Astro Bot");
         assert!(!path.exists());
         assert_eq!(Profiles::at(dir.clone()).games.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notes_of_the_first_version_move_into_documents_once() {
+        let dir = temp_dir("legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = serde_json::json!({"name": "Astro Bot", "notes": [
+            {"title": "Tip", "text": "- jump", "from": "AI", "when": 7},
+            {"title": "Tip", "text": "- run", "from": "player", "when": 8},
+            {"title": "", "text": "untitled", "from": "player", "when": 9},
+        ]});
+        std::fs::write(dir.join("astro-bot.json"), old.to_string()).unwrap();
+        let ps = Profiles::at(dir.clone());
+        let docs = ps.docs(ps.find("Astro Bot").unwrap());
+        assert_eq!(docs.list(), vec!["Note".to_string(), "Tip".into(), "Tip 2".into()]);
+        assert_eq!(docs.read("Tip 2").unwrap(), "- run\n");
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("astro-bot.json")).unwrap()).unwrap();
+        assert!(raw.get("notes").is_none(), "moved once: the profile no longer has them");
+        Profiles::at(dir.clone());
+        assert_eq!(docs.list().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

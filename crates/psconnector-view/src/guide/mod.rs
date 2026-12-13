@@ -5,6 +5,7 @@
 
 pub(crate) mod bookmarks;
 pub(crate) mod context;
+pub(crate) mod docs;
 pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod profiles;
@@ -16,7 +17,7 @@ use psconnector_protocol::settings;
 use serde_json::{Value, json};
 
 pub(crate) use context::{Context, Fact, Offer, Source};
-pub(crate) use notes::{Note, web_address};
+pub(crate) use notes::web_address;
 pub(crate) use profiles::Profiles;
 
 /// Where searches go unless the settings say otherwise: the words are added to the end.
@@ -81,14 +82,13 @@ pub(crate) struct Open {
 pub(crate) struct Guide {
     pub(crate) profiles: Profiles,
     pub(crate) context: Context,
-    /// Notes written while no game is known; not kept after the session
-    pub(crate) loose_notes: Vec<Note>,
     /// The page to open next (the last request wins)
     pub(crate) open: Option<Open>,
     /// The page the guide view shows: address and title
     pub(crate) page: Option<(String, String)>,
-    /// A note arrived that the Notes tab has not shown yet
+    /// A document an AI wrote that the Notes tab has not shown yet, and its name
     pub(crate) unread: bool,
+    pub(crate) unread_doc: Option<String>,
     /// Whether this computer has a web view for the Guide tab (else pages go to the default browser)
     pub(crate) has_view: bool,
     /// A game an AI suggested, shown while no game is chosen
@@ -115,10 +115,10 @@ impl Guide {
         Self {
             profiles,
             context: Context::default(),
-            loose_notes: Vec::new(),
             open: None,
             page: None,
             unread: false,
+            unread_doc: None,
             has_view,
             suggestion: None,
             dismissed: HashSet::new(),
@@ -344,7 +344,7 @@ impl Guide {
         }
     }
 
-    /// Forgets the current game: its profile, pages and notes.
+    /// Forgets the current game: its profile, pages, bookmarks and documents.
     pub(crate) fn forget_game(&mut self) {
         if let Some(name) = self.context.game_name().map(str::to_string) {
             self.play = None;
@@ -353,37 +353,16 @@ impl Guide {
         }
     }
 
-    /// The current game's notes (or the session's, while no game is known).
-    pub(crate) fn notes(&self) -> &[Note] {
-        match self.profile() {
-            Some(p) => &p.notes,
-            None => &self.loose_notes,
-        }
+    /// The current game's documents.
+    pub(crate) fn docs(&self) -> Result<docs::Docs, String> {
+        let p = self.profile().ok_or("no game is chosen in the guide panel")?;
+        Ok(self.profiles.docs(p))
     }
 
-    pub(crate) fn add_note(&mut self, title: &str, text: &str, from: Source) -> Result<(), String> {
-        if text.trim().is_empty() && title.trim().is_empty() {
-            return Err("the note is empty".into());
-        }
-        let note = Note { title: title.trim().into(), text: text.trim_end().into(), from, when: now_secs() };
-        match self.profile_mut() {
-            Some(p) => p.notes.insert(0, note),
-            None => self.loose_notes.insert(0, note),
-        }
-        self.save_profile();
-        self.unread |= from == Source::Ai;
-        Ok(())
-    }
-
-    pub(crate) fn delete_note(&mut self, index: usize) {
-        let notes = match self.profile_mut() {
-            Some(p) => &mut p.notes,
-            None => &mut self.loose_notes,
-        };
-        if index < notes.len() {
-            notes.remove(index);
-        }
-        self.save_profile();
+    /// An AI wrote a document: the Notes tab is marked, and shows it when opened.
+    pub(crate) fn written_by_ai(&mut self, name: &str) {
+        self.unread = true;
+        self.unread_doc = Some(name.to_string());
     }
 
     /// What `guide_context` reports: what the panel shows.
@@ -404,7 +383,7 @@ impl Guide {
             "page": self.page.as_ref().map(|(url, title)| json!({"url": url, "title": title})),
             "recent": self.profile().map(|p| p.memory.to_json()).unwrap_or_else(|| json!([])),
             "bookmarks": self.profile().map(|p| p.bookmarks.to_json()).unwrap_or_else(|| json!([])),
-            "notes": self.notes().len(),
+            "documents": self.docs().map(|d| d.list()).unwrap_or_default(),
             "games": self.profiles.recent().iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
             "search_site": search_site(),
             "web_view": self.has_view,
