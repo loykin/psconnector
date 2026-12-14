@@ -12,3 +12,4 @@ see [docs/README.md](../README.md) rule 1.
 | [input](input.md) | Adding a kind of controller, a button mapping, or something a pad plays |
 | [protocol](protocol.md) | Changing how the app finds, wakes, registers with or connects to the console, or what goes over the stream |
 | [platform](platform.md) | Adding an operating system, a system feature, or code that differs between systems |
+| [writing](writing.md) | Writing anything: a reply, a document, a commit message, UI text |

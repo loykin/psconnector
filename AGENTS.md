@@ -11,6 +11,8 @@ PsConnector plays a PS5 over Remote Play: `psconnector` (the console's protocol 
 2. [docs/playbooks/workflow.md](docs/playbooks/workflow.md): what "done" means, the real-session check, and
    what must never be tried on the console, a controller or the display without asking.
 3. The playbook for the area you change ([docs/playbooks/](docs/playbooks/README.md)).
+4. [docs/playbooks/writing.md](docs/playbooks/writing.md): how to write replies, documents, commits and UI
+   text.
 
 The documents are the source of truth for structure and rules; this file only points at them.
 

@@ -92,6 +92,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 ## Words
 
+- General writing rules are in [writing](writing.md); these add what is specific to UI text.
 - Sentence case for labels and titles; no full stop on labels; captions are sentences.
 - Name the effect, not the technique: "Resolution", "Dynamic range", "Scaling". A technical term (H.265,
   FSR, MetalFX) is a choice's label, explained in its caption.

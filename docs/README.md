@@ -18,6 +18,7 @@ Each kind of document has one home. Put new text in the file whose question it a
   [video playbook](playbooks/video.md).
 - **Controllers, the console protocol, another operating system**: [input](playbooks/input.md),
   [protocol](playbooks/protocol.md), [platform](playbooks/platform.md).
+- **Writing a reply, a document, a commit message or UI text**: [writing playbook](playbooks/writing.md).
 - **Why the window is laid out as it is**: [decisions](decisions/README.md).
 
 ## Rules for this directory
