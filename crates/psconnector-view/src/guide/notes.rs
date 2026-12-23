@@ -1,6 +1,4 @@
-//! The Markdown subset the Notes tab draws (headings, list items, checklists, links), read into [`Block`]s
-//! that egui draws as plain text: a document never becomes a page and never runs anything. Also the notes
-//! the first version kept in a game's profile, read once to move them into documents.
+//! Legacy profile notes, guide input and the Markdown parser shared by the reader and checklist tools.
 
 use serde_json::Value;
 
@@ -27,28 +25,65 @@ impl Note {
     }
 }
 
-/// Part of a line: text, or a link to a web address.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Span {
-    Text(String),
-    Link { text: String, url: String },
+/// Use the same extensions and source offsets for on-screen progress and MCP checklist edits.
+pub(crate) fn markdown(text: &str) -> pulldown_cmark::Parser<'_> {
+    pulldown_cmark::Parser::new_ext(text, egui_commonmark_backend::pulldown::parser_options())
 }
 
-/// One line of a note.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Block {
-    /// `#`, `##`, `###`
-    Heading(u8, Vec<Span>),
-    /// `- ` or `* `
-    Item(Vec<Span>),
-    /// `- [ ] ` or `- [x] `: `item` is its number among the text's checklist items
-    Check {
-        ticked: bool,
-        item: usize,
-        spans: Vec<Span>,
-    },
-    Line(Vec<Span>),
-    Blank,
+pub(crate) fn tasks(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
+    markdown(text).into_offset_iter().filter_map(|(event, span)| match event {
+        pulldown_cmark::Event::TaskListMarker(done) => Some((span, done)),
+        _ => None,
+    })
+}
+
+/// The Markdown with each bare web address in its text as a link (`<address>`), as a reader expects; addresses
+/// in code and in links stay as they are.
+pub(crate) fn link_addresses(text: &str) -> String {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    // The parser cuts text at marks such as `_`: join what follows on in the source.
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut skip = 0;
+    for (event, span) in markdown(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_)) => skip += 1,
+            Event::End(TagEnd::Link | TagEnd::Image | TagEnd::CodeBlock) => skip -= 1,
+            Event::Text(_) if skip == 0 => match runs.last_mut() {
+                Some(run) if run.end == span.start => run.end = span.end,
+                _ => runs.push(span),
+            },
+            _ => {}
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for run in runs {
+        let mut at = run.start;
+        while let Some(i) = ["https://", "http://"].iter().filter_map(|s| text[at..run.end].find(s)).min() {
+            let start = at + i;
+            let rest = &text[start..run.end];
+            let mut url =
+                &rest[..rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>')).unwrap_or(rest.len())];
+            // punctuation after an address belongs to the sentence, and so does a bracket opened before it
+            while let Some(c) = url.chars().last()
+                && (matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'')
+                    || (c == ')' && url.matches(')').count() > url.matches('(').count()))
+            {
+                url = &url[..url.len() - c.len_utf8()];
+            }
+            at = start + url.len();
+            if url.ends_with('/') && url.matches('/').count() < 3 {
+                continue;
+            }
+            out.push_str(&text[copied..start]);
+            out.push('<');
+            out.push_str(url);
+            out.push('>');
+            copied = at;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 /// Only web addresses become links; anything else (`javascript:`, `file:`) stays text.
@@ -117,116 +152,30 @@ pub(crate) fn typed(text: &str) -> Result<Typed, String> {
     Ok(Typed::Words(text.to_string()))
 }
 
-/// Reads a note's text.
-pub(crate) fn blocks(text: &str) -> Vec<Block> {
-    let mut items = 0;
-    text.lines()
-        .map(|line| {
-            let t = line.trim();
-            if t.is_empty() {
-                return Block::Blank;
-            }
-            if let Some(ticked) = super::docs::is_check(line) {
-                let item = items;
-                items += 1;
-                let rest = t[2..].get(3..).unwrap_or_default().trim();
-                return Block::Check { ticked, item, spans: spans(rest) };
-            }
-            let hashes = t.chars().take_while(|c| *c == '#').count();
-            if (1..=3).contains(&hashes) && t[hashes..].starts_with(' ') {
-                return Block::Heading(hashes as u8, spans(t[hashes..].trim()));
-            }
-            if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                return Block::Item(spans(rest.trim()));
-            }
-            Block::Line(spans(t))
-        })
-        .collect()
-}
-
-/// `[text](address)` and bare web addresses as links, the rest as text.
-fn spans(line: &str) -> Vec<Span> {
-    let mut out = Vec::new();
-    let mut text = String::new();
-    let mut rest = line;
-    let flush = |text: &mut String, out: &mut Vec<Span>| {
-        if !text.is_empty() {
-            out.push(Span::Text(std::mem::take(text)));
-        }
-    };
-    while !rest.is_empty() {
-        if rest.starts_with('[')
-            && let Some(close) = rest.find("](")
-            && let Some(end) = rest[close + 2..].find(')')
-            && let Some(url) = web_address(&rest[close + 2..close + 2 + end])
-        {
-            flush(&mut text, &mut out);
-            out.push(Span::Link { text: rest[1..close].to_string(), url: url.to_string() });
-            rest = &rest[close + 3 + end..];
-            continue;
-        }
-        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        if let Some(url) = web_address(&rest[..word_end]) {
-            flush(&mut text, &mut out);
-            out.push(Span::Link { text: url.to_string(), url: url.to_string() });
-            rest = &rest[word_end..];
-            continue;
-        }
-        let c = rest.chars().next().expect("not empty");
-        text.push(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    flush(&mut text, &mut out);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn text(s: &str) -> Span {
-        Span::Text(s.into())
-    }
-
     #[test]
-    fn reads_headings_items_and_links_only() {
-        let b = blocks(
-            "## Boss: 기사\n- Dodge left, see [the map](https://x.test/map)\n\nRead https://a.test/b now\n#tag\n[run](javascript:alert(1))",
-        );
-        assert_eq!(b[0], Block::Heading(2, vec![text("Boss: 기사")]));
-        assert_eq!(
-            b[1],
-            Block::Item(vec![
-                text("Dodge left, see "),
-                Span::Link { text: "the map".into(), url: "https://x.test/map".into() }
-            ])
-        );
-        assert_eq!(b[2], Block::Blank);
-        assert_eq!(
-            b[3],
-            Block::Line(vec![
-                text("Read "),
-                Span::Link { text: "https://a.test/b".into(), url: "https://a.test/b".into() },
-                text(" now")
-            ])
-        );
-        assert_eq!(b[4], Block::Line(vec![text("#tag")]));
-        assert_eq!(b[5], Block::Line(vec![text("[run](javascript:alert(1))")]));
-    }
-
-    #[test]
-    fn checklist_items_are_numbered() {
-        let b = blocks("- [ ] key\n- note\n- [x] [map](https://m.test)");
-        assert_eq!(b[0], Block::Check { ticked: false, item: 0, spans: vec![text("key")] });
-        assert_eq!(b[1], Block::Item(vec![text("note")]));
-        assert_eq!(
-            b[2],
-            Block::Check {
-                ticked: true,
-                item: 1,
-                spans: vec![Span::Link { text: "map".into(), url: "https://m.test".into() }]
-            }
-        );
+    fn bare_addresses_become_links_outside_code_and_links() {
+        for (text, linked) in [
+            ("참고: https://a.test/영웅_하늘의_궤적.", "참고: <https://a.test/영웅_하늘의_궤적>."),
+            ("(see http://a.test/x_(y)), then", "(see <http://a.test/x_(y)>), then"),
+            ("| a |\n|---|\n| https://a.test/b |", "| a |\n|---|\n| <https://a.test/b> |"),
+            ("- [ ] https://a.test https://b.test", "- [ ] <https://a.test> <https://b.test>"),
+        ] {
+            assert_eq!(link_addresses(text), linked);
+        }
+        for same in [
+            "`https://a.test`",
+            "```\nhttps://a.test\n```",
+            "[map](https://a.test)",
+            "[https://a.test](https://a.test)",
+            "<https://a.test>",
+            "https:// alone",
+        ] {
+            assert_eq!(link_addresses(same), same);
+        }
     }
 
     #[test]

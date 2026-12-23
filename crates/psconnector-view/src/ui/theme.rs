@@ -325,7 +325,19 @@ pub fn side_panel(
     description: Option<&str>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    side_panel_with(ui, egui::Panel::right(id.to_string()), width, title, description, true, |_| {}, body).0
+    side_panel_with(
+        ui,
+        egui::Panel::right(id.to_string()),
+        width,
+        |ui| {
+            ui.label(RichText::new(title).strong().size(size::TITLE));
+        },
+        description,
+        true,
+        |_| {},
+        body,
+    )
+    .0
 }
 
 /// A [`side_panel`] on the left of the video whose body fills the panel's height without scrolling, for a
@@ -335,7 +347,7 @@ pub fn left_panel_fixed(
     ui: &mut Ui,
     id: &str,
     width: f32,
-    title: &str,
+    title: impl FnOnce(&mut Ui),
     header: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
 ) -> (bool, egui::Rect) {
@@ -347,7 +359,7 @@ fn side_panel_with(
     ui: &mut Ui,
     panel: egui::Panel,
     width: f32,
-    title: &str,
+    title: impl FnOnce(&mut Ui),
     description: Option<&str>,
     scroll: bool,
     header: impl FnOnce(&mut Ui),
@@ -366,7 +378,7 @@ fn side_panel_with(
     let shown = panel.exact_size(width).resizable(false).frame(frame).show(ui, |ui| {
         egui::Frame::new().inner_margin(Margin { right: gutter, ..Margin::ZERO }).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().size(size::TITLE));
+                title(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     closed = icon_button(ui, icon::CLOSE, "Close").clicked();
                     header(ui);

@@ -14,6 +14,9 @@ bytemuck = { version = "1", features = ["derive"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 cpal = "0.18.2"
 eframe = "0.37.0"
+egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
+egui_commonmark_backend = { version = "0.26", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
 gilrs = "0.11.2"
 # DualSense touchpad fingers (gilrs only reports the click)
 hidapi = { version = "2.6.7", features = ["macos-shared-device"] }
@@ -21,6 +24,7 @@ log.workspace = true
 env_logger.workspace = true
 png.workspace = true
 rayon = "1.11"
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 tokio.workspace = true
 
@@ -32,6 +36,7 @@ pollster = "1"
 
 [build-dependencies]
 # design/tokens.json -> theme constants
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 
 # the .exe file icon (assets/icon.ico), embedded when building on Windows

@@ -1,6 +1,6 @@
 # 0004. A guide panel that knows the game and the place, open to AI through the command port
 
-- Status: Accepted
+- Status: Accepted; the Notes tab superseded by [0005](0005-notebook.md)
 - Date: 2026-12-12
 
 ## Context

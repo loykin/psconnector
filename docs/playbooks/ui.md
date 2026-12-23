@@ -38,16 +38,19 @@ Every control has one home, chosen by **how often it is used and whether its eff
   about storage or about where a fact came from (that is for `guide_context`). A choice the player makes
   often (the game, a recent page, a bookmark) is one click; typing is the fallback ("Other game…").
 - **Do** show a fact only when it is known: the place is a small chip beside the game, and no row at all
-  while it is unknown. Rare actions (change game, set the place, another name, forget; rename, delete,
-  edit as Markdown) go in a ⋯ menu.
+  while it is unknown. Rare actions (change game, set the place, another name, forget, rename and delete) go in a ⋯ menu.
 - **Do** let the player size the guide by dragging its edge, and keep the width; never let it break a
   page's phone layout (375 CSS pixels) or hide the video (`guide_panel::panel_width`). "Expand"
   widens it for reading (about 60% of the window) without changing the width kept.
 - **Do** make the Guide tab behave like a phone's browser: one input that opens an address or searches
   (with the game's name added), a ☆/★ star that keeps or drops the page shown, a list button for the
   bookmarks, and a start page (bookmarks, recently read pages, the input) instead of an empty page.
-- **Do** let checklists be edited where they are shown (tick, edit an item, remove it, "+ Add item");
-  editing the raw Markdown is an advanced mode.
+- **Do** keep the tabs in the panel header. Compact notes use 320 points including padding. Switching
+  back to the browser restores its minimum width. The panel follows the app theme until the player
+  chooses a light or dark panel in the game menu for this session.
+- **Do** put New note beside search and focus the body immediately. Keep Write and Preview together.
+  Let the player check tasks while reading. Put formatting and changes to the wording in Edit.
+  Keep the draft when leaving the editor and check for changes on disk before replacing a note.
 - **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
   the start page shows, the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
@@ -57,8 +60,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Don't** load anything the player did not ask for, except a named game's last page (or a search for it),
   which a setting turns off. A page asked for opens the guide panel (not in full screen, where the guide
   panel is not drawn).
-- **Do** draw documents with egui from their Markdown subset (`guide::notes`: headings, lists, checklists,
-  links); only http and https addresses become links, and they open in the Guide tab. Documents are the
+- **Do** draw documents with egui using the same Markdown parser for task numbering and rendering.
+  Only HTTP and HTTPS links open, in the Guide tab. Keep image loaders off. Documents are the
   player's files (`games/<id>/notes/*.md`): read and written by name inside the game's folder only, read
   again when they change outside, and deleted into the system's trash where there is one.
 - **Do** keep anything per game in its profile, never in code; the game is the key that keeps one game's

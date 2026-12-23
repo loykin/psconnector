@@ -6,12 +6,12 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::guide::docs::{add_item, doc_name, edit_item, item_text, remove_item};
-use crate::guide::notes::{Block, Span, Typed, blocks, site, typed};
+mod notebook;
+use crate::guide::notes::{Typed, site, typed};
 use crate::guide::{Guide, Source, now_secs, web_address};
 use crate::platform::guide_view::{Event, GuideView, Nav};
 use crate::ui::theme::{self, icon};
@@ -75,20 +75,9 @@ pub(crate) struct GuidePanel {
     new_game: String,
     other_name: String,
     place: String,
-    /// The Notes tab: the documents' names, the one shown and its text (and the file state it was read
-    /// at), the Markdown editor's text while editing, when the folder was last looked at, and the name fields
-    doc_names: Vec<String>,
-    doc: Option<String>,
-    doc_text: String,
-    doc_seen: Option<(String, Option<SystemTime>)>,
-    editing: Option<String>,
-    doc_polled: Option<Instant>,
-    new_doc: String,
-    rename_doc: String,
-    /// A checklist item being edited in place (its number and words), and the "+ Add item" field (which
-    /// checklist, by its number in the document, and the words)
-    item_edit: Option<(usize, String)>,
-    new_item: (usize, String),
+    notebook: notebook::Notebook,
+    compact: bool,
+    dark: Option<bool>,
     error: Option<String>,
 }
 
@@ -121,16 +110,9 @@ impl Default for GuidePanel {
             new_game: String::new(),
             other_name: String::new(),
             place: String::new(),
-            doc_names: Vec::new(),
-            doc: None,
-            doc_text: String::new(),
-            doc_seen: None,
-            editing: None,
-            doc_polled: None,
-            new_doc: String::new(),
-            rename_doc: String::new(),
-            item_edit: None,
-            new_item: (0, String::new()),
+            notebook: Default::default(),
+            compact: false,
+            dark: None,
             error: None,
         }
     }
@@ -306,60 +288,93 @@ impl Viewer {
         let p = &mut *p;
         let shared = self.shared.clone();
         let mut g = shared.guide.lock().unwrap();
-        let window = ui.ctx().content_rect().width();
-        let room = ui.available_width() - MIN_VIDEO;
-        let min = MIN_PAGE + 2.0 * f32::from(theme::size::PANEL_PAD);
-        let share = if p.expanded { EXPANDED_SHARE } else { MAX_SHARE };
-        let wanted = if p.expanded { window * EXPANDED_SHARE } else { p.width };
-        let width = panel_width(wanted, min, window * share, room);
-        let (mut expanded, mut detach) = (p.expanded, false);
-        let (closed, rect) = theme::left_panel_fixed(
-            ui,
-            "guide",
-            width,
-            "Guide",
-            |ui| {
-                if theme::toggle_button(ui, "↗", "Detach", false)
-                    .on_hover_text("Move the guide into a window of its own, e.g. on another screen")
-                    .clicked()
-                {
-                    detach = true;
-                }
-                let tip = if expanded { "Back to the width you set" } else { "Widen the guide; the video shrinks" };
-                if theme::toggle_button(ui, "↔", "Expand", expanded).on_hover_text(tip).clicked() {
-                    expanded = !expanded;
-                }
-            },
-            |ui| guide_body(ui, p, &mut g),
-        );
-        p.expanded = expanded;
-        if detach {
-            p.detached = true;
-            p.page_rect = None;
-            ui.ctx().request_repaint();
-        }
-        if closed {
+        if attached(ui, p, &mut g) {
             self.guide_open = false;
         }
-        // the edge between the panel and the video: drag to set the width (not while expanded)
-        if !p.expanded {
-            let edge = egui::Rect::from_x_y_ranges(rect.max.x - 6.0..=rect.max.x, rect.y_range());
-            let r = ui.interact(edge, ui.scope_id().with("guide_edge"), egui::Sense::drag());
-            if r.hovered() || r.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                let t = theme::tokens(ui);
-                ui.painter().vline(rect.max.x - 1.0, rect.y_range(), egui::Stroke::new(2.0, t.accent));
-            }
-            if r.dragged()
-                && let Some(x) = r.interact_pointer_pos().map(|p| p.x)
+    }
+}
+
+/// Draw the docked panel. Returns true when the player closes it.
+fn attached(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) -> bool {
+    let window = ui.ctx().content_rect().width();
+    let room = ui.available_width() - MIN_VIDEO;
+    let notes = p.tab == Tab::Notes;
+    let min = if notes { 288.0 } else { MIN_PAGE } + 2.0 * f32::from(theme::size::PANEL_PAD);
+    let share = if p.expanded { EXPANDED_SHARE } else { MAX_SHARE };
+    let wanted = if p.expanded {
+        window * EXPANDED_SHARE
+    } else if notes && p.compact {
+        min
+    } else {
+        p.width
+    };
+    let width = panel_width(wanted, min, window * share, room);
+    let (mut expanded, mut detach) = (p.expanded, false);
+    let mut compact = p.compact;
+    let unread = g.unread;
+    let tab = std::cell::Cell::new(p.tab);
+    let previous = ui.style().clone();
+    panel_style(ui, p.dark);
+    let (closed, rect) = theme::left_panel_fixed(
+        ui,
+        "guide",
+        width,
+        |ui| {
+            let mut chosen = tab.get();
+            tabs(ui, &mut chosen, unread);
+            tab.set(chosen);
+        },
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            if theme::icon_button(ui, "↗", "Detach")
+                .on_hover_text("Move the guide into a window of its own, e.g. on another screen")
+                .clicked()
             {
-                p.width = panel_width(x - rect.min.x, min, window * MAX_SHARE, room);
+                detach = true;
             }
-            if r.drag_stopped() {
-                crate::guide::set_panel_width(p.width);
+            let tip = if expanded { "Back to the width you set" } else { "Widen the guide; the video shrinks" };
+            if theme::icon_toggle(ui, "↔", tip, expanded).clicked() {
+                expanded = !expanded;
             }
+            if notes && theme::icon_toggle(ui, "«", "Compact notes", compact && !expanded).clicked() {
+                compact = expanded || !compact;
+                expanded = false;
+            }
+        },
+        |ui| {
+            p.tab = tab.get();
+            guide_body(ui, p, g);
+        },
+    );
+    ui.set_style(previous);
+    p.compact = compact;
+    p.expanded = expanded;
+    if detach {
+        p.detached = true;
+        p.page_rect = None;
+        ui.ctx().request_repaint();
+    }
+
+    // the edge between the panel and the video: drag to set the width (not while expanded)
+    if !p.expanded {
+        let edge = egui::Rect::from_x_y_ranges(rect.max.x - 6.0..=rect.max.x, rect.y_range());
+        let r = ui.interact(edge, ui.scope_id().with("guide_edge"), egui::Sense::drag());
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            let t = theme::tokens(ui);
+            ui.painter().vline(rect.max.x - 1.0, rect.y_range(), egui::Stroke::new(2.0, t.accent));
+        }
+        if r.dragged()
+            && let Some(x) = r.interact_pointer_pos().map(|p| p.x)
+        {
+            p.compact = false;
+            p.width = panel_width(x - rect.min.x, min, window * MAX_SHARE, room);
+        }
+        if r.drag_stopped() {
+            crate::guide::set_panel_width(p.width);
         }
     }
+    closed
 }
 
 /// How long the guide's window must stay put before its place is written to the settings.
@@ -380,13 +395,14 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         attach(p);
     }
+    panel_style(ui, p.dark);
     let t = theme::tokens(ui);
     let pad = theme::size::PANEL_PAD;
     let frame = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::same(pad));
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Guide").strong().size(theme::size::TITLE));
+            tabs(ui, &mut p.tab, g.unread);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::toggle_button(ui, "↙", "Attach", false)
                     .on_hover_text("Put the guide back beside the video")
@@ -457,9 +473,6 @@ fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ui.add_space(4.0);
     }
 
-    // ---- tabs
-    let notes = if g.unread { "Notes ●" } else { "Notes" };
-    theme::segmented(ui, &mut p.tab, &[(Tab::Guide, "Guide"), (Tab::Notes, notes)]);
     if p.tab == Tab::Notes {
         g.unread = false;
     }
@@ -491,7 +504,7 @@ fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     match p.tab {
         Tab::Guide => guide_tab(&mut inner, area, p, g, &mut open_link),
         Tab::Notes => {
-            notes_tab(&mut inner, p, g, &mut open_link);
+            p.notebook.show(&mut inner, g, &mut open_link);
             if let Some(e) = &p.error {
                 inner.label(theme::caption(&inner, e));
             }
@@ -602,6 +615,11 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             icon_menu(ui, icon::MORE, "More", |ui| {
                 ui.set_min_width(220.0);
+                let dark = p.dark.unwrap_or(ui.visuals().dark_mode);
+                if ui.button(if dark { "Light panel" } else { "Dark panel" }).clicked() {
+                    p.dark = Some(!dark);
+                    ui.close();
+                }
                 if ui.button("Change game").clicked() {
                     p.choosing = true;
                     ui.close();
@@ -631,6 +649,7 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                     ui.label(theme::caption(ui, "Its pages, bookmarks, notes and play time leave this computer."));
                     if theme::destructive(ui, true, "Forget").clicked() {
                         g.forget_game();
+                        p.notebook = Default::default();
                         ui.close();
                     }
                 });
@@ -908,364 +927,13 @@ fn bookmarks_list(
     }
 }
 
-/// How often the Notes tab looks at the folder, to see files added or changed outside.
-const DOCS_POLL: Duration = Duration::from_secs(1);
-
-/// A change to a document's checklist, made in place.
-enum ItemChange {
-    Tick(usize),
-    Edit(usize, String),
-    Remove(usize),
-    /// Words added after an item, or at the end of a document with no checklist
-    Add(Option<usize>, String),
+fn tabs(ui: &mut egui::Ui, tab: &mut Tab, unread: bool) {
+    let notes = if unread { "Notes ●" } else { "Notes" };
+    theme::segmented(ui, tab, &[(Tab::Guide, "Guide"), (Tab::Notes, notes)]);
 }
-
-/// The game's Markdown documents: pick one, read it rendered with its checklists edited in place, or (in
-/// the ⋯ menu) edit it as Markdown, rename it, delete it or open the folder.
-fn notes_tab(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &mut Option<(String, f32)>) {
-    let Ok(docs) = g.docs() else {
-        ui.label(theme::caption(ui, "Choose the game first: each game keeps its own notes."));
-        return;
-    };
-    // a document an AI just wrote is the one shown
-    if let Some(name) = g.unread_doc.take() {
-        p.doc = Some(name);
-        p.editing = None;
-        p.item_edit = None;
-        p.doc_polled = None;
-    }
-    if p.doc_polled.is_none_or(|t| t.elapsed() >= DOCS_POLL) {
-        p.doc_polled = Some(Instant::now());
-        p.doc_names = docs.list();
-        if !p.doc.as_ref().is_some_and(|d| p.doc_names.contains(d)) {
-            p.doc = p.doc_names.first().cloned();
-            p.editing = None;
-            p.item_edit = None;
-        }
-        // read again when it changed (outside too), unless it is being edited here
-        if let Some(name) = &p.doc
-            && p.editing.is_none()
-        {
-            let seen = (name.clone(), docs.modified(name));
-            if p.doc_seen.as_ref() != Some(&seen) {
-                p.doc_text = docs.read(name).unwrap_or_default();
-                p.doc_seen = Some(seen);
-            }
-        }
-    }
-    let mut changed = false;
-
-    // ---- the documents: pick, new, and the ⋯ menu
-    ui.horizontal(|ui| {
-        let tools = 2.0 * (theme::size::CONTROL + ui.spacing().item_spacing.x);
-        let shown = p.doc.clone().unwrap_or_else(|| "No notes yet".into());
-        egui::ComboBox::from_id_salt("guide_docs")
-            .selected_text(&shown)
-            .width((ui.available_width() - tools).max(80.0))
-            .show_ui(ui, |ui| {
-                for name in &p.doc_names {
-                    if ui.selectable_label(p.doc.as_ref() == Some(name), name).clicked() && p.doc.as_ref() != Some(name)
-                    {
-                        p.doc = Some(name.clone());
-                        p.editing = None;
-                        p.item_edit = None;
-                        changed = true;
-                    }
-                }
-            });
-        icon_menu(ui, icon::PLUS, "New note", |ui| {
-            ui.set_min_width(220.0);
-            let r = ui
-                .add(theme::field(&mut p.new_doc, theme::size::CONTROL).hint_text("Name").desired_width(f32::INFINITY));
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let ready = !p.new_doc.trim().is_empty();
-            if (theme::primary(ui, ready, "Create").clicked() || enter) && ready {
-                match doc_name(&p.new_doc) {
-                    Ok(name) if p.doc_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) => {
-                        p.error = Some(format!("there is a note called {name} already"));
-                    }
-                    Ok(name) => match docs.write(&name, &format!("# {name}\n\n")) {
-                        Ok(()) => {
-                            p.doc = Some(name);
-                            p.editing = None;
-                            p.item_edit = None;
-                            p.new_doc.clear();
-                            changed = true;
-                            ui.close();
-                        }
-                        Err(e) => p.error = Some(e),
-                    },
-                    Err(e) => p.error = Some(e),
-                }
-            }
-        });
-        icon_menu(ui, icon::MORE, "More", |ui| {
-            ui.set_min_width(220.0);
-            let name = p.doc.clone();
-            if ui.add_enabled(name.is_some() && p.editing.is_none(), egui::Button::new("Edit as Markdown")).clicked()
-                && let Some(name) = &name
-            {
-                p.editing = Some(docs.read(name).unwrap_or_else(|_| p.doc_text.clone()));
-                p.item_edit = None;
-                ui.close();
-            }
-            ui.add_enabled_ui(name.is_some(), |ui| {
-                ui.menu_button("Rename", |ui| {
-                    let Some(name) = &name else { return };
-                    ui.set_min_width(220.0);
-                    if p.rename_doc.is_empty() {
-                        p.rename_doc = name.clone();
-                    }
-                    let r = ui.add(theme::field(&mut p.rename_doc, theme::size::CONTROL).desired_width(f32::INFINITY));
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if theme::primary(ui, true, "Rename").clicked() || enter {
-                        match docs.rename(name, &p.rename_doc) {
-                            Ok(to) => {
-                                p.doc = Some(to);
-                                changed = true;
-                            }
-                            Err(e) => p.error = Some(e),
-                        }
-                        p.rename_doc.clear();
-                        ui.close();
-                    }
-                });
-            });
-            if ui.button("Open folder").on_hover_text("Add or edit this game's notes with any editor").clicked() {
-                let _ = std::fs::create_dir_all(docs.dir());
-                if let Err(e) = crate::platform::desktop::open_url(&docs.dir().to_string_lossy()) {
-                    p.error = Some(format!("cannot open the folder: {e}"));
-                }
-                ui.close();
-            }
-            ui.separator();
-            ui.add_enabled_ui(name.is_some(), |ui| {
-                ui.menu_button("Delete", |ui| {
-                    let Some(name) = &name else { return };
-                    ui.label(format!("Delete \"{name}\"?"));
-                    ui.label(theme::caption(ui, "It goes to the system's trash where there is one."));
-                    if theme::destructive(ui, true, "Delete").clicked() {
-                        let trash = std::env::home_dir().and_then(|h| crate::platform::files::trash_dir(&h));
-                        match docs.delete(name, trash.as_deref()) {
-                            Ok(()) => {
-                                p.doc = None;
-                                p.editing = None;
-                                p.item_edit = None;
-                                changed = true;
-                            }
-                            Err(e) => p.error = Some(e),
-                        }
-                        ui.close();
-                    }
-                });
-            });
-        });
-    });
-    let Some(name) = p.doc.clone() else {
-        ui.label(theme::caption(
-            ui,
-            "Make a note with +, drop .md files into the game's folder, or let an AI write one.",
-        ));
-        return;
-    };
-
-    // ---- the Markdown editor (the advanced mode)
-    if p.editing.is_some() {
-        ui.horizontal(|ui| {
-            ui.label(theme::caption(ui, "Editing as Markdown"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::primary(ui, true, "Save").clicked() {
-                    match docs.write(&name, p.editing.as_deref().unwrap_or_default()) {
-                        Ok(()) => {
-                            p.editing = None;
-                            changed = true;
-                        }
-                        Err(e) => p.error = Some(e),
-                    }
-                }
-                if theme::ghost(ui, true, "Cancel").clicked() {
-                    p.editing = None;
-                }
-            });
-        });
-    }
-    ui.add_space(4.0);
-
-    // ---- the note
-    let mut change = None;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &mut p.editing {
-        Some(text) => {
-            ui.add(egui::TextEdit::multiline(text).desired_width(f32::INFINITY).desired_rows(24));
-        }
-        None => draw_doc(ui, &p.doc_text, open, &mut p.item_edit, &mut p.new_item, &mut change),
-    });
-    if let Some(change) = change {
-        let done = match change {
-            ItemChange::Tick(item) => docs.tick(&name, item, None).map(|_| ()),
-            ItemChange::Edit(item, words) if words.trim().is_empty() => docs.change(&name, |t| remove_item(t, item)),
-            ItemChange::Edit(item, words) => docs.change(&name, |t| edit_item(t, item, &words)),
-            ItemChange::Remove(item) => docs.change(&name, |t| remove_item(t, item)),
-            ItemChange::Add(after, words) => docs.change(&name, |t| add_item(t, after, &words)),
-        };
-        match done {
-            Ok(()) => {
-                p.error = None;
-                changed = true;
-            }
-            Err(e) => p.error = Some(e),
-        }
-    }
-    if changed {
-        p.doc_polled = None;
-        p.doc_seen = None;
-    }
-}
-
-/// Spans as one line of plain text, when they have no links.
-fn plain(spans: &[Span]) -> Option<String> {
-    spans
-        .iter()
-        .map(|s| match s {
-            Span::Text(t) => Some(t.as_str()),
-            Span::Link { .. } => None,
-        })
-        .collect()
-}
-
-/// A document as headings, list items, checklist items and lines; a link opens in the Guide tab. A
-/// checklist item ticks with its box, is edited with a click on its words (or the pencil, when it has
-/// links) and removed with ×; "+ Add item" under each checklist adds one. The change is put in `change`.
-fn draw_doc(
-    ui: &mut egui::Ui,
-    text: &str,
-    open: &mut Option<(String, f32)>,
-    item_edit: &mut Option<(usize, String)>,
-    new_item: &mut (usize, String),
-    change: &mut Option<ItemChange>,
-) {
-    let spans = |ui: &mut egui::Ui, spans: &[Span], size: Option<f32>, open: &mut Option<(String, f32)>| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for s in spans {
-                match s {
-                    Span::Text(t) => {
-                        let mut r = egui::RichText::new(t);
-                        if let Some(size) = size {
-                            r = r.size(size).strong();
-                        }
-                        ui.label(r);
-                    }
-                    Span::Link { text, url } => {
-                        if ui.link(text).on_hover_text(url).clicked() {
-                            *open = Some((url.clone(), 0.0));
-                        }
-                    }
-                }
-            }
-        });
-    };
-    // "+ Add item" for checklist `list` (its number in the document), after item `after`
-    let mut add_field = |ui: &mut egui::Ui, list: usize, after: Option<usize>, change: &mut Option<ItemChange>| {
-        let mut words = if new_item.0 == list { std::mem::take(&mut new_item.1) } else { String::new() };
-        let r = ui.add(
-            theme::field(&mut words, theme::size::CONTROL)
-                .id_salt(("guide_add_item", list))
-                .hint_text("+ Add item")
-                .desired_width(ui.available_width()),
-        );
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !words.trim().is_empty() {
-            *change = Some(ItemChange::Add(after, std::mem::take(&mut words)));
-            r.request_focus();
-        }
-        if r.has_focus() || !words.is_empty() {
-            *new_item = (list, words);
-        }
-    };
-    let all = blocks(text);
-    let mut lists = 0;
-    for (i, block) in all.iter().enumerate() {
-        match block {
-            Block::Heading(level, s) => {
-                spans(ui, s, Some(if *level == 1 { theme::size::TITLE } else { 15.0 }), open);
-            }
-            Block::Item(s) => {
-                ui.horizontal_top(|ui| {
-                    ui.label("•");
-                    spans(ui, s, None, open);
-                });
-            }
-            Block::Check { ticked, item, spans: s } => {
-                let item = *item;
-                ui.horizontal_top(|ui| {
-                    let mut on = *ticked;
-                    if ui.checkbox(&mut on, "").changed() {
-                        *change = Some(ItemChange::Tick(item));
-                    }
-                    match item_edit {
-                        Some((at, words)) if *at == item => {
-                            let r = ui.add(
-                                theme::field(words, theme::size::CONTROL)
-                                    .id_salt(("guide_edit_item", item))
-                                    .desired_width(ui.available_width()),
-                            );
-                            if !r.has_focus() && !r.lost_focus() {
-                                r.request_focus();
-                            }
-                            if r.lost_focus() {
-                                if !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                    *change = Some(ItemChange::Edit(item, std::mem::take(words)));
-                                }
-                                *item_edit = None;
-                            }
-                        }
-                        _ => {
-                            let w = (ui.available_width() - 2.0 * (theme::size::CONTROL + 2.0)).max(40.0);
-                            let words = plain(s);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(w, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(w);
-                                    match &words {
-                                        Some(words) => {
-                                            let mut t = egui::RichText::new(words);
-                                            if *ticked {
-                                                t = t.strikethrough().color(theme::tokens(ui).muted);
-                                            }
-                                            let r = ui
-                                                .add(egui::Label::new(t).sense(egui::Sense::click()).wrap())
-                                                .on_hover_text("Click to edit");
-                                            if r.clicked() {
-                                                *item_edit = Some((item, words.clone()));
-                                            }
-                                        }
-                                        None => spans(ui, s, None, open),
-                                    }
-                                },
-                            );
-                            if words.is_none() && theme::icon_button(ui, icon::PENCIL, "Edit").clicked() {
-                                *item_edit = Some((item, item_text(text, item).unwrap_or_default()));
-                            }
-                            if theme::icon_button(ui, icon::CLOSE, "Remove").clicked() {
-                                *change = Some(ItemChange::Remove(item));
-                            }
-                        }
-                    }
-                });
-                // the end of a checklist: a field to add to it
-                if !matches!(all.get(i + 1), Some(Block::Check { .. })) {
-                    add_field(ui, lists, Some(item), change);
-                    lists += 1;
-                }
-            }
-            Block::Line(s) => spans(ui, s, None, open),
-            Block::Blank => ui.add_space(4.0),
-        }
-    }
-    // a note with no checklist can start one (as checklist 0, so the field keeps the keyboard after)
-    if lists == 0 {
-        ui.add_space(4.0);
-        add_field(ui, 0, None, change);
+fn panel_style(ui: &mut egui::Ui, dark: Option<bool>) {
+    if let Some(dark) = dark {
+        ui.set_style(ui.ctx().style_of(if dark { egui::Theme::Dark } else { egui::Theme::Light }));
     }
 }
 

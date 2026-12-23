@@ -21,134 +21,50 @@ pub(crate) fn doc_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// Where a checklist item's box is in a line: the index of the character inside `[ ]`, and whether it is
-/// ticked.
-fn check_box(line: &str) -> Option<(usize, bool)> {
-    let indent = line.len() - line.trim_start().len();
-    let rest = &line[indent..];
-    let after = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* "))?;
-    let ticked = match after.get(..3)? {
-        "[ ]" => false,
-        "[x]" | "[X]" => true,
-        _ => return None,
-    };
-    let tail = after[3..].trim_end_matches(['\n', '\r']);
-    (tail.is_empty() || tail.starts_with(' ')).then_some((indent + 3, ticked))
-}
-
-/// Whether a line is a checklist item, and its state.
-pub(crate) fn is_check(line: &str) -> Option<bool> {
-    check_box(line).map(|(_, ticked)| ticked)
-}
-
-/// Ticks (`Some(true)`), clears (`Some(false)`) or turns (`None`) checklist item `item` (0 is the first) of
-/// a text. Returns the new text and the item's state, or None if there is no such item.
+/// Replace only the marker, preserving the original Markdown and line endings.
 pub(crate) fn tick(text: &str, item: usize, set: Option<bool>) -> Option<(String, bool)> {
-    let mut seen = 0;
-    let mut out = String::with_capacity(text.len());
-    let mut state = None;
-    for line in text.split_inclusive('\n') {
-        if let Some((at, ticked)) = check_box(line) {
-            if seen == item {
-                let now = set.unwrap_or(!ticked);
-                out.push_str(&line[..at]);
-                out.push(if now { 'x' } else { ' ' });
-                out.push_str(&line[at + 1..]);
-                state = Some(now);
-                seen += 1;
-                continue;
-            }
-            seen += 1;
-        }
-        out.push_str(line);
+    let (range, was) = super::notes::tasks(text).nth(item)?;
+    let now = set.unwrap_or(!was);
+    let mut out = text.to_string();
+    out.replace_range(range, if now { "[x]" } else { "[ ]" });
+    Some((out, now))
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct NotebookState {
+    pub(crate) pins: std::collections::BTreeSet<String>,
+    pub(crate) draft: Option<Draft>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Draft {
+    /// The name and contents when editing began. A missing original means a new note.
+    pub(crate) original: Option<(String, String)>,
+    pub(crate) title: String,
+    pub(crate) body: String,
+}
+
+impl Draft {
+    /// The body's first line without heading marks: the name of a note saved without a title.
+    pub(crate) fn first_line(&self) -> &str {
+        self.body.trim_start().lines().next().unwrap_or("").trim_start_matches('#').trim()
     }
-    state.map(|s| (out, s))
-}
 
-/// The line of checklist item `item`: its byte range in `text` and where its box is.
-fn item_line(text: &str, item: usize) -> Option<(usize, &str, usize)> {
-    let mut seen = 0;
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        if let Some((at, _)) = check_box(line) {
-            if seen == item {
-                return Some((start, line, at));
-            }
-            seen += 1;
+    pub(crate) fn save(&self, docs: &Docs) -> Result<String, String> {
+        if self.body.trim().is_empty() && self.title.trim().is_empty() {
+            return Err("Write something first.".into());
         }
-        start += line.len();
-    }
-    None
-}
-
-/// One line of item text: no line breaks.
-fn one_line(words: &str) -> String {
-    words.split(['\n', '\r']).map(str::trim).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
-}
-
-/// The words of checklist item `item`.
-pub(crate) fn item_text(text: &str, item: usize) -> Option<String> {
-    let (_, line, at) = item_line(text, item)?;
-    Some(line[at + 2..].trim().to_string())
-}
-
-/// Gives checklist item `item` new words, keeping its box. None if there is no such item.
-pub(crate) fn edit_item(text: &str, item: usize, words: &str) -> Option<String> {
-    let (start, line, at) = item_line(text, item)?;
-    let end = if line.ends_with("\r\n") {
-        "\r\n"
-    } else if line.ends_with('\n') {
-        "\n"
-    } else {
-        ""
-    };
-    let words = one_line(words);
-    let mut out = String::with_capacity(text.len() + words.len());
-    out.push_str(&text[..start]);
-    out.push_str(&line[..at + 2]);
-    if !words.is_empty() {
-        out.push(' ');
-        out.push_str(&words);
-    }
-    out.push_str(end);
-    out.push_str(&text[start + line.len()..]);
-    Some(out)
-}
-
-/// Removes checklist item `item`'s line. None if there is no such item.
-pub(crate) fn remove_item(text: &str, item: usize) -> Option<String> {
-    let (start, line, _) = item_line(text, item)?;
-    Some(format!("{}{}", &text[..start], &text[start + line.len()..]))
-}
-
-/// Adds an unticked checklist item after item `after` (with its indent and bullet), or at the end of the
-/// text when `after` is None. None if there is no such item or no words.
-pub(crate) fn add_item(text: &str, after: Option<usize>, words: &str) -> Option<String> {
-    let words = one_line(words);
-    if words.is_empty() {
-        return None;
-    }
-    match after {
-        Some(item) => {
-            let (start, line, at) = item_line(text, item)?;
-            let end = start + line.len();
-            let mut out = text[..end].to_string();
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(&line[..at - 1]);
-            out.push_str(&format!("[ ] {words}\n"));
-            out.push_str(&text[end..]);
-            Some(out)
+        if let Some((name, before)) = &self.original {
+            docs.replace_unchanged(name, before, &self.body)?;
+            return Ok(name.clone());
         }
-        None => {
-            let mut out = text.to_string();
-            if !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(&format!("- [ ] {words}\n"));
-            Some(out)
-        }
+        let name = if self.title.trim().is_empty() {
+            docs.free_name(&self.first_line().chars().take(60).collect::<String>())
+        } else {
+            doc_name(&self.title)?
+        };
+        docs.create(&name, &self.body)?;
+        Ok(name)
     }
 }
 
@@ -252,11 +168,39 @@ impl Docs {
         Ok(state)
     }
 
-    /// Changes a document's text with `f` (None: nothing to change) and writes it back.
-    pub(crate) fn change(&self, name: &str, f: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
-        let text = self.read(name)?;
-        let text = f(&text).ok_or_else(|| format!("{name} changed; try again"))?;
-        self.write(name, &text)
+    pub(crate) fn replace_unchanged(&self, name: &str, before: &str, after: &str) -> Result<(), String> {
+        if self.read(name)? != before {
+            return Err("The note changed outside the editor. Save a copy to keep both versions.".into());
+        }
+        self.write(name, after)
+    }
+
+    fn create(&self, name: &str, text: &str) -> Result<(), String> {
+        use std::io::Write;
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        if self.list().iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            return Err(format!("A note named {name} already exists."));
+        }
+        let path = self.path(name)?;
+        let mut file = std::fs::File::create_new(&path).map_err(|e| format!("Cannot create {name}: {e}"))?;
+        file.write_all(text.as_bytes()).map_err(|e| format!("Cannot write {name}: {e}"))
+    }
+
+    pub(crate) fn notebook(&self) -> Result<NotebookState, String> {
+        match std::fs::read(self.dir.join(".notebook.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NotebookState::default()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub(crate) fn store_notebook(&self, state: &NotebookState) -> Result<(), String> {
+        let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let tmp = self.dir.join(".notebook.tmp");
+        std::fs::write(&tmp, bytes)
+            .and_then(|()| std::fs::rename(tmp, self.dir.join(".notebook.json")))
+            .map_err(|e| format!("Could not save the draft and pins: {e}"))
     }
 
     /// A name not taken yet, from `base`.
@@ -289,8 +233,6 @@ mod tests {
     #[test]
     fn checklist_items_tick_by_number() {
         let text = "# Run\n- [ ] key\n- plain\n  * [x] map\n- [ ]\n-[ ] not an item\n";
-        assert_eq!(is_check("- [ ] key"), Some(false));
-        assert_eq!(is_check("-[ ] not"), None);
         let (t, on) = tick(text, 0, None).unwrap();
         assert!(on);
         assert!(t.contains("- [x] key"));
@@ -305,19 +247,37 @@ mod tests {
     }
 
     #[test]
-    fn checklist_items_change_in_place() {
-        let text = "# Run\n- [ ] key\n  * [x] map\nend";
-        assert_eq!(item_text(text, 1).as_deref(), Some("map"));
-        assert_eq!(edit_item(text, 0, "gold\nkey ").unwrap(), "# Run\n- [ ] gold key\n  * [x] map\nend");
-        assert_eq!(edit_item(text, 1, "").unwrap(), "# Run\n- [ ] key\n  * [x]\nend");
-        assert_eq!(remove_item(text, 0).unwrap(), "# Run\n  * [x] map\nend");
-        assert_eq!(add_item(text, Some(1), "boss").unwrap(), "# Run\n- [ ] key\n  * [x] map\n  * [ ] boss\nend");
-        assert_eq!(add_item("- [ ] a", Some(0), "b").unwrap(), "- [ ] a\n- [ ] b\n");
-        assert_eq!(add_item("# Run", None, "a").unwrap(), "# Run\n- [ ] a\n");
-        assert!(add_item(text, None, "  ").is_none());
-        assert!(edit_item(text, 2, "x").is_none());
-        assert!(remove_item(text, 2).is_none());
-        assert_eq!(edit_item("- [ ] a\r\n", 0, "b").unwrap(), "- [ ] b\r\n");
+    fn rendered_tasks_and_mcp_ignore_code() {
+        let text = "```md\n- [ ] example\n```\n\n1. [ ] 퀘스트\r\n   - [x] **보스**\r\n";
+        assert_eq!(tick(text, 0, None).unwrap().0, text.replace("1. [ ]", "1. [x]"));
+        assert_eq!(tick(text, 1, None).unwrap().0, text.replace("[x]", "[ ]"));
+        assert!(tick(text, 2, None).is_none());
+    }
+
+    #[test]
+    fn draft_recovery_is_per_game_and_preserves_external_changes() {
+        let root = std::env::temp_dir().join(format!("psconnector-drafts-{}", std::process::id()));
+        let docs = Docs::at(root.join("one"));
+        let mut state = NotebookState {
+            draft: Some(Draft { body: "## 공략\n- [ ] 열쇠".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        state.pins.insert("공략".into());
+        docs.store_notebook(&state).unwrap();
+        assert!(docs.list().is_empty());
+        assert!(Docs::at(root.join("two")).notebook().unwrap().draft.is_none());
+        let saved = docs.notebook().unwrap();
+        assert!(saved.pins.contains("공략"));
+        let mut draft = saved.draft.unwrap();
+        assert_eq!(draft.save(&docs).unwrap(), "공략");
+        assert_eq!(draft.save(&docs).unwrap(), "공략 2");
+        draft.title = "공략".into();
+        assert!(draft.save(&docs).is_err());
+        draft.original = Some((draft.title.clone(), draft.body.clone()));
+        docs.append("공략", "AI").unwrap();
+        assert!(draft.save(&docs).is_err());
+        assert!(docs.read("공략").unwrap().contains("AI"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

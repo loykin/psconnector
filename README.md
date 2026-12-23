@@ -57,7 +57,13 @@ Guide (left of the bar) opens a panel beside the video. Drag its edge to resize,
 Pick the game you are playing, then:
 
 - Guide tab: a web view with search, bookmarks and recently read pages, kept per game.
-- Notes tab: Markdown notes with checklists. They are files in `~/.psconnector/games/<id>/notes/`.
+- In Notes, search by title or text, or star a note to pin it. Use « to narrow the panel.
+- Choose New note and start typing. Preview shows how the Markdown will look. Save uses the first line
+  if you leave the title blank. You can also press Command+Enter on Mac or Ctrl+Enter on Windows.
+- Return to the list to keep a draft. Each game keeps one draft. Tick tasks while reading, or choose
+  Edit to change the text. If another editor changed the file, Save as copy keeps both versions.
+- Notes are Markdown files in `~/.psconnector/games/<id>/notes/`. The draft and pins are in
+  `games/<id>/notes/.notebook.json` under the settings folder. The game’s ⋯ menu switches the panel between dark and light.
 
 An AI assistant can read and write the notes and open pages through MCP.
 
