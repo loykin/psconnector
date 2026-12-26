@@ -8,7 +8,7 @@ controllers work as plain gamepads. A panel beside the video shows guide pages a
 game. Macros are recorded input or scripts that press buttons and read the screen. Scripts and the MCP server
 control the app through the same local port.
 
-MIT licensed. [Releases](https://github.com/loykin/psconnector/releases) are pre-releases for now.
+MIT licensed. [Releases](https://github.com/loykin/psconnector/releases)
 
 ![PsConnector window](docs/viewer.jpg)
 
@@ -20,14 +20,12 @@ MIT licensed. [Releases](https://github.com/loykin/psconnector/releases) are pre
 | Upscaling | FSR, MetalFX, AI (depends on the Mac) | FSR |
 | Text recognition for macros | yes | not yet |
 
-Sound, controllers, the guide panel, notes, macros and the MCP server are in both builds. Windows is built and
-tested in CI, but sessions with a real PS5 and controller have only been tested on macOS. Hardware decoding on
-Windows is the [next step](docs/architecture/overview.md#direction-and-steps). There is no Linux build yet.
+Everything else is the same on both. Hardware decoding on Windows is the
+[next step](docs/architecture/overview.md#direction-and-steps).
 
 ## Installation
 
-Download a build from [releases](https://github.com/loykin/psconnector/releases) and unpack it. v0.0.1-dev.2 does
-not include the guide panel or Add macro…; [build from source](#build) to use them.
+Download a build from [releases](https://github.com/loykin/psconnector/releases) and unpack it.
 
 The builds are not signed. On macOS, remove the quarantine flag; on Windows, choose "More info" → "Run anyway".
 
