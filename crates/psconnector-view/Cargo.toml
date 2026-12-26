@@ -36,7 +36,6 @@ pollster = "1"
 
 [build-dependencies]
 # design/tokens.json -> theme constants
-serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 
 # the .exe file icon (assets/icon.ico), embedded when building on Windows
