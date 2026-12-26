@@ -5,6 +5,10 @@
 #   scripts/macos-app.sh                 # development: ~/Desktop/PsConnector.app runs this repository's
 #   scripts/macos-app.sh /Applications   #   release build (a later `cargo build --release` is picked up,
 #                                        #   macros come from this repository's macros folder)
+#   scripts/macos-app.sh --copy .working/app/new
+#                                        # development, when macOS blocks the local network for the first
+#                                        #   form: the release build is copied into the app (a later build
+#                                        #   is not picked up); set the macros folder in Settings → Folders
 #   scripts/macos-app.sh --release target/aarch64-apple-darwin/release/psconnector-view dist
 #                                        # release: the viewer is copied into the app, which then uses the
 #                                        #   macros folder next to PsConnector.app
@@ -18,6 +22,10 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${1:-}" = "--release" ]; then
     bin=${2:?usage: macos-app.sh --release <psconnector-view binary> <folder>}
     dest=${3:?usage: macos-app.sh --release <psconnector-view binary> <folder>}
+elif [ "${1:-}" = "--copy" ]; then
+    bin="$repo/target/release/psconnector-view"
+    dest=${2:?usage: macos-app.sh --copy <folder>}
+    cargo build --release -p psconnector-view --manifest-path "$repo/Cargo.toml"
 else
     bin=""
     dest=${1:-"$HOME/Desktop"}

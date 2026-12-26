@@ -45,7 +45,7 @@ impl Viewer {
                         ui,
                         |ui| {
                             for preset in &presets {
-                                if ui.selectable_label(preset.matches(&p, current_range), &preset.name).clicked() {
+                                if theme::menu_choice(ui, preset.matches(&p, current_range), &preset.name).clicked() {
                                     p = preset.picture;
                                     // presets are named per game: the guide takes the name as the game
                                     if preset.name != presets::ORIGINAL {

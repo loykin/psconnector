@@ -93,6 +93,8 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
 - `scripts/macos-app.sh` makes `PsConnector.app` running this repository's release build;
   `cargo build --release -p psconnector-view` updates it. It logs to `~/Library/Logs/psconnector-view.log`,
   and keeps the run before as `psconnector-view.prev.log` next to it.
+  When macOS keeps blocking the local network for that app, `scripts/macos-app.sh --copy <folder>` makes one
+  with the viewer inside; it has to be made again after each build.
 - **Do** check the log lines the change should produce (the decoder's `video decoded by …`, `upscaling …
   with …`, the 10-second `window:` and `video:` stats for frames shown and skipped) and look at the picture.
 - **Don't** quit or start a viewer over one the user is running; check first (`pgrep -x psconnector-view`).

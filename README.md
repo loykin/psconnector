@@ -62,14 +62,21 @@ Pick the game you are playing, then:
   if you leave the title blank. You can also press Command+Enter on Mac or Ctrl+Enter on Windows.
 - Return to the list to keep a draft. Each game keeps one draft. Tick tasks while reading, or choose
   Edit to change the text. If another editor changed the file, Save as copy keeps both versions.
-- Notes are Markdown files in `~/.psconnector/games/<id>/notes/`. The draft and pins are in
-  `games/<id>/notes/.notebook.json` under the settings folder. The game’s ⋯ menu switches the panel between dark and light.
+- Notes are Markdown files in `<id>/notes/` under the games folder (Settings → Folders; first
+  `~/.psconnector/games`). The draft and pins are in a hidden file beside them. The game’s ⋯ menu switches the panel between dark and light.
 
 An AI assistant can read and write the notes and open pages through MCP.
 
 ## Macros
 
-A macro is a folder with a `macro.json` in `macros/` next to the program:
+A macro is a folder with a `macro.json` in the macros folder. Choose that folder in Settings → Folders;
+until you do, it is `macros` next to the program, or `~/.psconnector/macros` when there is none. Recordings
+made with Record are saved there too.
+
+To add a macro from anywhere else, open the macro list in the bar and choose Add macro…, then its folder (or a
+folder holding several). It runs where it is; nothing is copied. A folder without a `macro.json` asks for the
+command to run and gets one. Remove from the list, in the macro options, leaves the files alone.
+
 
 ```json
 {"name": "Code Vein farm", "cmd": ".venv/bin/python -u farm.py", "limit_min": 0, "after": "standby"}

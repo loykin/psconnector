@@ -115,6 +115,7 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
 | `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
+| `steady_label` | text with changing numbers; keeps its width |
 | `level_title` | where the user is, with ← to the level above (the game, a note) |
 | `list_card` | the rows of a list on one card, a `row_line` between them (the guide's games) |
 | `list_row` | a `choice_row` with one icon button at its end: its only action, or ⋯ when there are more |

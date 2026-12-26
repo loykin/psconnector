@@ -8,6 +8,7 @@ use eframe::egui;
 use crate::input::Battery;
 use crate::macros::record;
 use crate::macros::{After, Plan, Runner, hms};
+use crate::platform::desktop;
 use crate::ui::theme;
 use crate::ui::theme::icon;
 
@@ -15,8 +16,8 @@ use super::{RecSave, Viewer};
 
 impl Viewer {
     /// The bar (docs/playbooks/ui.md): on the left what is used while playing (the Guide toggle above the
-    /// panel it opens, the stream's state and one macro widget whose contents follow its state); on the right
-    /// the tools: sound, Settings and a ⋯ menu of session actions.
+    /// panel it opens, and one macro widget whose contents follow its state); on the right the stream's state,
+    /// then the tools: sound, Settings and a ⋯ menu of session actions.
     pub(crate) fn bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let runner = self.runner.clone();
@@ -24,42 +25,7 @@ impl Viewer {
         let r = &mut *r;
         ui.horizontal(|ui| {
             ui.set_min_height(theme::size::CONTROL);
-            // left: what is used while playing; the Guide (its panel opens on this side), the stream's state,
-            // then the macros
-            if theme::toggle_button(ui, icon::BOOK, "Guide", self.guide_open)
-                .on_hover_text("A game guide left of the stream, notes, and the pages read per game")
-                .clicked()
-            {
-                self.guide_open = !self.guide_open;
-            }
-            theme::vsep(ui);
-            let pad = self.shared.pad.lock().unwrap().clone();
-            let battery = pad.as_deref().and_then(|name| self.shared.pad_out.battery(name));
-            let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
-            if let Some(b) = battery {
-                info += &format!("  {} {}", battery_icon(b), battery_level(b));
-            }
-            if let Some(f) = &self.shown {
-                info += &format!(" · {}p{}", f.height, self.fps.fps);
-            }
-            let mut tip = match &self.shown {
-                Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
-                None => "no picture yet".into(),
-            };
-            if let Some(b) = battery {
-                let charging = if b.charging { ", charging" } else { "" };
-                tip += &format!("\nController battery: {}{charging}", battery_level(b));
-            }
-            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(tip);
-            theme::vsep(ui);
-            if self.shared.recorder.recording() {
-                self.recording_widget(ui);
-            } else if self.rec_save.is_some() {
-                self.save_widget(ui, r);
-            } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
-                self.shared.recorder.start();
-            }
-            // right: the tools, sound · Settings · ⋯ (drawn right to left)
+            // right, drawn first so it keeps its place: the tools (sound · Settings · ⋯) and the status
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.more_menu(ui, r);
                 let open = self.side == super::Side::Settings;
@@ -77,8 +43,58 @@ impl Viewer {
                         self.shared.muted.store(!muted, Ordering::Relaxed);
                     }
                 }
+                self.status(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // left: what is used while playing; the Guide (its panel opens on this side), then the macros
+                    if theme::toggle_button(ui, icon::BOOK, "Guide", self.guide_open)
+                        .on_hover_text("A game guide left of the stream, notes, and the pages read per game")
+                        .clicked()
+                    {
+                        self.guide_open = !self.guide_open;
+                    }
+                    theme::vsep(ui);
+                    if self.shared.recorder.recording() {
+                        self.recording_widget(ui);
+                    } else if self.rec_save.is_some() {
+                        self.save_widget(ui, r);
+                    } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
+                        self.shared.recorder.start();
+                    }
+                });
             });
         });
+    }
+
+    /// The controller, its battery and the stream's size and frame rate, left of the tools: numbers that change
+    /// width move nothing there. Narrow windows cut it short, then leave it out.
+    fn status(&self, ui: &mut egui::Ui) {
+        const CONTROLS: f32 = 520.0;
+        let room = ui.available_width() - CONTROLS;
+        if room < 60.0 {
+            return;
+        }
+        let pad = self.shared.pad.lock().unwrap().clone();
+        let battery = pad.as_deref().and_then(|name| self.shared.pad_out.battery(name));
+        let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
+        if let Some(b) = battery {
+            info += &format!("  {} {}", battery_icon(b), battery_level(b));
+        }
+        if let Some(f) = &self.shown {
+            info += &format!(" · {}p{}", f.height, self.fps.fps);
+        }
+        let mut tip = match &self.shown {
+            Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
+            None => "no picture yet".into(),
+        };
+        if let Some(b) = battery {
+            let charging = if b.charging { ", charging" } else { "" };
+            tip += &format!("\nController battery: {}{charging}", battery_level(b));
+        }
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(tip);
+        });
+        theme::vsep(ui);
     }
 
     /// While recording: time, checkpoints, a Checkpoint button (or C) and Stop.
@@ -119,7 +135,7 @@ impl Viewer {
         if discard {
             self.rec_save = None;
         } else if save {
-            let folder = r.sources.iter().find(|p| p.is_dir()).cloned();
+            let folder = r.sources.iter().find(|p| !p.is_file()).cloned();
             let result = match folder {
                 Some(dir) => record::save(&s.take, &dir, &s.name).map_err(|e| format!("{e:#}")),
                 None => Err("no macro folder to save into".to_string()),
@@ -267,10 +283,18 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         }
         return false;
     }
+    let chosen = r.chosen.lock().unwrap().take();
+    if let Some(dir) = chosen {
+        r.add(dir);
+    }
+    if r.adding.is_some() {
+        adding_row(ui, r);
+        return false;
+    }
     let has = !names.is_empty();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_enabled_ui(has, |ui| {
+        ui.scope(|ui| {
             let w = &mut ui.visuals_mut().widgets;
             for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
                 v.corner_radius = end_radius(true);
@@ -281,12 +305,30 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 .width(180.0)
                 .show_ui(ui, |ui| {
                     for (i, n) in names.iter().enumerate() {
-                        ui.selectable_value(&mut selected, i, n);
+                        if theme::menu_choice(ui, selected == i, n).clicked() {
+                            selected = i;
+                        }
+                    }
+                    if desktop::FOLDER_DIALOG {
+                        if has {
+                            ui.separator();
+                        }
+                        let add = ui
+                            .button(format!("{}  Add macro…", icon::PLUS))
+                            .on_hover_text("Choose a macro's folder. It stays where it is.");
+                        if add.clicked() {
+                            let (to, ctx) = (r.chosen.clone(), ui.ctx().clone());
+                            desktop::choose_folder(&crate::cli::home(), move |dir| {
+                                *to.lock().unwrap() = Some(dir);
+                                ctx.request_repaint();
+                            });
+                            ui.close();
+                        }
                     }
                 })
                 .response;
             if let Err(e) = &r.macros {
-                combo.on_disabled_hover_text(e.clone());
+                combo.on_hover_text(e.clone());
             }
             if selected != r.selected {
                 r.select(selected);
@@ -343,7 +385,15 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
             });
             ui.separator();
             ui.label(theme::caption(ui, run_summary(&r.plan, recording)));
-            if recording {
+            if r.selected_added().is_some() {
+                ui.separator();
+                let remove =
+                    egui::Button::new(format!("{}  Remove from the list", icon::CLOSE)).frame_when_inactive(false);
+                if ui.add(remove).on_hover_text("Its folder and files stay where they are").clicked() {
+                    r.remove_selected();
+                    ui.close();
+                }
+            } else if recording {
                 delete_recording(ui, r);
             }
             let last = match &r.macros {
@@ -386,6 +436,34 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
     rec.clicked()
 }
 
+/// A chosen folder without a macro in it: the command to run there, or why it cannot be added.
+pub(crate) fn adding_row(ui: &mut egui::Ui, r: &mut Runner) {
+    let Some(a) = &mut r.adding else { return };
+    let (mut add, mut cancel) = (false, false);
+    let folder = a.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let has_command = a.cmd.is_some();
+    ui.horizontal(|ui| {
+        if let Some(cmd) = &mut a.cmd {
+            ui.label(theme::caption(ui, format!("Command to run in {folder}")));
+            let field = ui
+                .add(theme::field(cmd, theme::size::CONTROL).hint_text("python3 -u main.py").desired_width(220.0))
+                .on_hover_text("This folder has no macro.json yet: one with this command is saved in it.");
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            add = theme::primary(ui, !cmd.trim().is_empty(), "Add").clicked() || enter;
+        }
+        cancel = theme::ghost(ui, true, if has_command { "Cancel" } else { "Close" }).clicked();
+        if let Some(e) = &a.error {
+            let text = egui::RichText::new(format!("Not added: {e}")).color(theme::tokens(ui).danger_text);
+            ui.add(egui::Label::new(text).truncate()).on_hover_text(e);
+        }
+    });
+    if cancel {
+        r.adding = None;
+    } else if add {
+        r.finish_adding();
+    }
+}
+
 /// Delete for a recording, with a second click to confirm.
 fn delete_recording(ui: &mut egui::Ui, r: &mut Runner) {
     let t = theme::tokens(ui);
@@ -424,7 +502,7 @@ pub(crate) fn running_strip(ui: &mut egui::Ui, name: &str, times: &str, last_lin
     let stop = state_strip(ui, t.accent_soft, t.accent, |ui| {
         theme::status_dot(ui, t.success);
         ui.label(name);
-        ui.label(egui::RichText::new(times).color(t.muted));
+        theme::steady_label(ui, times, times, theme::size::BODY);
         end_button(ui, icon::STOP, t.danger, true).on_hover_text("Stop the macro").clicked()
     });
     ui.add_space(6.0);
@@ -438,7 +516,7 @@ pub(crate) fn scheduled_strip(ui: &mut egui::Ui, label: &str, wait: &str) -> boo
     state_strip(ui, egui::Color32::TRANSPARENT, t.faint, |ui| {
         ui.label(egui::RichText::new(icon::CLOCK).color(t.muted));
         ui.label(label);
-        ui.label(egui::RichText::new(wait).color(t.muted));
+        theme::steady_label(ui, wait, wait, theme::size::BODY);
         let b = egui::Button::new("Cancel")
             .frame_when_inactive(false)
             .corner_radius(end_radius(false))
@@ -453,7 +531,8 @@ pub(crate) fn recording_strip(ui: &mut egui::Ui, info: &str) -> (bool, bool) {
     state_strip(ui, t.danger_soft, t.danger, |ui| {
         theme::status_dot(ui, t.danger);
         ui.label("Recording");
-        ui.label(egui::RichText::new(info).color(t.muted));
+        // the counts grow by a digit or two
+        theme::steady_label(ui, info, &format!("{info}00"), theme::size::BODY);
         let mark = ui
             .add(
                 egui::Button::new(format!("{}  Checkpoint", icon::FLAG))
@@ -511,6 +590,54 @@ fn run_summary(plan: &Plan, recording: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Changing numbers must not move what follows them on the bar.
+    #[test]
+    fn numbers_keep_their_width() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h =
+            Harness::builder().with_size(egui::vec2(700.0, 60.0)).with_accessibility_check(false).build_ui_state(
+                |ui, info: &mut String| {
+                    ui.horizontal(|ui| {
+                        theme::steady_label(ui, info, "100% · 1080p60", theme::size::CAPTION);
+                        ui.label("after");
+                    });
+                },
+                String::new(),
+            );
+        let mut at = Vec::new();
+        for info in ["100% · 1080p60", "100% · 1080p61", "90% · 1080p59", "90% · 1080p8", "70% · 1080p11"] {
+            *h.state_mut() = info.into();
+            h.run_steps(2);
+            at.push(h.get_by_label("after").rect().min.x);
+        }
+        assert!(at.iter().all(|x| *x == at[0]), "{at:?}");
+    }
+
+    /// Adding a macro is in the list itself, also when the list is empty.
+    #[test]
+    fn a_macro_is_added_from_the_list() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let def = |name: &str| crate::macros::macro_def(&serde_json::json!({ "name": name, "cmd": "x" }), None, None);
+        let list = std::env::var("PSCONNECTOR_TEST_SHOT_MACRO").map(|_| vec![def("One").unwrap(), def("Two").unwrap()]);
+        let r = Runner::new(list.map_err(|_| "no macros".into()), Vec::new(), 0);
+        let mut h =
+            Harness::builder().with_size(egui::vec2(700.0, 160.0)).with_accessibility_check(false).build_ui_state(
+                |ui, r: &mut Runner| {
+                    crate::app::setup_fonts(ui.ctx());
+                    theme::apply(ui.ctx());
+                    ui.horizontal(|ui| macro_widget(ui, r, true));
+                },
+                r,
+            );
+        h.run_steps(3);
+        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.run_steps(4);
+        assert_eq!(h.query_by_label_contains("Add macro").is_some(), desktop::FOLDER_DIALOG);
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_MACRO") {
+            h.render().unwrap().save(to).unwrap();
+        }
+    }
 
     #[test]
     fn run_summary_says_what_play_will_do() {

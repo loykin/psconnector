@@ -9,6 +9,7 @@
 //! - Display: how this computer scales the picture to the window.
 //! - Controller: the connected pad's own settings.
 //! - Guide: the guide panel's search site and whether a known game opens its page (ADR 0004).
+//! - Folders: where macros, recordings, games and notes are kept (`folders.rs`).
 //!
 //! What a section offers follows the stream's plan (`Stream::plan`).
 //!
@@ -18,7 +19,9 @@
 use eframe::egui;
 use psconnector::VideoCodec;
 
+use crate::folders::Folder;
 use crate::input::PadOutput;
+use crate::platform::desktop;
 use crate::quality::Quality;
 use crate::ui::theme;
 use crate::video::gpu::GpuVideo;
@@ -39,11 +42,12 @@ pub(crate) enum Section {
     Display,
     Controller,
     Guide,
+    Folders,
 }
 
 impl Section {
-    const ALL: [Section; 5] =
-        [Section::Picture, Section::Stream, Section::Display, Section::Controller, Section::Guide];
+    const ALL: [Section; 6] =
+        [Section::Picture, Section::Stream, Section::Display, Section::Controller, Section::Guide, Section::Folders];
 
     fn label(self) -> &'static str {
         match self {
@@ -52,6 +56,7 @@ impl Section {
             Self::Controller => "Controller",
             Self::Picture => "Picture",
             Self::Guide => "Guide",
+            Self::Folders => "Folders",
         }
     }
 }
@@ -171,6 +176,7 @@ pub(crate) fn panel(
                 },
                 Section::Controller => controller(ui, &pad),
                 Section::Guide => guide(ui),
+                Section::Folders => folders(ui),
             });
         });
     });
@@ -254,6 +260,76 @@ fn guide(ui: &mut egui::Ui) {
             crate::guide::DEFAULT_SEARCH_SITE
         ),
     ));
+}
+
+/// Where the player's files are. A path can be typed or chosen; the change applies at once.
+fn folders(ui: &mut egui::Ui) {
+    for folder in Folder::ALL {
+        ui.push_id(folder, |ui| folder_setting(ui, folder));
+        ui.add_space(16.0);
+    }
+    theme::section_label(ui, "Settings and sign-in");
+    let dir = psconnector_protocol::settings::dir();
+    ui.label(dir.display().to_string());
+    if theme::secondary(ui, dir.is_dir(), "Show").clicked() {
+        show_folder(&dir);
+    }
+}
+
+fn folder_setting(ui: &mut egui::Ui, folder: Folder) {
+    let (label, hint) = match folder {
+        Folder::Macros => ("Macros", "Each folder in it is one macro. Recordings are saved here."),
+        Folder::Games => ("Games and notes", "Each game's guide pages, bookmarks and notes."),
+    };
+    theme::section_label(ui, label);
+    let path = folder.path();
+    let id = ui.scope_id().with("path");
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| path.display().to_string());
+    let r = ui.add(theme::field(&mut text, theme::size::CONTROL).desired_width(f32::INFINITY));
+    let typed = crate::cli::expand(text.trim());
+    if r.has_focus() || r.changed() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else if r.lost_focus() {
+        if typed == path || typed.is_dir() {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+        if typed != path && typed.is_dir() {
+            folder.set(Some(&typed));
+        }
+    }
+    ui.horizontal(|ui| {
+        if desktop::FOLDER_DIALOG && theme::secondary(ui, true, "Choose…").clicked() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            let ctx = ui.ctx().clone();
+            desktop::choose_folder(&path, move |chosen| {
+                folder.set(Some(&chosen));
+                ctx.request_repaint();
+            });
+        }
+        if theme::ghost(ui, path.is_dir(), "Show").clicked() {
+            show_folder(&path);
+        }
+        if path != folder.default_path() && theme::ghost(ui, true, "Use default").clicked() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            folder.set(None);
+        }
+    });
+    if typed != path && !typed.is_dir() {
+        ui.colored_label(theme::tokens(ui).danger_text, "There is no such folder.");
+    } else if !path.is_dir() {
+        ui.label(theme::caption(ui, "Not there yet: it is made when something is saved."));
+    }
+    ui.label(theme::caption(ui, hint));
+    ui.label(theme::caption(ui, "Changing it moves no files."));
+    if folder == Folder::Macros && crate::folders::macros_option().is_some() {
+        ui.label(theme::caption(ui, "This run uses the folder given with --macros instead."));
+    }
+}
+
+fn show_folder(path: &std::path::Path) {
+    if let Err(e) = desktop::open_url(&path.to_string_lossy()) {
+        log::warn!("cannot open {}: {e}", path.display());
+    }
 }
 
 /// Quick setup and the stream. Returns a new stream when one was picked.
@@ -398,6 +474,8 @@ fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
     use super::*;
 
     #[test]
@@ -424,5 +502,24 @@ mod tests {
         assert_eq!(hdr.upscales_with(fsr), !crate::video::hdr::enabled());
         assert_eq!(hdr.upscaler(fsr), if crate::video::hdr::enabled() { Mode::OFF } else { fsr });
         assert!(!Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 }.plan().decode.ai_upscale);
+    }
+
+    /// Every folder shows where it is, on the start screen too.
+    #[test]
+    fn the_folders_show_where_files_are() {
+        let mut h =
+            Harness::builder().with_size(egui::vec2(WIDTH, 620.0)).with_accessibility_check(false).build_ui(|ui| {
+                crate::app::setup_fonts(ui.ctx());
+                theme::apply(ui.ctx());
+                folders(ui);
+            });
+        h.run_steps(3);
+        for label in ["MACROS", "GAMES AND NOTES", "SETTINGS AND SIGN-IN"] {
+            assert!(h.query_by_label(label).is_some(), "{label}");
+        }
+        assert_eq!(h.get_all_by_label("Show").count(), 3);
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT") {
+            h.render().unwrap().save(to).unwrap();
+        }
     }
 }

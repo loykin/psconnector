@@ -44,6 +44,8 @@ pub(crate) struct Viewer {
     pub(crate) rec_save: Option<RecSave>,
     /// When the mouse last moved or clicked (full screen hides a still pointer)
     pub(crate) pointer_moved: Instant,
+    /// The folder changes (`folders::changes`) this viewer has taken up
+    pub(crate) folders_seen: u64,
     /// The guide panel's tabs, fields and web view
     pub(crate) guide: guide_panel::SharedPanel,
 }
@@ -59,6 +61,21 @@ impl Viewer {
     /// Opens `side`, or closes it if it is open.
     pub(crate) fn toggle_side(&mut self, side: Side) {
         self.side = if self.side == side { Side::None } else { side };
+    }
+
+    /// Reads macros and games again after a folder was changed, once no macro runs or waits.
+    fn follow_folders(&mut self) {
+        let changes = crate::folders::changes();
+        if self.folders_seen == changes {
+            return;
+        }
+        let mut runner = self.runner.lock().unwrap();
+        if runner.running.is_some() || runner.scheduled.is_some() {
+            return;
+        }
+        runner.reload();
+        self.shared.guide.lock().unwrap().follow_folder();
+        self.folders_seen = changes;
     }
 
     /// The settings panel (`ui::settings`), the same as on the start screen.
@@ -132,6 +149,7 @@ impl Viewer {
             lut: None,
             side: Side::None,
             guide_open: false,
+            folders_seen: crate::folders::changes(),
             settings_section: crate::ui::settings::Section::Picture,
             preset_name: String::new(),
             upload: (0, Duration::ZERO, None),
@@ -144,6 +162,7 @@ impl Viewer {
     }
 
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.follow_folders();
         let ctx = ui.ctx().clone();
         let quit = QUIT.load(Ordering::SeqCst);
         let typing = ctx.egui_wants_keyboard_input();

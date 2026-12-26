@@ -257,7 +257,11 @@ pub(crate) fn start_session(
     client: Client,
 ) -> Result<(Arc<Shared>, Arc<Mutex<Runner>>)> {
     let client = Arc::new(client);
-    let runner = Arc::new(Mutex::new(Runner::new(load_macros(&l.macro_sources), l.macro_sources.clone(), l.port)));
+    let macro_sources = crate::folders::macro_sources();
+    let added = crate::folders::added_macros();
+    let mut runner = Runner::new(load_macros(&macro_sources, &added), macro_sources, l.port);
+    runner.added = added;
+    let runner = Arc::new(Mutex::new(runner));
     let shared = Arc::new(Shared {
         client: std::sync::RwLock::new(client.clone()),
         host,

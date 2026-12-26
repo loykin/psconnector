@@ -141,9 +141,9 @@ pub(crate) struct Profiles {
 }
 
 impl Profiles {
-    /// `games/` in the settings folder.
+    /// The games folder (Settings → Folders).
     pub(crate) fn load() -> Self {
-        Self::at(psconnector_protocol::settings::dir().join("games"))
+        Self::at(crate::folders::Folder::Games.path())
     }
 
     /// Reads every profile in `dir` (none if it does not exist yet).
@@ -166,6 +166,10 @@ impl Profiles {
         let profiles = Self { dir, games };
         profiles.move_legacy_notes();
         profiles
+    }
+
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        &self.dir
     }
 
     /// A game's documents.

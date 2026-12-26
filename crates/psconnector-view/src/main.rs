@@ -9,8 +9,8 @@
 //! ```
 //! - Command port (127.0.0.1:8650, one JSON object per line): the same commands as the Python `ps5view.py`
 //!   plus `frame` and `release_all`, so existing macros run unchanged. From Python, use `python/psconnector.py`.
-//! - Top bar: pick a macro and ▶ Run / ■ Stop. Each folder with a `macro.json` in the `macros` folder next to
-//!   the program is a macro (`--macros PATH` reads other folders, or an older list file, instead).
+//! - Top bar: pick a macro and ▶ Run / ■ Stop. Each folder with a `macro.json` in the macros folder is a
+//!   macro (Settings → Folders; `--macros PATH` reads other folders, or an older list file, for one run).
 //!   Macros run as child processes and get the port via the `PSCONNECTOR_PORT` environment variable.
 //!   Stop sends SIGINT first (KeyboardInterrupt in Python) and kills the process if it is not gone in 3 s.
 //!   However a macro ends, all buttons are released and the sticks are centered.
@@ -43,6 +43,7 @@
 mod app;
 mod cli;
 mod commands;
+mod folders;
 mod guide;
 mod input;
 mod macros;

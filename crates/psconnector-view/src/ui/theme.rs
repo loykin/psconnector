@@ -120,6 +120,35 @@ pub fn caption(ui: &Ui, text: impl Into<String>) -> RichText {
     RichText::new(text).size(size::CAPTION).color(tokens(ui).muted)
 }
 
+/// One choice in a drop-down list, the chosen one tinted as everywhere else.
+pub fn menu_choice(ui: &mut Ui, selected: bool, text: &str) -> Response {
+    ui.scope(|ui| {
+        ui.visuals_mut().selection.bg_fill = tokens(ui).accent_soft;
+        ui.selectable_label(selected, text)
+    })
+    .inner
+}
+
+/// A label whose numbers change while it shows: it keeps the width of `longest` with the widest digits, so
+/// what follows on the row does not move.
+pub fn steady_label(ui: &mut Ui, text: &str, longest: &str, size: f32) -> Response {
+    let color = tokens(ui).muted;
+    let font = egui::FontId::proportional(size);
+    let width = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color).size().x;
+    let digit = ('0'..='9').max_by(|a, b| width(a.to_string()).total_cmp(&width(b.to_string()))).unwrap_or('0');
+    let widest = |s: &str| width(s.chars().map(|c| if c.is_ascii_digit() { digit } else { c }).collect());
+    let room = widest(longest).max(widest(text)).ceil().min(ui.available_width());
+    ui.allocate_ui_with_layout(
+        egui::vec2(room, ui.available_height().min(size::CONTROL)),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(room);
+            ui.add(egui::Label::new(RichText::new(text).size(size).color(color)).truncate())
+        },
+    )
+    .inner
+}
+
 /// Small upper-case label over a group of controls.
 pub fn section_label(ui: &mut Ui, text: &str) {
     let c = tokens(ui).muted;

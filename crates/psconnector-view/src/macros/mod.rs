@@ -85,9 +85,14 @@ impl Plan {
     }
 }
 
+/// What makes a folder a macro.
+const MACRO_FILE: &str = "macro.json";
+
 #[derive(Clone)]
 pub(crate) struct MacroDef {
     pub(crate) name: String,
+    /// The macro's folder (None for an entry of a list file)
+    pub(crate) dir: Option<PathBuf>,
     pub(crate) cmd: String,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) env: Vec<(String, String)>,
@@ -97,59 +102,22 @@ pub(crate) struct MacroDef {
     pub(crate) plan: Plan,
 }
 
-/// Where macros are found when no `--macros` is given: the `macros` folder next to the program, so the whole
-/// folder can be moved (or unzipped anywhere on Windows) as one. A development build in `target/release/`
-/// uses the repository's `macros` folder instead, and the macOS app (`PsConnector.app/Contents/MacOS/`) the
-/// folder next to the app.
-pub(crate) fn default_macro_sources() -> Vec<PathBuf> {
-    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
-    let Some(dir) = exe.as_deref().and_then(|p| p.parent()) else { return vec![PathBuf::from("macros")] };
-    let beside = match app_bundle(dir) {
-        Some(app) => app.parent().unwrap_or(app).join("macros"),
-        None => dir.join("macros"),
-    };
-    let in_cargo_target = dir.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "target"));
-    match dir.parent().and_then(|p| p.parent()) {
-        Some(repo) if in_cargo_target && !beside.is_dir() => vec![repo.join("macros")],
-        _ => vec![beside],
-    }
-}
-
-/// The `X.app` folder when `dir` is an app's `X.app/Contents/MacOS`.
-fn app_bundle(dir: &Path) -> Option<&Path> {
-    let contents = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n == "MacOS"))?;
-    let app = contents.parent().filter(|_| contents.file_name().is_some_and(|n| n == "Contents"))?;
-    app.extension().is_some_and(|e| e == "app").then_some(app)
-}
-
 /// Reads macros from each source: a folder holds one macro per subfolder (each with a `macro.json`),
 /// a file is the older list form (`[{"name", "cmd", "cwd", ...}]`). Broken entries are skipped with a warning.
 ///
 /// `macro.json`: `{"name": "...", "cmd": "python3 -u main.py", "env": {"K": "V"}, "limit_min": 60, "after": "standby"}`.
 /// Only `cmd` is required. The macro runs in its own folder (relative paths in `cmd` work), and the
 /// name defaults to the folder name, so a macro folder can be copied or moved as it is.
-pub(crate) fn load_macros(sources: &[PathBuf]) -> Result<Vec<MacroDef>, String> {
+///
+/// `added` are single macro folders elsewhere, added from the bar.
+pub(crate) fn load_macros(sources: &[PathBuf], added: &[PathBuf]) -> Result<Vec<MacroDef>, String> {
     let mut list = Vec::new();
     for src in sources {
         if src.is_dir() {
-            let mut dirs: Vec<PathBuf> = std::fs::read_dir(src)
-                .map_err(|e| format!("cannot read {}: {e}", src.display()))?
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.join("macro.json").is_file()) // follows symlinks to repositories
-                .collect();
-            dirs.sort();
-            for dir in dirs {
-                let file = dir.join("macro.json");
-                let parsed = std::fs::read_to_string(&file)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
-                    .and_then(|v| {
-                        let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        macro_def(&v, Some(&folder), Some(&dir))
-                    });
-                match parsed {
+            for dir in macro_folders(src)? {
+                match read_macro(&dir) {
                     Ok(m) => list.push(m),
-                    Err(e) => log::warn!("skipping {}: {e}", file.display()),
+                    Err(e) => log::warn!("skipping {}: {e}", dir.display()),
                 }
             }
         } else if src.is_file() {
@@ -164,11 +132,62 @@ pub(crate) fn load_macros(sources: &[PathBuf]) -> Result<Vec<MacroDef>, String> 
             }
         }
     }
+    for dir in added {
+        match read_macro(dir) {
+            Ok(m) => list.push(m),
+            Err(e) => log::warn!("skipping the added macro {}: {e}", dir.display()),
+        }
+    }
     if list.is_empty() {
         let at = sources.first().map(|p| p.display().to_string()).unwrap_or_default();
-        return Err(format!("no macros: add a folder with a macro.json to {at}"));
+        return Err(format!(
+            "no macros in {at}: choose Add macro… in this list, or another folder in Settings → Folders"
+        ));
     }
     Ok(list)
+}
+
+/// The macro folders directly in `src`, by name.
+fn macro_folders(src: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(src)
+        .map_err(|e| format!("cannot read {}: {e}", src.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join(MACRO_FILE).is_file()) // follows symlinks to repositories
+        .collect();
+    dirs.sort();
+    Ok(dirs)
+}
+
+/// The macro in the folder `dir`.
+fn read_macro(dir: &Path) -> Result<MacroDef, String> {
+    let text = std::fs::read_to_string(dir.join(MACRO_FILE)).map_err(|e| format!("{MACRO_FILE}: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("{MACRO_FILE}: {e}"))?;
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut m = macro_def(&v, Some(&folder), Some(&dir.to_path_buf()))?;
+    m.dir = Some(dir.to_path_buf());
+    Ok(m)
+}
+
+/// What a chosen folder gives: itself when it is a macro, else the macros directly in it (maybe none).
+fn macros_at(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let found = if dir.join(MACRO_FILE).is_file() { vec![dir.to_path_buf()] } else { macro_folders(dir)? };
+    for d in &found {
+        read_macro(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    Ok(found)
+}
+
+/// Makes `dir` a macro that runs `cmd`. Never replaces a `macro.json`.
+fn write_macro(dir: &Path, cmd: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let text = format!("{:#}\n", serde_json::json!({ "cmd": cmd }));
+    std::fs::File::create_new(dir.join(MACRO_FILE))
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| format!("cannot write {MACRO_FILE}: {e}"))
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
 /// One macro from its JSON. `folder` gives the default name and working folder (folder macros).
@@ -197,6 +216,7 @@ pub(crate) fn macro_def(m: &Value, folder_name: Option<&str>, folder: Option<&Pa
         None => folder.cloned(),
     };
     Ok(MacroDef {
+        dir: None,
         cmd,
         recording,
         cwd,
@@ -264,10 +284,24 @@ pub(crate) struct Ended {
     pub(crate) standby: bool,
 }
 
+/// A folder chosen to add that needs the player: a command to run, or an error to read.
+pub(crate) struct Adding {
+    pub(crate) dir: PathBuf,
+    /// The command being typed; None when the folder cannot be added
+    pub(crate) cmd: Option<String>,
+    pub(crate) error: Option<String>,
+}
+
 pub(crate) struct Runner {
     pub(crate) macros: Result<Vec<MacroDef>, String>,
     /// Macro folders and list files, re-read by Reload list
     pub(crate) sources: Vec<PathBuf>,
+    /// Macro folders added from the bar, wherever they are
+    pub(crate) added: Vec<PathBuf>,
+    /// The folder just chosen to add, set by the folder dialog
+    pub(crate) chosen: Arc<Mutex<Option<PathBuf>>>,
+    /// A chosen folder that is not a macro yet, or could not be added
+    pub(crate) adding: Option<Adding>,
     pub(crate) port: u16,
     pub(crate) selected: usize,
     /// Limit and after-action set in the bar for the next run
@@ -285,6 +319,9 @@ impl Runner {
         let mut r = Self {
             macros,
             sources,
+            added: Vec::new(),
+            chosen: Arc::default(),
+            adding: None,
             port,
             selected: 0,
             plan: Plan::default(),
@@ -310,9 +347,65 @@ impl Runner {
 
     pub(crate) fn reload(&mut self) {
         if self.running.is_none() && self.scheduled.is_none() {
-            self.macros = load_macros(&self.sources);
+            self.sources = crate::folders::macro_sources();
+            self.added = crate::folders::added_macros();
+            self.macros = load_macros(&self.sources, &self.added);
             self.select(0);
         }
+    }
+
+    /// Adds the macro in `dir`, or each one directly in it, to the list. They stay where they are. A folder
+    /// without any asks for the command to run (`adding`).
+    pub(crate) fn add(&mut self, dir: PathBuf) {
+        self.adding = None;
+        match macros_at(&dir) {
+            Err(e) => self.adding = Some(Adding { dir, cmd: None, error: Some(e) }),
+            Ok(found) if found.is_empty() => {
+                self.adding = Some(Adding { dir, cmd: Some(String::new()), error: None });
+            }
+            Ok(found) => {
+                let listed: Vec<PathBuf> = self.macros.iter().flatten().filter_map(|m| m.dir.clone()).collect();
+                let new: Vec<_> = found.iter().filter(|d| !listed.iter().any(|l| same_folder(l, d))).cloned().collect();
+                if !new.is_empty() {
+                    let mut added = crate::folders::added_macros();
+                    added.extend(new);
+                    crate::folders::set_added_macros(&added);
+                    self.reload();
+                }
+                let at = |m: &MacroDef| m.dir.as_deref().is_some_and(|d| same_folder(d, &found[0]));
+                if let Some(i) = self.macros.as_ref().ok().and_then(|l| l.iter().position(at)) {
+                    self.select(i);
+                }
+            }
+        }
+    }
+
+    /// Makes the folder in `adding` a macro with the command typed, and adds it.
+    pub(crate) fn finish_adding(&mut self) {
+        let Some(a) = &mut self.adding else { return };
+        let Some(cmd) = a.cmd.as_deref().map(str::trim).filter(|c| !c.is_empty()) else { return };
+        match write_macro(&a.dir, cmd) {
+            Ok(()) => {
+                let dir = a.dir.clone();
+                self.add(dir);
+            }
+            Err(e) => a.error = Some(e),
+        }
+    }
+
+    /// Whether the selected macro was added from the bar.
+    pub(crate) fn selected_added(&self) -> Option<&PathBuf> {
+        let dir = self.macros.as_ref().ok()?.get(self.selected)?.dir.as_ref()?;
+        self.added.iter().find(|a| *a == dir)
+    }
+
+    /// Takes the selected macro off the list; its files stay.
+    pub(crate) fn remove_selected(&mut self) {
+        let Some(dir) = self.selected_added().cloned() else { return };
+        let mut added = crate::folders::added_macros();
+        added.retain(|a| *a != dir);
+        crate::folders::set_added_macros(&added);
+        self.reload();
     }
 
     /// Deletes the selected macro if it is a recording made with Record (other macros may be whole
@@ -645,16 +738,41 @@ pub(crate) fn interrupt(child: &mut Child) {
 mod tests {
     use super::*;
 
+    /// A folder chosen in the bar can be a macro, hold several, or become one with a command.
     #[test]
-    fn app_bundle_is_found_from_its_macos_folder() {
-        let dir = Path::new("/Users/me/Apps/PsConnector.app/Contents/MacOS");
-        assert_eq!(app_bundle(dir), Some(Path::new("/Users/me/Apps/PsConnector.app")));
-        assert_eq!(app_bundle(Path::new("/Users/me/psconnector")), None);
-        assert_eq!(app_bundle(Path::new("/Users/me/Other/Contents/MacOS")), None);
+    fn a_chosen_folder_gives_its_macros() {
+        let root = std::env::temp_dir().join(format!("psconnector-add-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (one, two, plain) = (root.join("set/one"), root.join("set/two"), root.join("plain"));
+        for d in [&one, &two, &plain] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        write_macro(&one, "python3 one.py").unwrap();
+        write_macro(&two, "python3 two.py").unwrap();
+        assert_eq!(macros_at(&one).unwrap(), std::slice::from_ref(&one));
+        assert_eq!(macros_at(&root.join("set")).unwrap(), [one.clone(), two.clone()]);
+        assert!(macros_at(&plain).unwrap().is_empty());
+        assert!(write_macro(&one, "other").is_err(), "a macro.json is never replaced");
+
+        // an added macro shows after the folder's own, runs in its own folder, and a missing one is skipped
+        let list = load_macros(&[root.join("empty")], &[two.clone(), root.join("gone")]).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].name.as_str(), list[0].cwd.as_ref()), ("two", Some(&two)));
+
+        // a folder without a macro asks for its command and changes nothing by itself
+        let mut r = Runner::new(Ok(Vec::new()), Vec::new(), 0);
+        r.add(plain.clone());
+        assert!(r.adding.as_ref().is_some_and(|a| a.cmd.is_some() && a.error.is_none()));
+        assert!(!plain.join(MACRO_FILE).exists());
+        std::fs::write(two.join(MACRO_FILE), "not json").unwrap();
+        r.add(two.clone());
+        assert!(r.adding.as_ref().is_some_and(|a| a.cmd.is_none() && a.error.is_some()));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn runner_with(cmd: &str, after: &str) -> Runner {
         let list = vec![MacroDef {
+            dir: None,
             name: "test macro".into(),
             cmd: cmd.into(),
             recording: None,
@@ -711,13 +829,13 @@ mod tests {
             std::fs::write(root.join(dir).join("macro.json"), json).unwrap();
         }
         std::fs::create_dir_all(root.join("not-a-macro")).unwrap();
-        let list = load_macros(std::slice::from_ref(&root)).unwrap();
+        let list = load_macros(std::slice::from_ref(&root), &[]).unwrap();
         let names: Vec<_> = list.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, ["Menu walk", "b-farm"], "sorted by folder, name defaults to the folder");
         assert_eq!(list[0].cwd.as_deref(), Some(root.join("a-walk").join("sub").as_path()));
         assert_eq!(list[1].cwd.as_deref(), Some(root.join("b-farm").as_path()));
         assert_eq!((list[1].plan.limit_min, list[1].plan.after), (30, After::Standby));
-        assert!(load_macros(&[root.join("missing")]).is_err());
+        assert!(load_macros(&[root.join("missing")], &[]).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

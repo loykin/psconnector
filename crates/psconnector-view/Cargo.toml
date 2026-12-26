@@ -48,6 +48,7 @@ libc = "0.2.191"
 
 # in-app PSN sign-in window (system web view)
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rfd = "0.18.0"
 tao = "0.37.2"
 wry = "0.57.1"
 

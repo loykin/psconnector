@@ -1,6 +1,5 @@
 //! The window: the start screen until a console is connected, then the viewer.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +9,7 @@ use psconnector::{Audio, Options, VideoRange};
 use psconnector_protocol::{RunOptions, settings};
 
 use crate::cli::Args;
-use crate::macros::{self, record};
+use crate::macros::record;
 use crate::quality::{self, Quality};
 use crate::session::{Shared, end_session, spawn_frame_repaint, start_session};
 use crate::ui::viewer::Viewer;
@@ -20,10 +19,7 @@ use crate::{session, sound};
 
 /// Opens the window and runs until it is closed.
 pub(crate) fn run(args: Args) -> Result<()> {
-    let mut macro_sources = args.macro_sources;
-    if macro_sources.is_empty() {
-        macro_sources = macros::default_macro_sources();
-    }
+    crate::folders::set_macros_option(args.macro_sources);
     let quality = args.quality.or_else(quality::saved).unwrap_or(Quality::Hd720);
     // Picture and range are deliberately session-scoped. Most games should always start untouched;
     // game-specific combinations live in named presets and are selected only when needed. The codec is
@@ -38,7 +34,6 @@ pub(crate) fn run(args: Args) -> Result<()> {
     );
     let launch = Launch {
         port: args.port,
-        macro_sources,
         autorun: args.autorun,
         run_opts: args.run_opts,
         run_at: args.run_at,
@@ -153,7 +148,6 @@ static UI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 /// Command-line choices, kept until a console is connected.
 pub(crate) struct Launch {
     pub(crate) port: u16,
-    pub(crate) macro_sources: Vec<PathBuf>,
     pub(crate) autorun: Option<String>,
     pub(crate) run_opts: RunOptions,
     pub(crate) run_at: Option<String>,

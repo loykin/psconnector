@@ -6,13 +6,15 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use crate::macros::{After, MacroDef, Plan, Runner, hms};
+use crate::macros::{Adding, After, MacroDef, Plan, Runner, hms};
 use crate::ui::theme::{self, Tone, icon};
 use crate::ui::viewer::bar;
 
 /// Example data for the components; nothing here is real.
 pub(crate) struct Gallery {
     runner: Runner,
+    /// A folder that is not a macro yet was chosen in this one
+    adding: Runner,
     address: String,
     recording_name: String,
     codec: u8,
@@ -26,6 +28,7 @@ impl Gallery {
     pub(crate) fn new() -> Self {
         let example = |name: &str, recording: bool| MacroDef {
             name: name.into(),
+            dir: None,
             cmd: "python3 -u main.py".into(),
             cwd: None,
             env: Vec::new(),
@@ -34,8 +37,11 @@ impl Gallery {
         };
         let runner =
             Runner::new(Ok(vec![example("Example recording", true), example("Example macro", false)]), Vec::new(), 0);
+        let mut adding = Runner::new(Ok(Vec::new()), Vec::new(), 0);
+        adding.adding = Some(Adding { dir: "my-farm".into(), cmd: Some(String::new()), error: None });
         Self {
             runner,
+            adding,
             address: "192.0.2.10".into(),
             recording_name: "Recording 11-17 20:15".into(),
             codec: 0,
@@ -235,6 +241,10 @@ impl Gallery {
                     state(ui, "Idle: combo with Run, options, summary, Record");
                     ui.horizontal(|ui| {
                         bar::macro_widget(ui, &mut self.runner, true);
+                    });
+                    state(ui, "Adding a folder that has no macro.json");
+                    ui.horizontal(|ui| {
+                        bar::adding_row(ui, &mut self.adding);
                     });
                     state(ui, "Running");
                     ui.horizontal(|ui| {

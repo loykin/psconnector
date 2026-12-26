@@ -164,6 +164,14 @@ impl Guide {
 
     /// The session ends (disconnect or quit): so does the play of its game. The program may exit without
     /// dropping the guide, so this is called, not left to Drop.
+    /// Reads the games again when their folder was changed: the list of games shows, of the new folder.
+    pub(crate) fn follow_folder(&mut self) {
+        if self.profiles.dir() != crate::folders::Folder::Games.path() {
+            self.end_session();
+            *self = Self::new(Profiles::load(), self.has_view);
+        }
+    }
+
     pub(crate) fn end_session(&mut self) {
         self.end_play();
     }

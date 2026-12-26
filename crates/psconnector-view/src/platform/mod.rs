@@ -6,6 +6,8 @@
 
 #[cfg(not(target_os = "macos"))]
 mod fallback;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod folder_dialog;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -76,6 +78,12 @@ pub(crate) mod desktop {
     pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
         super::imp::open_url(url)
     }
+
+    /// Whether the system has a folder dialog, and asking for a folder with it.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) use super::folder_dialog::{FOLDER_DIALOG, choose_folder};
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    pub(crate) use super::imp::{FOLDER_DIALOG, choose_folder};
 }
 
 /// Game controllers as the system presents them.

@@ -20,6 +20,10 @@ pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
     None
 }
 
+pub(crate) const FOLDER_DIALOG: bool = false;
+
+pub(crate) fn choose_folder(_from: &Path, _done: impl FnOnce(PathBuf) + Send + 'static) {}
+
 pub(super) const UI_FONT: &str = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf";
 
 pub(super) fn open_url(url: &str) -> std::io::Result<()> {
