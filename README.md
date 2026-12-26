@@ -1,94 +1,82 @@
 # PsConnector
 
-PS5 Remote Play client for macOS and Windows, written in Rust. Besides playing, it can be driven by macros
-and by AI assistants over MCP.
+Cross-platform PS5 Remote Play client written in Rust. It runs on macOS and Windows.
+
+PsConnector finds the PS5 on the network, pairs with it, shows its video at up to 1080p60, plays its sound and
+sends controller input back. It drives the DualSense's adaptive triggers, haptics, touchpad and gyro; other
+controllers work as plain gamepads. A panel beside the video shows guide pages and Markdown notes, stored per
+game. Macros are recorded input or scripts that press buttons and read the screen. Scripts and the MCP server
+control the app through the same local port.
+
+MIT licensed. [Releases](https://github.com/loykin/psconnector/releases) are pre-releases for now.
 
 ![PsConnector window](docs/viewer.jpg)
 
-## Features
+## Platforms
 
-- Picture and sound up to 1080p60. H.265 and HDR on macOS.
-- DualSense support: adaptive triggers, haptics, light bar, touchpad, gyro.
-- Macros: scripts (usually Python) that press buttons and read the screen.
-- MCP server, so Claude Code, Codex and other MCP clients can see the screen and press buttons.
-- Guide panel next to the video, with a web view and Markdown notes per game.
+| | macOS (Apple Silicon, Intel) | Windows (x64) |
+|---|---|---|
+| Video | H.264, H.265 and HDR, decoded in hardware | H.264, decoded in software |
+| Upscaling | FSR, MetalFX, AI (depends on the Mac) | FSR |
+| Text recognition for macros | yes | not yet |
 
-## Install
+Sound, controllers, the guide panel, notes, macros and the MCP server are in both builds. Windows is built and
+tested in CI, but sessions with a real PS5 and controller have only been tested on macOS. Hardware decoding on
+Windows is the [next step](docs/architecture/overview.md#direction-and-steps). There is no Linux build yet.
 
-Download a build from [releases](https://github.com/loykin/psconnector/releases) (macOS Apple Silicon/Intel,
-Windows x64).
+## Installation
 
-The builds are not signed. On Windows, SmartScreen warns on first run ("More info" → "Run anyway"). On
-macOS, remove the quarantine flag after unpacking:
+Download a build from [releases](https://github.com/loykin/psconnector/releases) and unpack it. v0.0.1-dev.2 does
+not include the guide panel or Add macro…; [build from source](#build) to use them.
+
+The builds are not signed. On macOS, remove the quarantine flag; on Windows, choose "More info" → "Run anyway".
 
 ```bash
 xattr -dr com.apple.quarantine PsConnector.app psconnector-mcp
 ```
 
-## Setup
+## Quick Start
 
-Start PsConnector (`psconnector-view.exe` on Windows):
+1. Start PsConnector (`psconnector-view.exe` on Windows). On macOS, allow local network access.
+2. Sign in to PSN.
+3. Pick the PS5 from the list, or type its address, and choose Pair. The 8-digit PIN is on the PS5 under
+   Settings → System → Remote Play → Pair Device.
+4. Choose Connect. A PS5 in rest mode is woken up.
 
-1. Pick your PS5 from the list, or type its address.
-2. Sign in to PSN. This is needed once.
-3. Pair: on the PS5, Settings → System → Remote Play → Pair Device, then enter the 8-digit PIN.
-4. Connect. A console in rest mode is woken up.
+Sign-in and pairing are saved, so later runs start at step 4.
 
-After that it connects to the same console on start.
+## Settings
 
-## Usage
+| Section | |
+|---|---|
+| Picture | brightness, contrast, colour; can be saved as presets |
+| Stream | resolution (360p, 720p, 1080p), codec, HDR; a change reconnects |
+| Display | upscaling: FSR, and MetalFX or AI upscaling on Macs that support it |
+| Controller | DualSense vibration over Bluetooth |
+| Guide | search site |
+| Folders | where macros, games and notes are kept |
 
-Quality (360p, 720p, 1080p) is set in the bar. Changing it reconnects.
+Full screen, disconnect and rest mode are in the ⋯ menu.
 
-Any game controller connected to the computer works. On macOS over Bluetooth, DualSense haptics are sent as
-rumble; ⋯ → Vibration over Bluetooth → Detailed sends the full waveform, with some loss.
+## Guide panel
 
-Settings → Picture has brightness, shadows, highlights, contrast and colour controls, and presets you can
-save per game. FSR upscaling is under Picture → Upscaling.
-
-Disconnect and rest mode are in the ⋯ menu.
-
-Options: `--quality low|720p|1080p`, `--no-pad`, `--mute`, `--no-audio`.
-
-### Guide panel
-
-Guide (left of the bar) opens a panel beside the video. Drag its edge to resize, or use Expand / Detach.
-
-Pick the game you are playing, then:
-
-- Guide tab: a web view with search, bookmarks and recently read pages, kept per game.
-- In Notes, search by title or text, or star a note to pin it. Use « to narrow the panel.
-- Choose New note and start typing. Preview shows how the Markdown will look. Save uses the first line
-  if you leave the title blank. You can also press Command+Enter on Mac or Ctrl+Enter on Windows.
-- Return to the list to keep a draft. Each game keeps one draft. Tick tasks while reading, or choose
-  Edit to change the text. If another editor changed the file, Save as copy keeps both versions.
-- Notes are Markdown files in `<id>/notes/` under the games folder (Settings → Folders; first
-  `~/.psconnector/games`). The draft and pins are in a hidden file beside them. The game’s ⋯ menu switches the panel between dark and light.
-
-An AI assistant can read and write the notes and open pages through MCP.
+Guide in the bar opens the panel left of the video. It lists games; each game has its own pages, bookmarks and
+notes. The Guide tab is a web view that remembers the pages read and how far down they were scrolled. The Notes
+tab edits Markdown files in the games folder, with checklists that can be ticked while reading.
 
 ## Macros
 
-A macro is a folder with a `macro.json` in the macros folder. Choose that folder in Settings → Folders;
-until you do, it is `macros` next to the program, or `~/.psconnector/macros` when there is none. Recordings
-made with Record are saved there too.
-
-To add a macro from anywhere else, open the macro list in the bar and choose Add macro…, then its folder (or a
-folder holding several). It runs where it is; nothing is copied. A folder without a `macro.json` asks for the
-command to run and gets one. Remove from the list, in the macro options, leaves the files alone.
-
+A macro is a folder with a `macro.json`. Record in the bar makes one from controller input. For a script, the file
+names the command to run:
 
 ```json
 {"name": "Code Vein farm", "cmd": ".venv/bin/python -u farm.py", "limit_min": 0, "after": "standby"}
 ```
 
-Only `cmd` is required. Run it from the bar, or:
+Only `cmd` is required. Add macro… in the bar's macro list adds a folder from anywhere; folders inside the macros
+folder are listed by themselves.
 
-```bash
-psconnector-view --run "Code Vein farm" --for 180 --after standby --at 01:00
-```
-
-Macros control the viewer through the [command port](docs/reference/command-port.md) (127.0.0.1:8650).
+The script talks to the app over the [command port](docs/reference/command-port.md).
 [`python/psconnector.py`](python/psconnector.py) wraps it:
 
 ```python
@@ -97,21 +85,30 @@ from psconnector import PS
 ps = PS()
 ps.tap('cross')
 ps.stick('left', 0, -1); ps.sleep(0.5); ps.stick('left', 0, 0)
-lines = ps.ocr(rel=(0.38, 0.63, 0.62, 0.75))  # macOS only
+lines = ps.ocr(rel=(0.38, 0.63, 0.62, 0.75))  # not on Windows yet
 if ps.should_stop(): ...                        # time limit reached
 ```
 
-See [macros/README.md](macros/README.md) for all fields and [macros/menu-walk](macros/menu-walk) for an
+`--run` starts a macro from the command line. `--for` is a time limit in minutes, `--after standby` puts the
+PS5 in rest mode at the end, and `--at` sets the start time:
+
+```bash
+psconnector-view --run "Code Vein farm" --for 180 --after standby --at 01:00
+```
+
+[macros/README.md](macros/README.md) lists the other fields. [macros/menu-walk](macros/menu-walk) is a working
 example.
 
 ## MCP
+
+`psconnector-mcp` is an MCP server that connects to the running app.
 
 ```bash
 claude mcp add psconnector -- /path/to/psconnector-mcp --allow-input
 ```
 
-Without `--allow-input`, controller input, running macros, rest mode and wake-up are refused. Tools:
-[docs/reference/mcp.md](docs/reference/mcp.md).
+Without `--allow-input`, it refuses to press buttons, start macros, or wake the PS5 and put it in rest mode. The
+tools are listed in [docs/reference/mcp.md](docs/reference/mcp.md).
 
 ## Build
 
@@ -119,20 +116,13 @@ Without `--allow-input`, controller input, running macros, rest mode and wake-up
 cargo build --release
 ```
 
-Builds `psconnector-view` and `psconnector-mcp` into `target/release/`. Debug builds decode video too slowly
-to use. `scripts/macos-app.sh` makes a macOS app bundle.
+The binaries are `target/release/psconnector-view` and `psconnector-mcp`. Debug builds are too slow to decode
+video. `scripts/macos-app.sh` makes a macOS app.
 
-Releases are built by `.github/workflows/release.yml` from `vX.Y.Z` tags on master; `vX.Y.Z-rc.N` and
-similar make pre-releases.
-
-- [docs/reference/library.md](docs/reference/library.md): the `psconnector` library
-- [docs/reference/diagnostics.md](docs/reference/diagnostics.md): logs, measurements, test switches
-- [docs/](docs/README.md): architecture and contribution rules
-
-## Platform notes
-
-H.265, HDR and OCR are macOS only for now.
+[docs/](docs/README.md) covers the architecture and contribution rules,
+[library.md](docs/reference/library.md) the `psconnector` crate, and
+[diagnostics.md](docs/reference/diagnostics.md) logs and test switches.
 
 ## License
 
-MIT, except the patched `third_party/opus-decoder` and `third_party/egui-wgpu` (MIT OR Apache-2.0).
+MIT. `third_party/opus-decoder` and `third_party/egui-wgpu` are MIT OR Apache-2.0.

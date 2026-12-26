@@ -24,6 +24,9 @@ UI labels and captions also follow [ui § Words](ui.md#words).
 - Verb-less fragments as sentences ("The console's picture and sound in a window").
 - Reassurance or defensive lines ("your password goes only to Sony", disclaimers nobody asked for).
 - Generalisations not checked ("most projects do X").
+- Text that speaks for the reader: "You want to …" tables, "Get help from …". Name the feature instead.
+- An introduction that sells the program, or is only a list of feature names. Say what it is in one sentence,
+  then in a short paragraph what it does and which part does it.
 
 ## Before calling it done
 

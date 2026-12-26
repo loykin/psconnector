@@ -165,3 +165,9 @@ done by working sessions, one per piece.
 - One change per commit, with the documents it affects in the same commit ([docs/README.md](../README.md)
   rule 4). Messages, code and documents in English; no tool signatures in messages.
 - Never commit secrets (registration keys, captures, tokens) or links to private pages.
+
+## Releases
+
+- `.github/workflows/release.yml` builds a release from a `vX.Y.Z` tag on master; `vX.Y.Z-rc.N` and similar
+  make a pre-release.
+- **Do** update the README's Install section: it names what the last build does not have yet.
