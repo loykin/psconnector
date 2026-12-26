@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use psconnector::Client;
 
-use super::{Block, Link, OutputState, buttons, motion, report, touch};
+use super::{Block, Link, OutputState, battery, buttons, motion, report, touch};
 
 const SONY: u16 = 0x054C;
 /// DualSense and DualSense Edge
@@ -101,6 +101,7 @@ pub(super) fn spawn(
                 };
                 let mut buf = [0u8; 128];
                 let (mut seen, mut touched) = (false, false);
+                let mut charge = None;
                 // how the pad is connected, known from its input
                 let mut bluetooth = None::<bool>;
                 let gone = Arc::new(AtomicBool::new(false));
@@ -163,6 +164,11 @@ pub(super) fn spawn(
                                     motion_sent = Some(now);
                                 }
                             }
+                            let now = battery::parse(&buf[..n]);
+                            if now != charge {
+                                charge = now;
+                                *out.battery.lock().unwrap() = now;
+                            }
                             if bluetooth == Some(true)
                                 && let Some(state) = buttons::parse(&buf[..n])
                             {
@@ -186,6 +192,7 @@ pub(super) fn spawn(
                         Err(e) => {
                             log::info!("dualsense: pad gone ({e})");
                             out.set_link(Link::None);
+                            *out.battery.lock().unwrap() = None;
                             gone.store(true, Ordering::Relaxed);
                             out.wake();
                             if let Some(t) = writer_thread.take() {

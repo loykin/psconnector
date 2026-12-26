@@ -23,6 +23,7 @@
   output; `AllOutputs` fans out to several.
 - **Do** expose something only one pad has as one of its `Setting`s; the Settings panel lists them without
   knowing them ([overview rule 3](../architecture/overview.md#rules)).
+- **Do** report a battery the driver can read through `PadOutput::battery`, only for the pad the window names.
 - **Do** reset the pad when the session ends (`PadOutput::reset`): no trigger resistance or rumble left on.
 
 ## Output reports

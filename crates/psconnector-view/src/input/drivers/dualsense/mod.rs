@@ -1,13 +1,14 @@
 //! A DualSense connected to this computer, through its own HID reports (and on USB its audio device):
 //!
-//! - in: touchpad fingers, motion sensors, and on Bluetooth the buttons (`device`, `touch`, `motion`,
-//!   `buttons`)
+//! - in: touchpad fingers, motion sensors, the battery, and on Bluetooth the buttons (`device`, `touch`,
+//!   `motion`, `battery`, `buttons`)
 //! - out: the console's adaptive trigger effects, light bar, player LEDs and rumble (`report`), and its
 //!   haptics (`haptics`)
 //!
 //! [`DualSense`] is the [`PadOutput`](crate::input::PadOutput) the session talks to; the device thread writes
 //! what changed to the pad.
 
+mod battery;
 mod buttons;
 mod device;
 mod haptics;
@@ -38,6 +39,8 @@ enum Link {
 struct OutputState {
     state: Mutex<Wanted>,
     link: AtomicU8,
+    /// The pad's battery (None: no pad, or not known)
+    battery: Mutex<Option<crate::input::Battery>>,
     bt_detailed: AtomicBool,
     /// Haptic samples waiting to go out over Bluetooth (signed 8-bit, stereo interleaved, 3000 Hz)
     bt_haptics: Mutex<HapticQueue>,
@@ -376,6 +379,11 @@ impl crate::input::PadOutput for DualSense {
 
     fn reset(&self) {
         self.out.reset();
+    }
+
+    fn battery(&self, pad_name: &str) -> Option<crate::input::Battery> {
+        // another kind of pad may be the one shown
+        if pad_name.contains("DualSense") { *self.out.battery.lock().unwrap() } else { None }
     }
 
     fn settings(&self) -> Vec<crate::input::Setting> {

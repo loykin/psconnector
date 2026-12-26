@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
+use crate::input::Battery;
 use crate::macros::record;
 use crate::macros::{After, Plan, Runner, hms};
 use crate::ui::theme;
@@ -33,14 +34,23 @@ impl Viewer {
             }
             theme::vsep(ui);
             let pad = self.shared.pad.lock().unwrap().clone();
+            let battery = pad.as_deref().and_then(|name| self.shared.pad_out.battery(name));
             let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
+            if let Some(b) = battery {
+                info += &format!("  {} {}", battery_icon(b), battery_level(b));
+            }
             if let Some(f) = &self.shown {
                 info += &format!(" · {}p{}", f.height, self.fps.fps);
             }
-            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(match &self.shown {
+            let mut tip = match &self.shown {
                 Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
                 None => "no picture yet".into(),
-            });
+            };
+            if let Some(b) = battery {
+                let charging = if b.charging { ", charging" } else { "" };
+                tip += &format!("\nController battery: {}{charging}", battery_level(b));
+            }
+            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(tip);
             theme::vsep(ui);
             if self.shared.recorder.recording() {
                 self.recording_widget(ui);
@@ -164,6 +174,22 @@ impl Viewer {
         });
         resp.on_hover_text("More");
     }
+}
+
+fn battery_icon(b: Battery) -> &'static str {
+    match b.percent {
+        _ if b.charging => icon::BATTERY_CHARGING,
+        0..10 => icon::BATTERY_EMPTY,
+        10..40 => icon::BATTERY_LOW,
+        40..70 => icon::BATTERY_MEDIUM,
+        70..100 => icon::BATTERY_HIGH,
+        _ => icon::BATTERY_FULL,
+    }
+}
+
+/// The pad reports steps of ten, so the lowest is "under 10%", not empty.
+fn battery_level(b: Battery) -> String {
+    if b.percent < 10 { "under 10%".into() } else { format!("{}%", b.percent) }
 }
 
 /// Corner radius for the left or right end of a joined control.

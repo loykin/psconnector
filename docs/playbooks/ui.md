@@ -10,7 +10,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 | Home | Holds | Code |
 |---|---|---|
-| Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens), the stream's state (pad, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
+| Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens), the stream's state (pad and its battery, size, frame rate) and the macro widget | `ui/viewer/bar.rs` |
 | Bar, right | the tools, in this order: sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
 | Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; this session only | `ui/viewer/picture_panel.rs` |
 | Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |

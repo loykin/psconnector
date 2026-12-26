@@ -52,6 +52,13 @@ pub(crate) struct Choice {
     pub(crate) hint: &'static str,
 }
 
+/// A pad's battery, as it last reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Battery {
+    pub(crate) percent: u8,
+    pub(crate) charging: bool,
+}
+
 /// Where the console's output for the controller goes. A session hands everything here; which pad (if any)
 /// plays it, and how, is up to the implementation.
 pub(crate) trait PadOutput: Send + Sync {
@@ -73,6 +80,11 @@ pub(crate) trait PadOutput: Send + Sync {
 
     /// Changes one of [`settings`](Self::settings) (and keeps it for next time).
     fn set_setting(&self, _id: &str, _value: &str) {}
+
+    /// The battery of the pad with this name (the one the window shows), if this driver reads it.
+    fn battery(&self, _pad_name: &str) -> Option<Battery> {
+        None
+    }
 }
 
 /// No local pad (`--no-pad`), or none that plays the console's output: it is dropped.
@@ -120,5 +132,9 @@ impl PadOutput for AllOutputs {
         for o in &self.0 {
             o.set_setting(id, value);
         }
+    }
+
+    fn battery(&self, pad_name: &str) -> Option<Battery> {
+        self.0.iter().find_map(|o| o.battery(pad_name))
     }
 }
