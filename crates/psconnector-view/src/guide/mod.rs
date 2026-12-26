@@ -37,9 +37,9 @@ pub(crate) fn set_search_site(site: &str) {
     settings::set(SEARCH_SITE_KEY, site.trim().into());
 }
 
-/// Whether a game becoming known opens its last page (or a search for it).
+/// Whether choosing a game opens its last page at once, instead of its start page (off unless turned on).
 pub(crate) fn open_on_game() -> bool {
-    settings::get(OPEN_ON_GAME_KEY).and_then(|v| v.as_bool()) != Some(false)
+    settings::get(OPEN_ON_GAME_KEY).and_then(|v| v.as_bool()) == Some(true)
 }
 
 pub(crate) fn set_open_on_game(on: bool) {
@@ -264,8 +264,8 @@ impl Guide {
     }
 
     /// The player's choice of game (in the panel, or by a preset). A name that matches a known game's name
-    /// or other names is that game; a new name makes a profile. A game that becomes chosen starts a play and,
-    /// unless turned off in the settings, opens its last page or a search for its name.
+    /// or other names is that game; a new name makes a profile. A game that becomes chosen starts a play
+    /// and shows its start page (or, when the settings say so, its last page).
     pub(crate) fn set_game(&mut self, name: &str, source: Source, confidence: f32) -> Offer {
         let name = name.trim();
         // a known game is called by its first name, whichever name it was given by
@@ -280,23 +280,23 @@ impl Guide {
             let p = p.clone();
             self.profiles.save(&p);
             self.play = Some((canonical.clone(), now));
+            // the page shown belongs to the game before
+            self.page = None;
             if open_on_game() {
-                self.open_for_game(&search_site());
+                self.open_last_page();
             }
         }
         r
     }
 
-    /// Opens the current game's last page where it was left, or a search for the game.
-    fn open_for_game(&mut self, site: &str) {
-        let Some(p) = self.profile() else { return };
-        let open = match p.memory.last() {
-            Some(page) => Open { url: page.url.clone(), scroll: page.scroll, reveal: true },
-            None => Open { url: search_address(site, &format!("{} guide", p.name)), scroll: 0.0, reveal: true },
-        };
+    /// Opens the current game's last page where it was left, if it has one.
+    fn open_last_page(&mut self) {
         // a page opened by itself needs the panel's web view; without one nothing opens unasked
-        if self.has_view {
-            self.open = Some(open);
+        if !self.has_view {
+            return;
+        }
+        if let Some(page) = self.profile().and_then(|p| p.memory.last()) {
+            self.open = Some(Open { url: page.url.clone(), scroll: page.scroll, reveal: true });
         }
     }
 
@@ -374,13 +374,28 @@ impl Guide {
         }
     }
 
-    /// Forgets the current game: its profile, pages, bookmarks and documents.
-    pub(crate) fn forget_game(&mut self) {
-        if let Some(name) = self.context.game_name().map(str::to_string) {
+    /// Forgets a game: its profile, pages, bookmarks and documents. When it is the current one, none is
+    /// chosen any more.
+    pub(crate) fn forget_game(&mut self, name: &str) {
+        if self.context.game_name() == Some(name) {
             self.play = None;
-            self.profiles.forget(&name);
             self.context = Context::default();
+            self.page = None;
         }
+        self.profiles.forget(name);
+    }
+
+    /// Changes a game's name, whether or not it is the current one.
+    pub(crate) fn rename_game(&mut self, name: &str, new: &str) -> Result<(), String> {
+        self.profiles.rename(name, new)?;
+        let new = new.trim();
+        if let Some(game) = self.context.game.as_mut().filter(|f| f.value == name) {
+            game.value = new.to_string();
+        }
+        if let Some((playing, _)) = self.play.as_mut().filter(|(n, _)| n == name) {
+            *playing = new.to_string();
+        }
+        Ok(())
     }
 
     /// The current game's documents.

@@ -1,6 +1,6 @@
-//! The guide panel on the left of the video (ADR 0004), written for a player in the middle of a game: the
-//! game (one click on a recent one) and the place when it is known, then the Guide and Notes tabs. The Guide
-//! tab is a small browser: one input that opens an address or searches, a star for bookmarks and a start
+//! The guide panel on the left of the video (ADR 0004), written for a player in the middle of a game, one
+//! step at a time: the game is chosen (one click on a recent one), its start page shows, a page is opened.
+//! The Guide tab is a small browser: one input that opens an address or searches, a star for bookmarks and a start
 //! page; its page is a system web view (`platform::guide_view`) placed over the tab's area, so drawing the
 //! stream does not change. Notes are drawn here from Markdown and never run as a page.
 
@@ -64,15 +64,17 @@ pub(crate) struct GuidePanel {
     select_input: bool,
     /// The start page is shown instead of the page
     home: bool,
-    /// The bookmarks list above the page, in edit mode, a bookmark being renamed
+    /// The bookmarks list above the page, and a bookmark being renamed
     show_bookmarks: bool,
-    edit_bookmarks: bool,
     rename: Option<(usize, String)>,
     /// The game chooser is shown though a game is chosen; the typed name ("Other game…") is shown
     choosing: bool,
     other_game: bool,
     focus_game: bool,
     new_game: String,
+    /// The game being renamed and the name typed for it; the field takes the keyboard next frame
+    renaming: Option<(String, String)>,
+    focus_rename: bool,
     other_name: String,
     place: String,
     notebook: notebook::Notebook,
@@ -102,12 +104,13 @@ impl Default for GuidePanel {
             select_input: false,
             home: false,
             show_bookmarks: false,
-            edit_bookmarks: false,
             rename: None,
             choosing: false,
             other_game: false,
             focus_game: false,
             new_game: String::new(),
+            renaming: None,
+            focus_rename: false,
             other_name: String::new(),
             place: String::new(),
             notebook: Default::default(),
@@ -136,18 +139,9 @@ fn ago(secs: u64) -> String {
     }
 }
 
-fn menu_config() -> egui::containers::menu::MenuConfig {
-    egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-}
-
-/// A frameless icon button that opens a menu.
+/// A ⋯ menu that stays open while something in it is typed.
 fn icon_menu(ui: &mut egui::Ui, glyph: &str, tooltip: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let button = egui::Button::new(egui::RichText::new(glyph).size(theme::size::ICON))
-        .frame_when_inactive(false)
-        .min_size(egui::vec2(theme::size::CONTROL, theme::size::CONTROL))
-        .corner_radius(egui::CornerRadius::same(theme::size::RADIUS));
-    let (r, _) = egui::containers::menu::MenuButton::from_button(button).config(menu_config()).ui(ui, body);
-    r.on_hover_text(tooltip);
+    theme::icon_menu(ui, glyph, tooltip, egui::PopupCloseBehavior::CloseOnClickOutside, body);
 }
 
 /// The guide's own window (detached): its title, by which the platform finds it to move the page in.
@@ -311,41 +305,42 @@ fn attached(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) -> bool {
     let width = panel_width(wanted, min, window * share, room);
     let (mut expanded, mut detach) = (p.expanded, false);
     let mut compact = p.compact;
-    let unread = g.unread;
-    let tab = std::cell::Cell::new(p.tab);
     let previous = ui.style().clone();
     panel_style(ui, p.dark);
+    // the title and the body both change the panel, one after the other
+    let state = std::cell::RefCell::new((p, g));
     let (closed, rect) = theme::left_panel_fixed(
         ui,
         "guide",
         width,
         |ui| {
-            let mut chosen = tab.get();
-            tabs(ui, &mut chosen, unread);
-            tab.set(chosen);
+            let (p, g) = &mut *state.borrow_mut();
+            let buttons = if notes { 4.0 } else { 3.0 };
+            guide_title(ui, p, g, buttons * (theme::size::CONTROL + theme::size::GAP));
         },
         |ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            if theme::icon_button(ui, "↗", "Detach")
+            ui.spacing_mut().item_spacing.x = theme::size::GAP_SMALL;
+            if theme::icon_button(ui, icon::DETACH, "Detach")
                 .on_hover_text("Move the guide into a window of its own, e.g. on another screen")
                 .clicked()
             {
                 detach = true;
             }
             let tip = if expanded { "Back to the width you set" } else { "Widen the guide; the video shrinks" };
-            if theme::icon_toggle(ui, "↔", tip, expanded).clicked() {
+            if theme::icon_toggle(ui, icon::WIDEN, tip, expanded).clicked() {
                 expanded = !expanded;
             }
-            if notes && theme::icon_toggle(ui, "«", "Compact notes", compact && !expanded).clicked() {
+            if notes && theme::icon_toggle(ui, icon::COMPACT, "Compact notes", compact && !expanded).clicked() {
                 compact = expanded || !compact;
                 expanded = false;
             }
         },
         |ui| {
-            p.tab = tab.get();
+            let (p, g) = &mut *state.borrow_mut();
             guide_body(ui, p, g);
         },
     );
+    let (p, _) = state.into_inner();
     ui.set_style(previous);
     p.compact = compact;
     p.expanded = expanded;
@@ -402,9 +397,9 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
-            tabs(ui, &mut p.tab, g.unread);
+            guide_title(ui, p, g, 110.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::toggle_button(ui, "↙", "Attach", false)
+                if theme::toggle_button(ui, icon::ATTACH, "Attach", false)
                     .on_hover_text("Put the guide back beside the video")
                     .clicked()
                 {
@@ -412,7 +407,7 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(theme::size::GAP);
         guide_body(ui, p, g);
     });
     if !p.detached {
@@ -462,22 +457,23 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     }
 }
 
-/// The panel's body, in the main window or the guide's own: the game, the tabs and the tab's area.
+/// The panel's title: the game, with ← to all games, or "Guide" over the list of games.
+fn guide_title(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, reserve: f32) {
+    let Some(game) = g.context.game_name().filter(|_| !p.choosing).map(str::to_string) else {
+        theme::level_title(ui, None, "Guide", reserve);
+        return;
+    };
+    if p.renaming.as_ref().is_some_and(|(old, _)| *old == game) {
+        let room = egui::vec2(ui.available_width() - reserve, theme::size::CONTROL);
+        ui.allocate_ui(room, |ui| rename_row(ui, p, g, theme::size::CONTROL));
+    } else if theme::level_title(ui, Some("All games"), &game, reserve) {
+        p.choosing = true;
+        p.error = None;
+    }
+}
+
+/// The panel's body, in the main window or the guide's own: the games, or the game's tabs and the tab's area.
 fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
-    // ---- the game: asked for up front while there is none
-    if g.context.game.is_none() || p.choosing {
-        game_chooser(ui, p, g);
-        ui.add_space(8.0);
-    } else {
-        game_line(ui, p, g);
-        ui.add_space(4.0);
-    }
-
-    if p.tab == Tab::Notes {
-        g.unread = false;
-    }
-    ui.add_space(6.0);
-
     // a page asked for opens once the view is there (made by the main window), or in the browser
     if (p.view.is_some() || !g.has_view)
         && let Some(open) = g.open.take()
@@ -494,6 +490,21 @@ fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
             }
         }
     }
+
+    // ---- the game first: nothing else shows until it is chosen, except a page an AI client opened
+    let no_game = g.context.game.is_none();
+    if no_game || p.choosing {
+        game_chooser(ui, p, g);
+        if p.choosing || p.tab == Tab::Notes || g.page.is_none() {
+            return;
+        }
+    } else {
+        game_line(ui, p, g);
+    }
+    if p.tab == Tab::Notes {
+        g.unread = false;
+    }
+    ui.add_space(theme::size::GAP);
 
     // ---- the tab's area
     let area = ui.available_rect_before_wrap();
@@ -527,7 +538,7 @@ fn game_chooser(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         && let Some(sug) = g.suggestion.clone()
     {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("Playing {}?", sug.value)).size(15.0).strong());
+            ui.label(egui::RichText::new(format!("Playing {}?", sug.value)).size(theme::size::TITLE).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::ghost(ui, true, "No").clicked() {
                     g.dismiss_suggestion();
@@ -538,91 +549,161 @@ fn game_chooser(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(theme::size::GAP);
     }
-    ui.horizontal(|ui| {
-        theme::section_label(ui, "Which game?");
-        if p.choosing && g.context.game.is_some() {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::ghost(ui, true, "Cancel").clicked() {
-                    p.choosing = false;
-                    p.other_game = false;
-                }
-            });
-        }
-    });
+    theme::section_label(ui, "Which game?");
     let now = now_secs();
     let recent: Vec<(String, u64)> =
         g.profiles.recent().into_iter().take(RECENT_GAMES).map(|p| (p.name.clone(), p.last_played())).collect();
     let mut picked = None;
-    for (name, last) in &recent {
-        let current = g.context.game_name() == Some(name.as_str());
-        let when = if *last > 0 { ago(now.saturating_sub(*last)) } else { String::new() };
-        let b = egui::Button::new(egui::RichText::new(name).size(15.0))
-            .right_text(theme::caption(ui, when))
-            .selected(current)
-            .min_size(egui::vec2(ui.available_width(), 40.0))
-            .corner_radius(egui::CornerRadius::same(theme::size::RADIUS));
-        if ui.add(b).clicked() {
-            picked = Some(name.clone());
+    theme::list_card(ui, |ui| {
+        for (name, last) in &recent {
+            if p.renaming.as_ref().is_some_and(|(old, _)| old == name) {
+                rename_row(ui, p, g, theme::size::ROW);
+            } else {
+                let current = g.context.game_name() == Some(name.as_str());
+                let when = if *last > 0 { ago(now.saturating_sub(*last)) } else { String::new() };
+                let row = theme::list_row(ui, current, icon::GAMEPAD, name, &when, |ui| {
+                    icon_menu(ui, icon::MORE, "Rename or delete", |ui| {
+                        ui.set_min_width(180.0);
+                        game_actions(ui, p, g, name);
+                    });
+                });
+                if row.clicked() {
+                    picked = Some(name.clone());
+                }
+            }
+            theme::row_line(ui);
         }
+        if recent.is_empty() || p.other_game {
+            match name_row(ui, &mut p.new_game, &mut p.focus_game, !recent.is_empty(), theme::size::ROW) {
+                Edited::Saved => picked = Some(p.new_game.trim().to_string()),
+                Edited::Left => {
+                    p.other_game = false;
+                    p.new_game.clear();
+                }
+                Edited::Open => {}
+            }
+        } else if theme::choice_row(ui, false, icon::PLUS, "Other game…", "").clicked() {
+            p.other_game = true;
+            p.focus_game = true;
+        }
+    });
+    if recent.is_empty() {
+        ui.label(theme::caption(ui, "Type the game's name. Its guide pages, bookmarks and notes are kept together."));
     }
-    if recent.is_empty() || p.other_game {
-        ui.horizontal(|ui| {
-            let r = ui.add(
-                theme::field(&mut p.new_game, theme::size::CONTROL)
-                    .hint_text("Game name")
-                    .desired_width(ui.available_width() - 60.0),
-            );
-            if std::mem::take(&mut p.focus_game) {
-                r.request_focus();
-            }
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let name = p.new_game.trim().to_string();
-            if (theme::primary(ui, !name.is_empty(), "Set").clicked() || enter) && !name.is_empty() {
-                picked = Some(name);
-            }
-        });
-    } else if theme::ghost(ui, true, "Other game…").clicked() {
-        p.other_game = true;
-        p.focus_game = true;
+    if let Some(e) = &p.error {
+        ui.label(theme::caption(ui, e));
     }
     if let Some(name) = picked {
         g.set_game(&name, Source::Player, 1.0);
         p.new_game.clear();
+        p.input.clear();
+        p.renaming = None;
+        p.error = None;
         p.choosing = false;
         p.other_game = false;
     }
 }
 
-/// The chosen game: its name, the place as a chip when it is known, and a ⋯ menu for the rare actions.
+/// What happened to a name being typed.
+#[derive(PartialEq)]
+enum Edited {
+    Open,
+    Saved,
+    Left,
+}
+
+/// A name typed in place, in a row `height` tall: Enter or the check saves it, Escape or × (when it
+/// can be left) leaves it as it was. Every name in the panel is edited this way.
+fn name_row(ui: &mut egui::Ui, name: &mut String, focus: &mut bool, can_leave: bool, height: f32) -> Edited {
+    ui.horizontal(|ui| {
+        ui.set_min_height(height);
+        ui.spacing_mut().item_spacing.x = theme::size::GAP_SMALL;
+        let buttons = if can_leave { 2.0 } else { 1.0 } * (theme::size::CONTROL + theme::size::GAP_SMALL);
+        let r = ui.add(
+            theme::field(name, theme::size::CONTROL).hint_text("Name").desired_width(ui.available_width() - buttons),
+        );
+        if std::mem::take(focus) {
+            r.request_focus();
+        }
+        let key = |k| r.lost_focus() && ui.input(|i| i.key_pressed(k));
+        let (enter, escape) = (key(egui::Key::Enter), key(egui::Key::Escape));
+        let ready = !name.trim().is_empty();
+        let save = ui.add_enabled_ui(ready, |ui| theme::icon_button(ui, icon::CHECK, "Save the name").clicked()).inner;
+        let leave = can_leave && (theme::icon_button(ui, icon::CLOSE, "Cancel").clicked() || escape);
+        if leave {
+            Edited::Left
+        } else if ready && (save || enter) {
+            Edited::Saved
+        } else {
+            Edited::Open
+        }
+    })
+    .inner
+}
+
+/// The game being renamed, edited in place.
+fn rename_row(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, height: f32) {
+    let Some((old, mut name)) = p.renaming.take() else { return };
+    let done = match name_row(ui, &mut name, &mut p.focus_rename, true, height) {
+        Edited::Open => {
+            p.renaming = Some((old, name));
+            return;
+        }
+        Edited::Saved => g.rename_game(&old, &name),
+        Edited::Left => Ok(()),
+    };
+    p.error = done.err();
+    if p.error.is_some() {
+        p.focus_rename = true;
+        p.renaming = Some((old, name));
+    }
+}
+
+/// What can be done to a game, in its ⋯ menu: rename it, or delete it after a second step.
+fn game_actions(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, game: &str) {
+    if ui.button("Rename").clicked() {
+        p.renaming = Some((game.to_string(), game.to_string()));
+        p.focus_rename = true;
+        p.error = None;
+        ui.close();
+    }
+    ui.menu_button("Delete", |ui| {
+        ui.set_min_width(240.0);
+        ui.label(format!("Delete “{game}”?"));
+        ui.label(theme::caption(ui, "Its pages, bookmarks, notes and play time leave this computer."));
+        if theme::destructive(ui, true, "Delete").clicked() {
+            if g.context.game_name() == Some(game) {
+                p.notebook = Default::default();
+            }
+            g.forget_game(game);
+            ui.close();
+        }
+    });
+}
+
+/// Under the game's name: its Guide and Notes tabs, the place as a chip when it is known, and a ⋯ menu for
+/// the rare actions.
 fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     let Some(game) = g.context.game_name().map(str::to_string) else { return };
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(&game).size(16.0).strong());
+        tabs(ui, &mut p.tab, g.unread);
         if let Some(place) = g.context.place.clone() {
-            let t = theme::tokens(ui);
-            let chip = egui::Button::new(egui::RichText::new(&place.value).size(theme::size::CAPTION).color(t.text))
-                .fill(t.hover)
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::same(10))
-                .min_size(egui::vec2(0.0, 22.0));
-            let (r, _) = egui::containers::menu::MenuButton::from_button(chip)
-                .config(menu_config())
-                .ui(ui, |ui| place_editor(ui, p, g));
+            let r = theme::chip_menu(ui, &place.value, |ui| place_editor(ui, p, g));
             r.on_hover_text(format!("Seen {}", ago(place.age().as_secs())));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             icon_menu(ui, icon::MORE, "More", |ui| {
                 ui.set_min_width(220.0);
-                let dark = p.dark.unwrap_or(ui.visuals().dark_mode);
-                if ui.button(if dark { "Light panel" } else { "Dark panel" }).clicked() {
-                    p.dark = Some(!dark);
-                    ui.close();
-                }
-                if ui.button("Change game").clicked() {
-                    p.choosing = true;
-                    ui.close();
+                if p.tab == Tab::Guide
+                    && let Some(view) = p.view.as_mut().filter(|_| !p.home && g.page.is_some())
+                {
+                    if ui.button("Reload page").clicked() {
+                        view.navigate(Nav::Reload);
+                        ui.close();
+                    }
+                    ui.separator();
                 }
                 ui.menu_button("Set the place", |ui| place_editor(ui, p, g));
                 ui.menu_button("Another name for this game", |ui| {
@@ -643,16 +724,13 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                     }
                 });
                 ui.separator();
-                ui.menu_button("Forget this game", |ui| {
-                    ui.set_min_width(240.0);
-                    ui.label(format!("Forget {game}?"));
-                    ui.label(theme::caption(ui, "Its pages, bookmarks, notes and play time leave this computer."));
-                    if theme::destructive(ui, true, "Forget").clicked() {
-                        g.forget_game();
-                        p.notebook = Default::default();
-                        ui.close();
-                    }
-                });
+                let dark = p.dark.unwrap_or(ui.visuals().dark_mode);
+                if ui.button(if dark { "Light panel" } else { "Dark panel" }).clicked() {
+                    p.dark = Some(!dark);
+                    ui.close();
+                }
+                ui.separator();
+                game_actions(ui, p, g, &game);
             });
         });
     });
@@ -681,7 +759,7 @@ fn place_editor(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     });
 }
 
-/// The Guide tab: history, the one input, the star and the bookmarks list, then the page or the start page.
+/// The Guide tab: the start page under the one input, or a page under the browser's buttons and the input.
 fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Guide, open: &mut Option<(String, f32)>) {
     let page = g.page.as_ref().map(|(u, _)| u.clone());
     let start = p.view.is_none() || p.home || page.is_none();
@@ -690,33 +768,30 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
     let mut submit = None;
     let mut input_focused = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::size::GAP_SMALL;
         let tools = theme::size::CONTROL + ui.spacing().item_spacing.x;
-        if let Some(view) = &mut p.view {
-            if theme::icon_button(ui, "←", "Back").clicked() {
-                if !(p.home && page.is_some()) {
-                    view.navigate(Nav::Back);
-                }
+        if start {
+            if p.view.is_some()
+                && page.is_some()
+                && theme::icon_button(ui, icon::ARROW_RIGHT, "The page you were reading").clicked()
+            {
                 p.home = false;
             }
-            if theme::icon_button(ui, "→", "Forward").clicked() {
+        } else if let Some(view) = &mut p.view {
+            if theme::icon_button(ui, icon::ARROW_LEFT, "Back").clicked() {
+                view.navigate(Nav::Back);
+            }
+            if theme::icon_button(ui, icon::ARROW_RIGHT, "Forward").clicked() {
                 view.navigate(Nav::Forward);
-                p.home = false;
             }
-            if theme::icon_button(ui, icon::RELOAD, "Reload").clicked() && !start {
-                view.navigate(Nav::Reload);
-            }
-            if theme::icon_toggle(ui, icon::HOME, "Start page", start).clicked() {
-                if start && page.is_some() {
-                    p.home = false;
-                } else {
-                    p.home = true;
-                    p.focus_input = true;
-                    p.input.clear();
-                    p.input_for = None;
-                }
+            if theme::icon_button(ui, icon::HOME, "This game's start page").clicked() {
+                p.home = true;
+                p.focus_input = true;
+                p.input.clear();
+                p.input_for = None;
             }
         }
-        let right = if p.view.is_some() { 2.0 * tools } else { 0.0 };
+        let right = if start { 0.0 } else { 2.0 * tools };
         // like a browser: the site only, the whole address (selected) once it takes the keyboard
         let focused = p.input_id.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
         if let Some(id) = p.input_id.filter(|_| focused && std::mem::take(&mut p.select_input)) {
@@ -752,14 +827,14 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             submit = Some(p.input.trim().to_string());
         }
-        if p.view.is_some() {
-            let can = !start && g.context.game.is_some();
+        if !start {
+            let can = g.context.game.is_some();
             let tip = match (g.context.game.is_some(), kept) {
                 (false, _) => "Choose the game to keep pages for it",
                 (true, true) => "Remove from this game's bookmarks",
                 (true, false) => "Keep this page in this game's bookmarks",
             };
-            let r = ui.add_enabled_ui(can, |ui| theme::icon_toggle(ui, if kept { "★" } else { "☆" }, tip, kept)).inner;
+            let r = ui.add_enabled_ui(can, |ui| theme::icon_toggle(ui, icon::STAR, tip, kept)).inner;
             if r.clicked() {
                 let done = match (&page, kept) {
                     (Some(url), true) => g.edit_bookmarks(|b| b.remove(url)).map(|_| ()),
@@ -769,9 +844,7 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
                     p.error = Some(e);
                 }
             }
-            let shown = p.show_bookmarks && !start;
-            let r = ui.add_enabled_ui(!start, |ui| theme::icon_toggle(ui, icon::LIST, "This game's bookmarks", shown));
-            if r.inner.clicked() {
+            if theme::icon_toggle(ui, icon::LIST, "This game's bookmarks", p.show_bookmarks).clicked() {
                 p.show_bookmarks = !p.show_bookmarks;
             }
         }
@@ -801,130 +874,134 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
     if let Some(e) = &p.error {
         ui.label(theme::caption(ui, e));
     }
-    ui.add_space(4.0);
+    ui.add_space(theme::size::GAP_SMALL);
 
     if start {
         if p.view.is_none() {
             ui.label(theme::caption(ui, "Pages open in your browser: this computer has no web view for the panel."));
-            ui.add_space(4.0);
+            ui.add_space(theme::size::GAP_SMALL);
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| start_page(ui, p, g, open));
+        theme::panel_scroll(ui, "start_page", None, |ui| start_page(ui, p, g, open));
         return;
     }
     if p.show_bookmarks && g.profile().is_some() {
-        egui::ScrollArea::vertical().max_height(area.height() * 0.4).auto_shrink([false, true]).show(ui, |ui| {
-            bookmarks_list(ui, g, &mut p.edit_bookmarks, &mut p.rename, open);
+        theme::panel_scroll(ui, "bookmarks", Some(area.height() * 0.4), |ui| {
+            bookmarks_list(ui, p, g, open);
         });
-        ui.add_space(4.0);
+        ui.add_space(theme::size::GAP_SMALL);
     }
     let top = ui.cursor().min.y;
     p.page_rect = Some(egui::Rect::from_min_max(egui::pos2(area.min.x, top), area.max));
 }
 
-/// The start page: this game's bookmarks and the pages read recently.
+/// The start page: the pages read recently and this game's bookmarks, or for a game with neither, one button
+/// that searches for its guides.
 fn start_page(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &mut Option<(String, f32)>) {
-    if g.profile().is_none() {
-        ui.label(theme::caption(ui, "Choose the game above: its bookmarks and the pages you read show here."));
-        return;
-    }
-    bookmarks_list(ui, g, &mut p.edit_bookmarks, &mut p.rename, open);
-    ui.add_space(12.0);
-    theme::section_label(ui, "Recently read");
     let Some(profile) = g.profile() else { return };
-    if profile.memory.pages.is_empty() {
-        ui.label(theme::caption(ui, "Pages you read for this game show here."));
+    let (no_pages, no_bookmarks) = (profile.memory.pages.is_empty(), profile.bookmarks.items.is_empty());
+    if no_pages && no_bookmarks {
+        ui.label(theme::caption(ui, "No pages for this game yet. Those you read and bookmark show here."));
+        ui.add_space(theme::size::GAP);
+        if theme::primary(ui, true, "Search for guides").clicked() {
+            p.error = g.search("guide").err();
+            ui.ctx().request_repaint();
+        }
         return;
     }
+    if !no_pages {
+        recent_pages(ui, g, open);
+        ui.add_space(theme::size::GAP);
+    }
+    bookmarks_list(ui, p, g, open);
+}
+
+/// The pages read recently, newest first: a click opens one where it was left.
+fn recent_pages(ui: &mut egui::Ui, g: &mut Guide, open: &mut Option<(String, f32)>) {
+    let Some(profile) = g.profile() else { return };
+    theme::section_label(ui, "Recently read");
     let now = now_secs();
     let mut forget = None;
-    for page in &profile.memory.pages {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(ui.available_width() - theme::size::CONTROL - 4.0);
-                let title = if page.title.is_empty() { &page.url } else { &page.title };
-                if ui.link(title).on_hover_text(&page.url).clicked() {
-                    *open = Some((page.url.clone(), page.scroll));
-                }
-                ui.label(theme::caption(
-                    ui,
-                    format!("{}% read · {}", (page.scroll * 100.0).round(), ago(now.saturating_sub(page.when))),
-                ));
-            });
-            if theme::icon_button(ui, icon::CLOSE, "Forget this page").clicked() {
-                forget = Some(page.url.clone());
+    theme::list_card(ui, |ui| {
+        for (i, page) in profile.memory.pages.iter().enumerate() {
+            if i > 0 {
+                theme::row_line(ui);
             }
-        });
-        ui.add_space(4.0);
-    }
+            let title = if page.title.is_empty() { &page.url } else { &page.title };
+            let read = format!("{}% · {}", (page.scroll * 100.0).round(), ago(now.saturating_sub(page.when)));
+            let row = theme::list_row(ui, false, icon::PAGE, title, &read, |ui| {
+                if theme::icon_button(ui, icon::CLOSE, "Remove from this list").clicked() {
+                    forget = Some(page.url.clone());
+                }
+            });
+            if row.on_hover_text(format!("{title}\n{}", page.url)).clicked() {
+                *open = Some((page.url.clone(), page.scroll));
+            }
+        }
+    });
     if let Some(url) = forget {
         g.forget_page(&url);
     }
 }
 
-/// The current game's bookmarks: open one with a click, and in edit mode rename, move, remove or sort them.
-fn bookmarks_list(
-    ui: &mut egui::Ui,
-    g: &mut Guide,
-    editing: &mut bool,
-    rename: &mut Option<(usize, String)>,
-    open: &mut Option<(String, f32)>,
-) {
+/// The current game's bookmarks: a click opens one; its ⋯ menu renames, moves or removes it.
+fn bookmarks_list(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &mut Option<(String, f32)>) {
     let Some(items) = g.profile().map(|p| p.bookmarks.items.clone()) else { return };
-    ui.horizontal(|ui| {
-        theme::section_label(ui, "Bookmarks");
-        if items.is_empty() {
-            return;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if theme::ghost(ui, true, if *editing { "Done" } else { "Edit" }).clicked() {
-                *editing = !*editing;
-                *rename = None;
-            }
-            if *editing && theme::ghost(ui, items.len() > 1, "Sort by name").clicked() {
-                let _ = g.edit_bookmarks(|b| b.sort_by_name());
-            }
-        });
-    });
+    theme::section_label(ui, "Bookmarks");
     if items.is_empty() {
-        ui.label(theme::caption(ui, "☆ beside the address keeps the page shown here."));
+        ui.label(theme::caption(ui, format!("{} beside the address keeps the page shown here.", icon::STAR)));
         return;
     }
-    for (i, b) in items.iter().enumerate() {
-        ui.horizontal(|ui| {
-            if !*editing {
-                if ui.link(&b.title).on_hover_text(&b.url).clicked() {
-                    *open = Some((b.url.clone(), 0.0));
-                }
-                return;
+    theme::list_card(ui, |ui| {
+        for (i, b) in items.iter().enumerate() {
+            if i > 0 {
+                theme::row_line(ui);
             }
-            match rename {
-                Some((at, name)) if *at == i => {
-                    let r = ui.add(theme::field(name, theme::size::CONTROL).desired_width(ui.available_width() - 40.0));
-                    if r.lost_focus() || theme::icon_button(ui, "✓", "Rename").clicked() {
-                        let name = name.clone();
-                        let _ = g.edit_bookmarks(|bm| bm.rename(i, &name));
-                        *rename = None;
+            if let Some((at, name)) = p.rename.as_mut().filter(|(at, _)| *at == i) {
+                match name_row(ui, name, &mut p.focus_rename, true, theme::size::ROW) {
+                    Edited::Open => continue,
+                    Edited::Saved => {
+                        let _ = g.edit_bookmarks(|bm| bm.rename(*at, name));
                     }
+                    Edited::Left => {}
                 }
-                _ => {
-                    if ui.link(&b.title).on_hover_text("Rename").clicked() {
-                        *rename = Some((i, b.title.clone()));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::icon_button(ui, icon::TRASH, "Remove").clicked() {
-                            let _ = g.edit_bookmarks(|bm| bm.remove(&b.url));
-                        }
-                        if theme::icon_button(ui, "↓", "Move down").clicked() {
-                            let _ = g.edit_bookmarks(|bm| bm.shift(i, 1));
-                        }
-                        if theme::icon_button(ui, "↑", "Move up").clicked() {
-                            let _ = g.edit_bookmarks(|bm| bm.shift(i, -1));
-                        }
-                    });
-                }
+                p.rename = None;
+                continue;
             }
-        });
-    }
+            let row = theme::list_row(ui, false, icon::STAR, &b.title, "", |ui| {
+                icon_menu(ui, icon::MORE, "Rename, move or remove", |ui| {
+                    ui.set_min_width(180.0);
+                    let mut change = None;
+                    if ui.button("Rename").clicked() {
+                        p.rename = Some((i, b.title.clone()));
+                        p.focus_rename = true;
+                        ui.close();
+                    }
+                    if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
+                        change = Some(-1);
+                    }
+                    if ui.add_enabled(i + 1 < items.len(), egui::Button::new("Move down")).clicked() {
+                        change = Some(1);
+                    }
+                    if let Some(by) = change {
+                        let _ = g.edit_bookmarks(|bm| bm.shift(i, by));
+                        ui.close();
+                    }
+                    if ui.add_enabled(items.len() > 1, egui::Button::new("Sort all by name")).clicked() {
+                        let _ = g.edit_bookmarks(|bm| bm.sort_by_name());
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Remove").clicked() {
+                        let _ = g.edit_bookmarks(|bm| bm.remove(&b.url));
+                        ui.close();
+                    }
+                });
+            });
+            if row.on_hover_text(format!("{}\n{}", b.title, b.url)).clicked() {
+                *open = Some((b.url.clone(), 0.0));
+            }
+        }
+    });
 }
 
 fn tabs(ui: &mut egui::Ui, tab: &mut Tab, unread: bool) {
@@ -940,6 +1017,100 @@ fn panel_style(ui: &mut egui::Ui, dark: Option<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every row of the start page keeps its button inside the panel (each once pushed the next further out).
+    #[test]
+    fn the_start_page_stays_inside_the_panel() {
+        use crate::guide::Profiles;
+        use egui_kittest::{Harness, kittest::Queryable};
+        let root = std::env::temp_dir().join(format!("psconnector-start-page-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut g = Guide::new(Profiles::at(root.clone()), false);
+        g.set_game("Game", Source::Player, 1.0);
+        for i in 0..5 {
+            g.page_loaded(&format!("https://example.com/{i}"), &format!("{i} {}", "a long title ".repeat(8)));
+        }
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(940.0, 740.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui_state(
+                |ui, (p, g): &mut (GuidePanel, Guide)| {
+                    attached(ui, p, g);
+                },
+                (GuidePanel { width: 420.0, ..Default::default() }, g),
+            );
+        h.run_steps(4);
+        // the panel's own close button first, then one per page: on one line, just inside the card's edge
+        let edges: Vec<f32> = h.get_all_by_label(icon::CLOSE).map(|n| n.rect().max.x).collect();
+        assert_eq!(edges.len(), 6);
+        assert!(edges[1..].iter().all(|x| (x - edges[1]).abs() < 1.0 && *x <= edges[0]), "{edges:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One step at a time: only the games, then the chosen game's start page, with nothing loaded unasked.
+    #[test]
+    fn the_game_comes_first_and_nothing_loads_unasked() {
+        use crate::guide::Profiles;
+        use egui_kittest::{Harness, kittest::Queryable};
+        let root = std::env::temp_dir().join(format!("psconnector-guide-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut profiles = Profiles::at(root.clone());
+        profiles.named("Game A");
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(940.0, 740.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui_state(
+                |ui, (p, g): &mut (GuidePanel, Guide)| {
+                    attached(ui, p, g);
+                },
+                (GuidePanel { width: 420.0, ..Default::default() }, Guide::new(profiles, true)),
+            );
+        h.run_steps(4);
+        assert!(h.query_by_label("WHICH GAME?").is_some());
+        assert!(h.query_by_role(egui::accesskit::Role::TextInput).is_none(), "no search before the game");
+
+        h.get_by_label_contains("Game A").click();
+        h.run_steps(4);
+        assert_eq!(h.state().1.context.game_name(), Some("Game A"));
+        assert!(h.state().1.open.is_none(), "choosing a game loads nothing");
+        assert!(h.query_by_label("WHICH GAME?").is_none());
+        assert!(h.query_by_label("Search for guides").is_some());
+
+        // the game is above its tabs, and ← goes up to the games, which have none
+        let (game, tab) = (h.get_by_label("Game A").rect(), h.get_by_label("Notes").rect());
+        assert!(game.max.y < tab.min.y, "the game {game:?} is above its tabs {tab:?}");
+        h.get_by_label(icon::ARROW_LEFT).click();
+        h.run_steps(4);
+        assert!(h.query_by_label("WHICH GAME?").is_some());
+        assert!(h.query_by_label("Search for guides").is_none(), "only the games while choosing");
+        assert!(h.query_by_label("Notes").is_none(), "the tabs belong to a game");
+        h.get_by_label_contains("Game A").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Search for guides").is_some());
+
+        // renamed in place, from the list
+        h.get_by_label(icon::ARROW_LEFT).click();
+        h.run_steps(4);
+        h.get_by_label(icon::MORE).click();
+        h.run_steps(4);
+        h.get_by_label("Rename").click();
+        h.run_steps(4);
+        h.get_by_role(egui::accesskit::Role::TextInput).type_text(" 2");
+        h.run_steps(4);
+        h.get_by_label(icon::CHECK).click();
+        h.run_steps(4);
+        assert_eq!(h.state().1.context.game_name(), Some("Game A 2"));
+        assert!(h.query_by_label_contains("Game A 2").is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_panel_width_keeps_pages_and_the_video() {

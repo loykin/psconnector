@@ -90,6 +90,8 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `label` / `caption` / `body` / `title` / `heading` | 11 / 12 / 13 / 15 / 20 | type scale |
 | `panel_pad` | 16 | padding inside side panels and cards |
 | `gap` | 8 | space between items |
+| `gap_small` | 4 | space between the icon buttons of one group, and between a line and its caption |
+| `row` | 40 | height of a large one-click choice in a list |
 | `icon` | 16 | icon glyphs in buttons |
 | `scroll_bar` / `scroll_gap` | 6 / 4 | scroll bar width and its gap to the content |
 
@@ -107,10 +109,20 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `secondary` | other actions in a form |
 | `ghost` | low-emphasis actions; no frame until hovered (Cancel, Discard) |
 | `destructive` | actions that delete or end something (danger fill) |
-| `icon_button` | square icon-only button in the bar; the tooltip names it |
+| `icon_button` | square (`control` × `control`) icon-only button; the tooltip names it |
+| `icon_toggle` | the same, on `accent_soft` while what it stands for is on (star, pin, Settings) |
+| `icon_menu` | the same, opening a menu (⋯, macro options) |
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
+| `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
+| `level_title` | where the user is, with ← to the level above (the game, a note) |
+| `list_card` | the rows of a list on one card, a `row_line` between them (the guide's games) |
+| `list_row` | a `choice_row` with one icon button at its end: its only action, or ⋯ when there are more |
+| `choice_row` | a row of a `list_card` that a click chooses: icon, name, a caption at its right end. No border of its own: an outlined box is a `field` |
+| `chip_menu` | a known fact as a pill; a click opens a menu to change it (the guide's place) |
 | `field` | single-line text input, as tall as the buttons beside it, text centred vertically |
+| `text_area` | text input of several lines (the note editor) |
+| `progress` | how much of a list is done: a thin bar and "2 / 5" |
 | `badge` | small state label (On / Rest); `Tone::Success` adds a dot |
 | `status_dot` | 7px state dot |
 | `banner` | a problem the user can act on (danger_soft box, warning icon, title, text) |
@@ -118,6 +130,8 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `vsep` | thin vertical divider between groups in the bar |
 | `card` | bordered group with a title (start screen) |
 | `side_panel` | right-hand panel: fixed title row with a close button, content that scrolls in its own gutter |
+| `left_panel_fixed` | left-hand panel (the guide): controls in the title row, a body that lays out its own areas |
+| `panel_scroll` | a scrolling area inside `left_panel_fixed`, its bar in the panel's gutter |
 
 ## Patterns
 
@@ -125,7 +139,7 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 
 Every state of the macro widget below is drawn in the gallery (Macro widget section).
 
-- Order: **Picture** · divider · **macro widget** · (right) caption with controller and stream · quality · sound · **⋯**.
+- Order: **Guide** · divider · caption with controller, its battery and stream · divider · **macro widget** · (right) sound · **Settings** · **⋯**.
 - Everything is `control` (28) tall on the `surface` fill.
 - The macro widget is one control whose contents follow its state:
   - **idle**: combo joined to a Run end button (`accent`), options popover, summary caption, Record;

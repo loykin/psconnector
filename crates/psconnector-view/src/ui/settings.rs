@@ -226,17 +226,14 @@ fn controller(ui: &mut egui::Ui, pad: &Pad) {
     }
 }
 
-/// The guide panel: where searches go, and whether a game that becomes known opens its page.
+/// The guide panel: where searches go, and whether choosing a game opens its last page.
 fn guide(ui: &mut egui::Ui) {
-    theme::section_label(ui, "When the game is known");
+    theme::section_label(ui, "When you choose a game");
     let mut open = crate::guide::open_on_game();
-    if ui.checkbox(&mut open, "Open its last guide page").changed() {
+    if ui.checkbox(&mut open, "Open its last page at once").changed() {
         crate::guide::set_open_on_game(open);
     }
-    ui.label(theme::caption(
-        ui,
-        "A game with no page yet opens a search for it. Nothing else is loaded until you search or click.",
-    ));
+    ui.label(theme::caption(ui, "Off: its start page shows first. Nothing else is loaded until you search or click."));
     ui.add_space(12.0);
     theme::section_label(ui, "Search site");
     let id = ui.scope_id().with("guide_search_site");

@@ -159,6 +159,11 @@ pub fn field(text: &mut String, height: f32) -> egui::TextEdit<'_> {
         .margin(Margin::symmetric(8, 0))
 }
 
+/// A text field of several lines that fills the width and at least `height`.
+pub fn text_area(text: &mut String, height: f32) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(text).desired_width(f32::INFINITY).min_size(egui::vec2(0.0, height))
+}
+
 // ---- buttons ----
 
 fn sized(b: egui::Button<'_>, height: f32) -> egui::Button<'_> {
@@ -187,26 +192,137 @@ pub fn destructive(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.add_enabled(enabled, sized(b, size::FORM))
 }
 
-/// A square icon-only button for the bar; the tooltip names it.
-pub fn icon_button(ui: &mut Ui, glyph: &str, tooltip: &str) -> Response {
-    let b = egui::Button::new(RichText::new(glyph).size(size::ICON))
-        .frame_when_inactive(false)
+/// Draws with no padding around a button's text, so an icon button is as wide as it is tall and rows of them
+/// can be laid out from `size::CONTROL`.
+fn unpadded<R>(ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let padding = std::mem::take(&mut ui.spacing_mut().button_padding);
+    let r = draw(ui);
+    ui.spacing_mut().button_padding = padding;
+    r
+}
+
+fn icon_only(t: &Tokens, glyph: &str, on: bool) -> egui::Button<'static> {
+    let b = egui::Button::new(RichText::new(glyph).size(size::ICON).color(if on { t.accent_text } else { t.text }))
+        .frame_when_inactive(on)
         .min_size(egui::vec2(size::CONTROL, size::CONTROL))
         .corner_radius(CornerRadius::same(size::RADIUS));
-    ui.add(b).on_hover_text(tooltip)
+    if on { b.fill(t.accent_soft).stroke(Stroke::NONE) } else { b }
+}
+
+/// A square icon-only button; the tooltip names it.
+pub fn icon_button(ui: &mut Ui, glyph: &str, tooltip: &str) -> Response {
+    icon_toggle(ui, glyph, tooltip, false)
 }
 
 /// An icon-only button highlighted while what it opens is open (like `toggle_button`).
 pub fn icon_toggle(ui: &mut Ui, glyph: &str, tooltip: &str, on: bool) -> Response {
+    let b = icon_only(tokens(ui), glyph, on);
+    unpadded(ui, |ui| ui.add(b)).on_hover_text(tooltip)
+}
+
+/// An icon-only button that opens a menu. `close` says which clicks close it.
+pub fn icon_menu(
+    ui: &mut Ui,
+    glyph: &str,
+    tooltip: &str,
+    close: egui::PopupCloseBehavior,
+    body: impl FnOnce(&mut Ui),
+) -> Response {
+    let b = icon_only(tokens(ui), glyph, false);
+    unpadded(ui, |ui| menu(ui, b, close, body)).on_hover_text(tooltip)
+}
+
+fn menu(
+    ui: &mut Ui,
+    button: egui::Button<'_>,
+    close: egui::PopupCloseBehavior,
+    body: impl FnOnce(&mut Ui),
+) -> Response {
+    let config = egui::containers::menu::MenuConfig::new().close_behavior(close);
+    egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, body).0
+}
+
+/// A known fact as a small pill (the guide's place); a click opens a menu to change it, which a click outside
+/// closes.
+pub fn chip_menu(ui: &mut Ui, text: &str, body: impl FnOnce(&mut Ui)) -> Response {
     let t = tokens(ui);
-    let mut b = egui::Button::new(RichText::new(glyph).size(size::ICON).color(if on { t.accent_text } else { t.text }))
-        .frame_when_inactive(on)
-        .min_size(egui::vec2(size::CONTROL, size::CONTROL))
+    let b = egui::Button::new(RichText::new(text).size(size::CAPTION).color(t.text))
+        .fill(t.hover)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(size::PANEL_RADIUS));
+    menu(ui, b, egui::PopupCloseBehavior::CloseOnClickOutside, body)
+}
+
+/// The rows of a list on one card: the card holds them together, so a row needs no border of its own (an
+/// outlined box is a text field). Put [`row_line`] between rows.
+pub fn list_card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = tokens(ui);
+    egui::Frame::new()
+        .fill(t.raised)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(size::PANEL_RADIUS))
+        .inner_margin(Margin::same(size::GAP_SMALL as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            body(ui)
+        })
+        .inner
+}
+
+/// The line between two rows of a [`list_card`].
+pub fn row_line(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, tokens(ui).border));
+}
+
+/// A row of a [`list_card`] that a click chooses: what it is (`glyph`), its name and a caption at the right
+/// end. It fills when hovered.
+pub fn choice_row(ui: &mut Ui, selected: bool, glyph: &str, text: &str, right: &str) -> Response {
+    let t = tokens(ui);
+    let color = if selected { t.accent_text } else { t.text };
+    let mut b = egui::Button::new(RichText::new(format!("{glyph}  {text}")).size(size::TITLE).color(color))
+        .right_text(caption(ui, right))
+        .truncate()
+        .frame_when_inactive(selected)
+        .min_size(egui::vec2(ui.available_width(), size::ROW))
         .corner_radius(CornerRadius::same(size::RADIUS));
-    if on {
+    if selected {
         b = b.fill(t.accent_soft).stroke(Stroke::NONE);
     }
-    ui.add(b).on_hover_text(tooltip)
+    ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A [`choice_row`] with one icon button at its end: the row's only action, or a ⋯ menu when there are more.
+pub fn list_row(
+    ui: &mut Ui,
+    selected: bool,
+    glyph: &str,
+    text: &str,
+    right: &str,
+    action: impl FnOnce(&mut Ui),
+) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
+        let width = ui.available_width() - size::CONTROL - size::GAP_SMALL;
+        let row = ui.allocate_ui(egui::vec2(width, size::ROW), |ui| choice_row(ui, selected, glyph, text, right)).inner;
+        action(ui);
+        row
+    })
+    .inner
+}
+
+/// The title of where the user is, with a ← before it (named by its tooltip) when there is a level above.
+/// `reserve` is the width kept for what follows on the row. True when ← is clicked.
+pub fn level_title(ui: &mut Ui, back: Option<&str>, title: &str, reserve: f32) -> bool {
+    let room = egui::vec2((ui.available_width() - reserve).max(size::CONTROL), size::CONTROL);
+    ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
+        let clicked = back.is_some_and(|tip| icon_button(ui, icon::ARROW_LEFT, tip).clicked());
+        ui.add(egui::Label::new(RichText::new(title).size(size::TITLE).strong()).truncate());
+        clicked
+    })
+    .inner
 }
 
 /// Icon and label, highlighted while what it opens is open.
@@ -307,6 +423,20 @@ pub fn status_dot(ui: &mut Ui, color: Color32) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
+/// How much of a list is done: a thin bar and "2 / 5".
+pub fn progress(ui: &mut Ui, done: usize, total: usize) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(caption(ui, format!("{done} / {total}")));
+            ui.add(
+                egui::ProgressBar::new(done as f32 / total.max(1) as f32)
+                    .desired_width(ui.available_width())
+                    .desired_height(5.0),
+            );
+        });
+    });
+}
+
 /// A thin vertical divider between groups in a bar.
 pub fn vsep(ui: &mut Ui) {
     let t = tokens(ui);
@@ -400,6 +530,32 @@ fn side_panel_with(
         }
     });
     (closed, shown.response.rect)
+}
+
+/// A scrolling area inside [`left_panel_fixed`]: its bar is in the panel's gutter, so it covers no button and
+/// the content ends where the rest of the panel's does. At most `max_height` tall, else all there is.
+pub fn panel_scroll(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    max_height: Option<f32>,
+    body: impl FnOnce(&mut Ui),
+) {
+    let gutter = size::SCROLL_BAR + size::SCROLL_GAP;
+    let space = ui.available_rect_before_wrap();
+    let wide = egui::Rect::from_min_max(space.min, space.max + egui::vec2(gutter, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(wide));
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(max_height.unwrap_or(f32::INFINITY))
+        .auto_shrink([false, max_height.is_some()])
+        .show(&mut child, |ui| {
+            egui::Frame::new().inner_margin(Margin { right: gutter as i8, ..Margin::ZERO }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                body(ui);
+            });
+        });
+    let used = egui::Rect::from_min_max(space.min, egui::pos2(space.max.x, child.min_rect().max.y));
+    ui.advance_cursor_after_rect(used);
 }
 
 /// A bordered panel with a title, used for the groups of the start screen.

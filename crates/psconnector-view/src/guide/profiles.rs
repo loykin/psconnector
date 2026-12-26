@@ -214,6 +214,26 @@ impl Profiles {
         Ok(())
     }
 
+    /// Changes the name of the game called `name`; its pages, bookmarks and notes stay with it. Refused when
+    /// another game has the new name.
+    pub(crate) fn rename(&mut self, name: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new.is_empty() {
+            return Err("the name is empty".into());
+        }
+        let id = self.find(name).ok_or_else(|| format!("no game called {name}"))?.id.clone();
+        if let Some(g) = self.find(new).filter(|g| g.id != id) {
+            return Err(format!("\"{new}\" is already {}", g.name));
+        }
+        let p = self.games.iter_mut().find(|g| g.id == id).expect("just found");
+        p.name = new.to_string();
+        p.other_names.retain(|n| !n.eq_ignore_ascii_case(new));
+        let p = p.clone();
+        self.save(&p);
+        self.games.sort_by_key(|g| g.name.to_lowercase());
+        Ok(())
+    }
+
     pub(crate) fn find(&self, name: &str) -> Option<&Profile> {
         self.games.iter().find(|g| g.is_called(name))
     }
@@ -333,6 +353,25 @@ mod tests {
         again.forget("Astro Bot");
         assert!(!path.exists());
         assert_eq!(Profiles::at(dir.clone()).games.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_game_keeps_what_it_has() {
+        let dir = temp_dir("rename");
+        let mut ps = Profiles::at(dir.clone());
+        ps.named("Astro Bto").bookmarks.add("https://guide.test/map", "Map");
+        ps.named("Elden Ring");
+        let docs = ps.docs(ps.find("Astro Bto").unwrap()).dir().to_path_buf();
+        assert!(ps.rename("Astro Bto", "elden ring").is_err(), "another game's name");
+        assert!(ps.rename("Astro Bto", " ").is_err());
+        ps.rename("Astro Bto", " Astro Bot ").unwrap();
+        let again = Profiles::at(dir.clone());
+        assert!(again.find("Astro Bto").is_none());
+        let p = again.find("Astro Bot").unwrap();
+        assert_eq!(p.bookmarks.items.len(), 1);
+        assert_eq!(again.docs(p).dir(), docs, "the notes stay where they are");
+        assert_eq!(again.games.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

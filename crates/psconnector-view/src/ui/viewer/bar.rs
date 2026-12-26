@@ -142,10 +142,7 @@ impl Viewer {
     /// Actions on the session (no settings: those are in Settings).
     fn more_menu(&self, ui: &mut egui::Ui, r: &mut Runner) {
         let t = theme::tokens(ui);
-        let button = egui::Button::new(egui::RichText::new(icon::MORE).size(16.0))
-            .frame_when_inactive(false)
-            .min_size(egui::vec2(theme::size::CONTROL, theme::size::CONTROL));
-        let (resp, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        theme::icon_menu(ui, icon::MORE, "More", egui::PopupCloseBehavior::CloseOnClick, |ui| {
             ui.set_min_width(200.0);
             if ui
                 .button(format!("{}  Full screen", icon::FULLSCREEN))
@@ -172,7 +169,6 @@ impl Viewer {
                 self.shared.leave.store(true, Ordering::SeqCst);
             }
         });
-        resp.on_hover_text("More");
     }
 }
 
@@ -300,15 +296,13 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
             r.start();
         }
     });
-    let button = egui::Button::new(egui::RichText::new(icon::SLIDERS).size(16.0))
-        .frame_when_inactive(false)
-        .min_size(egui::vec2(theme::size::CONTROL, theme::size::CONTROL));
-    let options = egui::containers::menu::MenuButton::from_button(button).config(
-        egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-    );
     let recording = r.macros.as_ref().ok().and_then(|l| l.get(r.selected)).is_some_and(|m| m.recording.is_some());
-    let (resp, _) =
-        options.ui(ui, |ui| {
+    theme::icon_menu(
+        ui,
+        icon::SLIDERS,
+        "Repeat, time limit, what to do afterwards, start time",
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
             ui.set_min_width(280.0);
             theme::section_label(ui, "Macro options");
             egui::Grid::new("macro_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
@@ -360,8 +354,8 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 ui.separator();
                 ui.label(theme::caption(ui, last));
             }
-        });
-    resp.on_hover_text("Repeat, time limit, what to do afterwards, start time");
+        },
+    );
     // the settings that change what ▶ does stay visible without opening the menu
     let mut summary = Vec::new();
     if recording {

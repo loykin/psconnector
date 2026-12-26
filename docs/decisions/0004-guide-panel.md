@@ -94,7 +94,7 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
 │                                   │  ├───────────────────────────────────┤  (only when known)
 │ Which game?                       │  │  Guide │ Notes ●                  │  ● = an AI wrote
 │ ┌───────────────────────────────┐ │  ├───────────────────────────────────┤
-│ │ Like a Dragon 8     2 h ago   │ │  │ ← → ⟳ ⌂ [search or address ] ☆ ☰ │  one input, star, list
+│ │ Like a Dragon 8     2 h ago   │ │  │ ← → ⌂ [search or address   ] ☆ ☰ │  one input, star, list
 │ ├───────────────────────────────┤ │  │                                   │
 │ │ Elden Ring          3 d ago   │ │  │  the page (system web view)       │
 │ └───────────────────────────────┘ │  │                                   │
@@ -104,30 +104,34 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
 └───────────────────────────────────┘  └───────────────────────────────────┘
 ```
 
-- **Choosing the game:** while no game is chosen (or the player picks "Change game" in the ⋯ menu), the
-  panel shows the games played most recently as large buttons, newest first, one click each; typing a
+- **One step at a time:** choose the game, see its start page, open a page. Until a game is chosen the
+  panel shows only the games, with no search input or page under them (except a page an AI client opened).
+- **Choosing the game:** while no game is chosen (or after a click on ← before the game's name), the
+  panel shows the games played most recently on one card, newest first, one click each, with Rename and
+  Delete in each game's ⋯ menu; typing a
   name is behind "Other game…" (shown at once when there is no game yet). An AI's suggestion is a
   question above them, "Playing <name>?" with Yes and No: Yes makes it the player's choice, No dismisses
   it for this session.
 - **The game line:** the game's name, the place as a small chip only when a place is known (hovering
-  shows how long ago it was seen; a click changes or clears it), and a ⋯ menu: change game, set the
-  place, another name for the game, forget the game. Nothing is shown for an unknown place.
+  shows how long ago it was seen; a click changes or clears it), and a ⋯ menu: reload the page, set the
+  place, another name for the game, rename or delete the game. Nothing is shown for an unknown place.
 - **Two tabs, Guide and Notes.**
-- **Guide tab is a small browser per game:** back, forward, reload, home, one input, a star and a list
-  button, like a phone's browser. The input opens what looks like a web address (http or https; a bare
+- **Guide tab is a small browser per game:** back, forward, home, one input, a star and a list button
+  (reload is in the ⋯ menu, to leave the input room), like a phone's browser. The input opens what looks like a web address (http or https; a bare
   host such as `example.com/x` gets `https://`; other schemes are refused) and searches anything else,
   with the game's name added, on the search site chosen in the settings (no search API, no key). Like a
   browser's, the input shows only the page's site (`ko.wikipedia.org`) until it is clicked, then the whole
   address, selected; on the start page it is empty, with a hint. The
-  star is hollow (☆) for a page not kept and full (★) for one kept: a click keeps the page shown as a
+  star is lit for a page that is kept: a click keeps the page shown as a
   bookmark of this game or removes it. The list button shows the game's bookmarks above the page, where
-  they can also be renamed, moved, removed and sorted by name; they are above the page so that nothing
+  they can also be renamed, moved, removed and sorted by name (each one's ⋯ menu); they are above the page so that nothing
   egui draws lies under the native view. While an egui popup is open, the page is hidden so the popup is
   not drawn behind it.
 - **The start page** replaces an empty page: before anything is opened, and after a click on home, the
-  tab shows (drawn by egui, the web view hidden) this game's bookmarks, the pages read recently (how far
-  down, how long ago; each can be forgotten), and the input, focused for a search. Clicking one opens it
-  where it was left.
+  tab shows (drawn by egui, the web view hidden) the input, the pages read recently (how far down, how long
+  ago; each can be forgotten) and this game's bookmarks. Clicking one opens it where it was left. The
+  browser's buttons show only with a page; the start page has one, back to the page, when there is one. A
+  game with no pages or bookmarks shows a "Search for guides" button instead.
 - **The page** is the system web view placed over the tab's area (moved with `set_bounds` when the area
   changes), hidden when the panel is closed, the start page shows, or the window is in full screen. A
   system without a web view opens addresses in the default browser. The view keeps its site data
@@ -141,10 +145,11 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
   folder to add files with any editor; a file changed outside is read again. Documents never run
   anything: only http and https addresses become links, and they open in the Guide tab. The notes kept in
   the profile by the first version are moved into files once.
-- **When the game becomes known** (picked, preset, a suggestion accepted), the panel opens on that game's
-  last page at the place it was left; a game with nothing saved opens the search for its name. A setting
-  turns the opening off; full screen leaves the panel closed. A page asked for (by the port or a game
-  becoming known) opens the guide panel whatever the right side shows.
+- **When the game becomes known** (picked, preset, a suggestion accepted), its start page shows and nothing
+  is loaded. A setting, off by default, opens its last page at the place it was left instead; a search never
+  opens by itself. (Changed 2026-12-26: it opened the last page or a search at once, which hid the start
+  page and left the player unsure whether to choose a game or search.) A page asked for (by the port, or by
+  that setting) opens the guide panel whatever the right side shows, except in full screen.
 - **Words stay English** for now, like the rest of the app.
 - **Prototype, not decided:** "Detach" moves the guide into a window of its own (an egui viewport; the
   platform module finds its native window by title and moves the web view into it with wry's
@@ -181,7 +186,7 @@ model with the player's key) is a later decision of its own: it changes who pays
 ### Rules
 
 - **Nothing leaves the Mac until the player asks.** A search or a page load happens on a click; the one
-  load the panel makes by itself is a named game's last page. The screen is read on request, or every few
+  load the panel can make by itself is a chosen game's last page, when the setting is on. The screen is read on request, or every few
   seconds only inside a game's learned regions, and the text stays in the window. A frame goes to an AI
   only through the port, which only local clients reach (127.0.0.1), and only when that client asks for it
   or the player sends it.
@@ -236,4 +241,4 @@ model with the player's key) is a later decision of its own: it changes who pays
   Elsewhere the game comes from the player, the presets and an AI.
 - Per game, this Mac keeps the game's name, regions, prints, pages read, bookmarks and play history in
   `games/<id>.json`, and its documents in `games/<id>/notes/`, in the settings folder; the search words are
-  not kept. The player can forget a page, a bookmark, a document or a whole game.
+  not kept. The player can remove a page or a bookmark, and delete a document or a whole game.

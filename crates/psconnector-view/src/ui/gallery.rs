@@ -19,6 +19,7 @@ pub(crate) struct Gallery {
     after: After,
     picture_open: bool,
     slider: f32,
+    note: String,
 }
 
 impl Gallery {
@@ -41,6 +42,7 @@ impl Gallery {
             after: After::Nothing,
             picture_open: true,
             slider: 0.0,
+            note: "- [x] Upgrade the sword\n- [ ] Buy potions".into(),
         }
     }
 
@@ -69,6 +71,56 @@ impl Gallery {
                 ui.label(theme::caption(ui, "design/tokens.json · ui/theme.rs"));
             });
         });
+        theme::left_panel_fixed(
+            ui,
+            "gallery_left_panel",
+            280.0,
+            |ui| {
+                theme::level_title(ui, Some("All games"), "Example game", 108.0);
+            },
+            |ui| {
+                ui.spacing_mut().item_spacing.x = theme::size::GAP_SMALL;
+                theme::icon_button(ui, icon::DETACH, "Detach");
+                theme::icon_toggle(ui, icon::WIDEN, "Widen", true);
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    theme::chip_menu(ui, "Old harbour", |ui| {
+                        ui.label("A menu");
+                    });
+                });
+                theme::section_label(ui, "Choices");
+                theme::list_card(ui, |ui| {
+                    theme::list_row(ui, false, icon::GAMEPAD, "Another game", "2 h ago", |ui| {
+                        theme::icon_button(ui, icon::MORE, "Rename or delete");
+                    });
+                    theme::row_line(ui);
+                    theme::list_row(ui, true, icon::PAGE, "Example page", "40%", |ui| {
+                        theme::icon_button(ui, icon::CLOSE, "Remove");
+                    });
+                    theme::row_line(ui);
+                    theme::choice_row(ui, false, icon::PLUS, "Other…", "");
+                });
+                theme::section_label(ui, "Sections");
+                let width = ui.available_width();
+                theme::nav_item(ui, true, "Stream", width);
+                theme::nav_item(ui, false, "Display", width);
+                theme::section_label(ui, "Note");
+                theme::progress(ui, 1, 2);
+                ui.add(theme::text_area(&mut self.note, 80.0));
+                theme::section_label(ui, "Scrolls in the gutter");
+                theme::panel_scroll(ui, "gallery_scroll", Some(120.0), |ui| {
+                    for i in 1..=6 {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Row {i}"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                theme::icon_button(ui, icon::CLOSE, "Remove");
+                            });
+                        });
+                    }
+                });
+            },
+        );
         if self.picture_open {
             let closed = theme::side_panel(
                 ui,
@@ -131,6 +183,11 @@ impl Gallery {
                         theme::icon_button(ui, icon::SPEAKER, "Mute");
                         theme::icon_button(ui, icon::MORE, "More");
                         theme::icon_button(ui, icon::SLIDERS, "Options");
+                        theme::icon_toggle(ui, icon::STAR, "Keep", false);
+                        theme::icon_toggle(ui, icon::STAR, "Keep", true);
+                        theme::icon_menu(ui, icon::MORE, "Menu", egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                            ui.label("A menu");
+                        });
                         theme::vsep(ui);
                         theme::toggle_button(ui, icon::PICTURE, "Picture", false);
                         if theme::toggle_button(ui, icon::PICTURE, "Picture", self.picture_open).clicked() {
@@ -283,7 +340,7 @@ mod tests {
 
     fn harness(dark: bool) -> Harness<'static, Gallery> {
         Harness::builder()
-            .with_size(egui::vec2(1100.0, 1480.0))
+            .with_size(egui::vec2(1380.0, 1480.0))
             .with_accessibility_check(false)
             .with_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light })
             .with_context_setup(|ctx| {

@@ -37,15 +37,34 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** write the panel for a player in the middle of a game: few words, one obvious action, nothing
   about storage or about where a fact came from (that is for `guide_context`). A choice the player makes
   often (the game, a recent page, a bookmark) is one click; typing is the fallback ("Other game…").
+- **Do** take one step at a time: choose the game, then its start page, then a page. Show only what the
+  current step needs: no search input before the game, no browser buttons on the start page.
+- **Do** check a change by going through the whole panel in the order it is used, not one screen at a time:
+
+  | Step | Shows | Goes on by | Goes back by |
+  |---|---|---|---|
+  | Choose the game | the games on a card, Other game… | a click on a game | (the top) |
+  | The game's start page | the input, Recently read, Bookmarks | a click on a page, a search | ← to all games |
+  | A page | the browser's buttons and the page | links, the input | ⌂ to the start page |
+  | Notes | the search, New note, the notes on a card | a click on a note | ← to all games |
+  | A note | the note, Edit | Edit | ← to all notes |
+
+- **Do** put what contains above what it contains: the game, then its Guide and Notes tabs, then the tab's
+  content. Nothing of a game shows over the list of games. Each level starts with `level_title`: ← goes up
+  one level, then the name of where the player is. (On a page, ← and → are the browser's; ⌂ goes up.)
+- **Do** make the same thing look and work the same in every step. A list is `list_row`s on a `list_card`; a
+  click opens a row. A row with one action has its icon at the end, one with more has ⋯. A name is edited in
+  place (`name_row`: Enter or the check saves, Escape or × leaves). "Remove" takes an entry off a list at
+  once; "Delete" loses the player's data (a game, a note) and has a second step. ⋯ always opens a menu.
 - **Do** show a fact only when it is known: the place is a small chip beside the game, and no row at all
-  while it is unknown. Rare actions (change game, set the place, another name, forget, rename and delete) go in a ⋯ menu.
+  while it is unknown. Rare actions (reload the page, set the place, another name, rename and delete) go in a ⋯ menu.
 - **Do** let the player size the guide by dragging its edge, and keep the width; never let it break a
   page's phone layout (375 CSS pixels) or hide the video (`guide_panel::panel_width`). "Expand"
   widens it for reading (about 60% of the window) without changing the width kept.
 - **Do** make the Guide tab behave like a phone's browser: one input that opens an address or searches
-  (with the game's name added), a ☆/★ star that keeps or drops the page shown, a list button for the
-  bookmarks, and a start page (bookmarks, recently read pages, the input) instead of an empty page.
-- **Do** keep the tabs in the panel header. Compact notes use 320 points including padding. Switching
+  (with the game's name added), a star (lit for a page kept) that keeps or drops the page shown, a list button for the
+  bookmarks, and a start page (the input, recently read pages, bookmarks) instead of an empty page.
+- **Do** keep the game's name in the panel header, its tabs under it. Compact notes use 320 points including padding. Switching
   back to the browser restores its minimum width. The panel follows the app theme until the player
   chooses a light or dark panel in the game menu for this session.
 - **Do** put New note beside search and focus the body immediately. Keep Write and Preview together.
@@ -57,8 +76,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
   the panel is narrow; a site that still overflows is the site's own layout.
 - **Don't** let the page take the game's input: the keyboard goes to the page or the panel's input only while it
   has focus, and a click on the video gives it back. Pads are read by our drivers, never as key events.
-- **Don't** load anything the player did not ask for, except a named game's last page (or a search for it),
-  which a setting turns off. A page asked for opens the guide panel (not in full screen, where the guide
+- **Don't** load anything the player did not ask for, except a chosen game's last page
+  when the player turned that setting on. Never start a search unasked. A page asked for opens the guide panel (not in full screen, where the guide
   panel is not drawn).
 - **Do** draw documents with egui using the same Markdown parser for task numbering and rendering.
   Only HTTP and HTTPS links open, in the Guide tab. Keep image loaders off. Documents are the
@@ -88,10 +107,14 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 - **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `section_label`, `caption`,
   `toggle_button` and `icon_toggle` for what opens a panel (lit while it is open),
-  `icon_button`, the colour tokens). Its tokens come from `design/tokens.json`; the web pages use the same
+  `icon_button`, `icon_menu`, `list_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
+  tokens). Its tokens come from `design/tokens.json`; the web pages use the same
   file (checked by the `web_tokens_are_generated_from_the_same_file` test).
 - **Don't** draw a one-off widget or colour; add the variant to `theme.rs`.
-- **Do** use the icons in `theme::icon` (Phosphor) and name each icon button with a tooltip.
+- **Don't** put a border around a row to click: an outlined box reads as a text field. Put
+  `choice_row`s on one `list_card`: rows on the bare panel look adrift.
+- **Do** use the icons in `theme::icon` (Phosphor), never a text character such as ← or ★ (another weight and
+  height), and name each icon button with a tooltip.
 
 ## Words
 

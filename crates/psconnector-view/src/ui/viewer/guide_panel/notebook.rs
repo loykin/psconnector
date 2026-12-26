@@ -1,13 +1,13 @@
 //! The notebook owns the selection and an index of each game's Markdown files.
 //! The draft stays separate from the file until Save, including across game changes.
-use super::icon_menu;
+use super::{Edited, ago, icon_menu, name_row};
 use crate::guide::{
     Guide,
     docs::{Docs, Draft, NotebookState, tick},
     notes::{link_addresses, markdown, tasks, web_address},
 };
 use crate::ui::theme::{self, icon};
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -46,8 +46,9 @@ pub(super) struct Notebook {
     query: String,
     preview: bool,
     focus: bool,
-    /// The new name while the Rename menu is open
+    /// The new name while the note shown is renamed, and whether its field takes the keyboard next frame
     rename: Option<String>,
+    focus_rename: bool,
     error: Option<String>,
     editor_id: u64,
     confirm_discard: bool,
@@ -139,12 +140,17 @@ impl Notebook {
     }
 
     fn list(&mut self, ui: &mut Ui, docs: &Docs) {
-        ui.horizontal(|ui| {
-            ui.add(
-                theme::field(&mut self.query, theme::size::FORM)
-                    .hint_text("Search notes")
-                    .desired_width((ui.available_width() - 147.).max(72.)),
-            );
+        let row = egui::vec2(ui.available_width(), theme::size::FORM);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            icon_menu(ui, icon::MORE, "More", |ui| {
+                if ui.button("Open notes folder").clicked() {
+                    let result = std::fs::create_dir_all(docs.dir()).map_err(|e| e.to_string()).and_then(|_| {
+                        crate::platform::desktop::open_url(&docs.dir().to_string_lossy()).map_err(|e| e.to_string())
+                    });
+                    self.error = result.err();
+                    ui.close();
+                }
+            });
             let action =
                 if self.saved.draft.is_some() { "Resume".to_owned() } else { format!("{} New note", icon::PLUS) };
             if theme::primary(ui, true, &action).clicked() {
@@ -154,71 +160,57 @@ impl Notebook {
                     self.edit(Some(Draft::default()));
                 }
             }
-            if theme::icon_button(ui, icon::MORE, "Open notes folder").clicked() {
-                let result = std::fs::create_dir_all(docs.dir()).map_err(|e| e.to_string()).and_then(|_| {
-                    crate::platform::desktop::open_url(&docs.dir().to_string_lossy()).map_err(|e| e.to_string())
-                });
-                if let Err(e) = result {
-                    self.error = Some(e);
-                }
-            }
+            ui.add(
+                theme::field(&mut self.query, theme::size::FORM)
+                    .hint_text(format!("{}  Search notes", icon::SEARCH))
+                    .desired_width(ui.available_width()),
+            );
         });
         let q = self.query.trim().to_lowercase();
         let mut toggle = None;
-        egui::ScrollArea::vertical().id_salt("notes").show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        theme::panel_scroll(ui, "notes", None, |ui| {
             if let Some(d) = &self.saved.draft {
-                let title = if d.title.trim().is_empty() { d.first_line() } else { &d.title };
-                if ui.add(egui::Button::new(format!("Resume draft   {title}")).truncate()).clicked() {
+                let title = if d.title.trim().is_empty() { d.first_line() } else { &d.title }.to_owned();
+                theme::section_label(ui, "Draft");
+                if theme::list_card(ui, |ui| theme::choice_row(ui, false, icon::PENCIL, &title, "not saved")).clicked()
+                {
                     self.edit(None);
                 }
             }
             let mut any = false;
             for pinned in [true, false] {
-                let mut section = false;
-                for e in &self.files {
-                    if self.saved.pins.contains(&e.name) != pinned || !e.search.contains(&q) {
-                        continue;
-                    }
-                    if !section {
-                        ui.add_space(8.);
-                        theme::section_label(ui, if pinned { "Pinned" } else { "Recent" });
-                        section = true;
-                        any = true;
-                    }
-                    ui.push_id(&e.name, |ui| {
-                        ui.horizontal(|ui| {
-                            let w = (ui.available_width() - 40.).max(32.);
-                            let b = egui::Label::new(RichText::new(&e.name).strong().size(theme::size::TITLE))
-                                .truncate()
-                                .sense(egui::Sense::click());
-                            if ui
-                                .allocate_ui_with_layout(
-                                    egui::vec2(w, 30.),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.set_min_width(w);
-                                        ui.add(b)
-                                    },
-                                )
-                                .inner
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                self.page = Page::Read(e.name.clone());
-                            }
+                let shown: Vec<&Entry> = self
+                    .files
+                    .iter()
+                    .filter(|e| self.saved.pins.contains(&e.name) == pinned && e.search.contains(&q))
+                    .collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                any = true;
+                ui.add_space(theme::size::GAP);
+                theme::section_label(ui, if pinned { "Pinned" } else { "Recent" });
+                theme::list_card(ui, |ui| {
+                    for (i, e) in shown.into_iter().enumerate() {
+                        if i > 0 {
+                            theme::row_line(ui);
+                        }
+                        // a checklist shows how much is done, another note when it changed
+                        let right = match (e.progress, e.modified.and_then(|t| t.elapsed().ok())) {
+                            ((done, total), _) if total > 0 => format!("{done} / {total}"),
+                            (_, Some(age)) => ago(age.as_secs()),
+                            _ => String::new(),
+                        };
+                        let row = theme::list_row(ui, false, icon::NOTE, &e.name, &right, |ui| {
                             if pin(ui, pinned) {
                                 toggle = Some(e.name.clone());
                             }
                         });
-                        if e.progress.1 > 0 {
-                            progress(ui, e.progress)
-                        } else if let Some(line) = e.text.lines().find(|l| !l.is_empty() && !l.starts_with('#')) {
-                            ui.add(egui::Label::new(theme::caption(ui, line)).truncate());
+                        if row.clicked() {
+                            self.page = Page::Read(e.name.clone());
                         }
-                        ui.separator();
-                    });
-                }
+                    }
+                });
             }
             if !any {
                 ui.label(theme::caption(
@@ -248,33 +240,23 @@ impl Notebook {
             self.page = Page::List;
             return;
         };
+        let mut renamed = Edited::Open;
         ui.horizontal(|ui| {
-            if theme::ghost(ui, true, "← Notes").clicked() {
+            if let Some(to) = &mut self.rename {
+                renamed = name_row(ui, to, &mut self.focus_rename, true, theme::size::CONTROL);
+                return;
+            }
+            if theme::level_title(ui, Some("All notes"), &name, 160.0) {
                 self.page = Page::List;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut renaming = None;
-                icon_menu(ui, icon::MORE, "Manage note", |ui| {
-                    ui.menu_button("Rename", |ui| {
-                        let mut to = self.rename.take().unwrap_or_else(|| name.clone());
-                        ui.add(theme::field(&mut to, theme::size::FORM).desired_width(190.));
-                        if theme::primary(ui, !to.trim().is_empty(), "Rename").clicked() {
-                            match docs.rename(&name, &to) {
-                                Ok(to) => {
-                                    if self.saved.pins.remove(&name) {
-                                        self.saved.pins.insert(to.clone());
-                                        self.persist(docs);
-                                    }
-                                    self.page = Page::Read(to);
-                                    self.polled = None;
-                                }
-                                Err(e) => self.error = Some(e),
-                            }
-                            ui.close();
-                        } else {
-                            renaming = Some(to);
-                        }
-                    });
+                icon_menu(ui, icon::MORE, "Rename or delete", |ui| {
+                    ui.set_min_width(180.0);
+                    if ui.button("Rename").clicked() {
+                        self.rename = Some(name.clone());
+                        self.focus_rename = true;
+                        ui.close();
+                    }
                     ui.menu_button("Delete", |ui| {
                         ui.label(format!("Delete “{name}”?"));
                         if theme::destructive(ui, true, "Delete").clicked() {
@@ -292,7 +274,6 @@ impl Notebook {
                         }
                     });
                 });
-                self.rename = renaming;
                 if theme::ghost(ui, true, &format!("{} Edit", icon::PENCIL)).clicked() {
                     if self.saved.draft.is_some() {
                         self.error = Some("Resume or discard your draft in Notes first.".into());
@@ -314,9 +295,32 @@ impl Notebook {
             self.rename = None;
             return;
         }
+        if let Some(to) = &mut self.rename {
+            if renamed == Edited::Saved {
+                match docs.rename(&name, to) {
+                    Ok(to) => {
+                        if self.saved.pins.remove(&name) {
+                            self.saved.pins.insert(to.clone());
+                            self.persist(docs);
+                        }
+                        self.rename = None;
+                        self.error = None;
+                        self.page = Page::Read(to);
+                        self.polled = None;
+                        return;
+                    }
+                    Err(e) => {
+                        self.error = Some(e);
+                        self.focus_rename = true;
+                    }
+                }
+            } else if renamed == Edited::Left {
+                self.rename = None;
+                self.error = None;
+            }
+        }
         let entry = &self.files[index];
-        egui::ScrollArea::vertical().id_salt(("read", &name)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        theme::panel_scroll(ui, ("read", &name), None, |ui| {
             let first = entry.text.lines().next().unwrap_or_default();
             let heading = first.trim_start_matches('#');
             let body = if (1..=6).contains(&(first.len() - heading.len()))
@@ -327,9 +331,7 @@ impl Notebook {
             } else {
                 &entry.text
             };
-            ui.label(RichText::new(&name).size(theme::size::HEADING).strong());
             progress(ui, entry.progress);
-            ui.separator();
             if let Some(updated) = self.markdown.render(ui, body, true, open) {
                 let prefix = &entry.text[..entry.text.len() - body.len()];
                 if let Err(e) = docs.replace_unchanged(&name, &entry.text, &format!("{prefix}{updated}")) {
@@ -351,7 +353,8 @@ impl Notebook {
         let mut save = false;
         let existing = d.original.is_some();
         ui.horizontal(|ui| {
-            leave = theme::ghost(ui, true, "← Notes").on_hover_text("Keep the draft and return to the list").clicked();
+            let title = if existing { d.title.as_str() } else { "New note" };
+            leave = theme::level_title(ui, Some("All notes; the draft is kept"), title, 190.0);
             if self.confirm_discard {
                 discard = theme::destructive(ui, true, "Discard draft").clicked();
                 if theme::ghost(ui, true, "Keep").clicked() {
@@ -375,7 +378,6 @@ impl Notebook {
                     d.title = docs.free_name(&d.title);
                     changed = true;
                 }
-                ui.add(egui::Label::new(RichText::new(&d.title).strong()).truncate());
             });
         } else {
             let title = ui.add(
@@ -399,7 +401,7 @@ impl Notebook {
             }
         });
         if self.preview {
-            egui::ScrollArea::vertical().id_salt(("preview", self.editor_id)).show(ui, |ui| {
+            theme::panel_scroll(ui, ("preview", self.editor_id), None, |ui| {
                 self.markdown.render(ui, &d.body, false, open);
             });
         } else {
@@ -432,21 +434,13 @@ impl Notebook {
 }
 
 fn pin(ui: &mut Ui, pinned: bool) -> bool {
-    theme::icon_toggle(ui, if pinned { "★" } else { "☆" }, if pinned { "Unpin" } else { "Pin" }, pinned).clicked()
+    theme::icon_toggle(ui, icon::STAR, if pinned { "Unpin" } else { "Pin" }, pinned).clicked()
 }
 
 fn progress(ui: &mut Ui, (done, total): (usize, usize)) {
-    if total == 0 {
-        return;
+    if total > 0 {
+        theme::progress(ui, done, total);
     }
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::ProgressBar::new(done as f32 / total as f32)
-                .desired_width((ui.available_width() - 70.).max(40.))
-                .desired_height(5.),
-        );
-        ui.label(theme::caption(ui, format!("{done} / {total}")));
-    });
 }
 
 #[derive(Default)]
@@ -510,15 +504,15 @@ impl MarkdownView {
 }
 
 const TOOLS: [(&str, &str, &str, &str); 9] = [
-    ("H", "Heading", "## ", ""),
-    ("B", "Bold", "**", "**"),
-    ("I", "Italic", "*", "*"),
-    ("[ ]", "Task", "- [ ] ", ""),
-    ("1.", "List", "1. ", ""),
-    (">", "Quote", "> ", ""),
-    ("| |", "Table", "\n| Item | Count |\n| --- | --- |\n| ", " | 1 |\n"),
-    ("↗", "Link", "[", "](https://)"),
-    ("<>", "Code", "`", "`"),
+    (icon::TEXT_H, "Heading", "## ", ""),
+    (icon::TEXT_B, "Bold", "**", "**"),
+    (icon::TEXT_I, "Italic", "*", "*"),
+    (icon::TASKS, "Task", "- [ ] ", ""),
+    (icon::LIST_NUMBERS, "List", "1. ", ""),
+    (icon::QUOTES, "Quote", "> ", ""),
+    (icon::TABLE, "Table", "\n| Item | Count |\n| --- | --- |\n| ", " | 1 |\n"),
+    (icon::LINK, "Link", "[", "](https://)"),
+    (icon::CODE, "Code", "`", "`"),
 ];
 
 /// egui cursor offsets count characters, including for non-ASCII selections.
@@ -540,7 +534,6 @@ fn write(ui: &mut Ui, body: &mut String, serial: u64, focus: &mut bool) -> bool 
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
-        ui.spacing_mut().button_padding.x = 3.;
         for (i, (glyph, tip, _, _)) in TOOLS.iter().enumerate() {
             if theme::icon_button(ui, glyph, tip).clicked() {
                 let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
@@ -558,13 +551,7 @@ fn write(ui: &mut Ui, body: &mut String, serial: u64, focus: &mut bool) -> bool 
     });
     let height = ui.available_height().max(48.);
     egui::ScrollArea::vertical().id_salt(("write", serial)).show(ui, |ui| {
-        let r = ui.add(
-            egui::TextEdit::multiline(body)
-                .id(id)
-                .hint_text("Write a note…")
-                .desired_width(f32::INFINITY)
-                .min_size(egui::vec2(0., height - 8.)),
-        );
+        let r = ui.add(theme::text_area(body, height - theme::size::GAP).id(id).hint_text("Write a note…"));
         if std::mem::take(focus) {
             r.request_focus();
         }
@@ -637,7 +624,9 @@ mod tests {
         let root = root("ai-write");
         let mut h = panel(root.clone());
         let docs = h.state().1.docs().unwrap();
-        for (leave, shown) in [("Save", Page::Read("Mine".into())), ("← Notes", Page::List)] {
+        for (leave, shown) in
+            [("Save".to_owned(), Page::Read("Mine".into())), (icon::ARROW_LEFT.to_owned(), Page::List)]
+        {
             h.state_mut().0.notebook = Notebook::default();
             h.run_steps(3);
             h.get_by_label(&format!("{} New note", icon::PLUS)).click();
@@ -647,7 +636,7 @@ mod tests {
             docs.write("AI", "other").unwrap();
             h.state_mut().1.written_by_ai("AI");
             h.run_steps(2);
-            h.get_by_label(leave).click();
+            h.get_all_by_label(&leave).last().unwrap().click();
             h.run_steps(6);
             assert!(h.state().0.notebook.page == shown, "after {leave}");
         }
@@ -663,15 +652,13 @@ mod tests {
         docs.write("Old", "text").unwrap();
         h.state_mut().0.notebook = Notebook::default();
         h.run_steps(3);
-        h.get_by_label("Old").click();
+        h.get_by_label_contains("Old").click();
         h.run_steps(4);
         assert!(h.state().0.notebook.page == Page::Read("Old".into()));
         h.get_all_by_label(icon::MORE).last().unwrap().click();
         h.run_steps(4);
         h.get_by_label_contains("Rename").click();
         h.run_steps(4);
-        h.get_by_role(egui::accesskit::Role::TextInput).focus();
-        h.run_steps(2);
         for _ in 0..3 {
             h.key_press(egui::Key::End);
             h.key_press(egui::Key::Backspace);
@@ -679,7 +666,7 @@ mod tests {
         }
         h.event(egui::Event::Text("New".into()));
         h.run_steps(2);
-        h.get_all_by_label("Rename").last().unwrap().click();
+        h.get_by_label(icon::CHECK).click();
         h.run_steps(4);
         assert_eq!(docs.list(), ["New"]);
         std::fs::remove_dir_all(root).unwrap();
@@ -748,7 +735,7 @@ mod tests {
         assert_eq!(docs.notebook().unwrap().draft.unwrap().body, body);
         assert!(docs.list().is_empty());
         shot(&mut h, "write");
-        h.get_by_label("← Notes").click();
+        h.get_all_by_label(icon::ARROW_LEFT).last().unwrap().click();
         h.run_steps(4);
         h.state_mut().0.notebook = Notebook::default();
         h.run_steps(4);
@@ -769,10 +756,10 @@ mod tests {
         h.run_steps(4);
         assert_eq!(docs.read("진행 순서").unwrap(), body.replace("[ ]", "[x]"));
         assert_eq!(h.state().0.notebook.files[0].progress, (2, 2));
-        h.get_by_label("☆").click();
+        h.get_by_label(icon::STAR).click();
         h.run_steps(4);
         assert!(docs.notebook().unwrap().pins.contains("진행 순서"));
-        h.get_by_label("← Notes").click();
+        h.get_all_by_label(icon::ARROW_LEFT).last().unwrap().click();
         h.run_steps(4);
         assert!(h.state().0.notebook.page == Page::List);
         shot(&mut h, "list");
@@ -780,7 +767,7 @@ mod tests {
         h.state_mut().0.compact = false;
         h.state_mut().0.width = 420.;
         h.run_steps(4);
-        h.get_by_label("진행 순서").click();
+        h.get_by_label_contains("진행 순서").click();
         h.run_steps(4);
         shot(&mut h, "light");
         h.get_by_label(&format!("{} Edit", icon::PENCIL)).click();

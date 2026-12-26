@@ -24,12 +24,14 @@
   --ps-control: 28px;
   --ps-form: 32px;
   --ps-gap: 8px;
+  --ps-gap-small: 4px;
   --ps-heading: 20px;
   --ps-icon: 16px;
   --ps-label: 11px;
   --ps-panel-pad: 16px;
   --ps-panel-radius: 10px;
   --ps-radius: 6px;
+  --ps-row: 40px;
   --ps-scroll-bar: 6px;
   --ps-scroll-gap: 4px;
   --ps-title: 15px;
