@@ -183,6 +183,10 @@ impl Shared {
         if *self.quality.lock().unwrap() == q && *self.video_codec.lock().unwrap() == codec {
             return Ok(());
         }
+        // before the session in use is closed for it
+        if !codec.available() {
+            return Err(format!("{} cannot be decoded on this system", codec.name()));
+        }
         self.restart(q, codec)
     }
 

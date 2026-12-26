@@ -167,7 +167,7 @@ pub(crate) fn panel(
                         draw(ui);
                     }
                 }
-                Section::Stream => picked = stream_section(ui, stream, gpu),
+                Section::Stream => picked = stream_section(ui, stream, gpu, VideoCodec::H265.available()),
                 Section::Display => match gpu {
                     Some(g) => display(ui, g, stream.current),
                     None => {
@@ -332,8 +332,9 @@ fn show_folder(path: &std::path::Path) {
     }
 }
 
-/// Quick setup and the stream. Returns a new stream when one was picked.
-fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo>) -> Option<Stream> {
+/// Quick setup and the stream. Returns a new stream when one was picked. Without `h265` (a system that cannot
+/// decode it) HDR and H.265 cannot be picked.
+fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo>, h265: bool) -> Option<Stream> {
     let mut picked = None;
     let ai = gpu.is_some_and(|g| g.upscale().ai);
 
@@ -342,7 +343,11 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
     let current = Quick::of(stream.current, ai);
     ui.add_enabled_ui(stream.enabled, |ui| {
         let mut choice = current;
-        let options: Vec<_> = Quick::ALL.iter().map(|q| (Some(*q), q.label())).collect();
+        let options: Vec<_> = Quick::ALL
+            .iter()
+            .filter(|q| h265 || q.stream().codec == VideoCodec::H264)
+            .map(|q| (Some(*q), q.label()))
+            .collect();
         if theme::segmented(ui, &mut choice, &options)
             && let Some(q) = choice
         {
@@ -377,15 +382,19 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
             ui.end_row();
             ui.label("Dynamic range");
             let mut hdr = s.codec == VideoCodec::H265Hdr;
-            if theme::segmented(ui, &mut hdr, &[(false, "SDR"), (true, "HDR")]) {
-                s.codec = if hdr { VideoCodec::H265Hdr } else { VideoCodec::H265 };
-            }
+            ui.add_enabled_ui(h265, |ui| {
+                if theme::segmented(ui, &mut hdr, &[(false, "SDR"), (true, "HDR")]) {
+                    s.codec = if hdr { VideoCodec::H265Hdr } else { VideoCodec::H265 };
+                }
+            });
             ui.end_row();
             ui.label("Codec");
             if hdr {
                 ui.label(theme::muted(ui, "H.265 (HDR needs it)"));
             } else {
-                theme::segmented(ui, &mut s.codec, &[(VideoCodec::H264, "H.264"), (VideoCodec::H265, "H.265")]);
+                ui.add_enabled_ui(h265, |ui| {
+                    theme::segmented(ui, &mut s.codec, &[(VideoCodec::H264, "H.264"), (VideoCodec::H265, "H.265")]);
+                });
             }
             ui.end_row();
         });
@@ -394,6 +403,9 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
     let mut notes = vec![format!("{fps} frames per second.")];
     notes.push(
         match s.codec {
+            VideoCodec::H264 if !h265 => {
+                "H.265 and HDR are not available: PsConnector cannot decode H.265 on this system yet."
+            }
             VideoCodec::H264 => "H.264: decoded everywhere.",
             VideoCodec::H265 => "H.265: a cleaner picture at the same data rate.",
             VideoCodec::H265Hdr if crate::video::hdr::enabled() => {
@@ -502,6 +514,32 @@ mod tests {
         assert_eq!(hdr.upscales_with(fsr), !crate::video::hdr::enabled());
         assert_eq!(hdr.upscaler(fsr), if crate::video::hdr::enabled() { Mode::OFF } else { fsr });
         assert!(!Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 }.plan().decode.ai_upscale);
+    }
+
+    /// Where H.265 cannot be decoded, nothing offers a stream the connection would refuse.
+    #[test]
+    fn without_h265_only_h264_can_be_picked() {
+        for h265 in [true, false] {
+            let app = |ui: &mut egui::Ui, picked: &mut Option<Stream>| {
+                let current = Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 };
+                let state = StreamState { current, enabled: true, live: false };
+                if let Some(s) = stream_section(ui, &state, None, h265) {
+                    *picked = Some(s);
+                }
+            };
+            let mut h = Harness::builder().with_size(egui::vec2(WIDTH, 420.0)).build_ui_state(app, None);
+            h.run_steps(2);
+            // one in Quick setup, one under Dynamic range
+            assert_eq!(h.get_all_by_label("HDR").count(), if h265 { 2 } else { 1 });
+            for label in ["HDR", "H.265"] {
+                h.get_all_by_label(label).last().unwrap().click();
+                h.run_steps(2);
+                assert_eq!(h.state_mut().take().is_some(), h265, "{label}");
+            }
+            h.get_by_label("Light network").click();
+            h.run_steps(2);
+            assert_eq!(h.state_mut().take(), Some(Quick::LightNetwork.stream()));
+        }
     }
 
     /// Every folder shows where it is, on the start screen too.

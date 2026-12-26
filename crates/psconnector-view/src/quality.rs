@@ -64,11 +64,14 @@ pub fn save(q: Quality) {
     psconnector_protocol::settings::set("quality", q.name().into());
 }
 
-/// The codec to connect with: the last one chosen, else H.265 HDR when the window shows HDR, else H.264.
+/// The codec to connect with: the last one chosen, else H.265 HDR when the window shows HDR; H.264 where this
+/// system cannot decode that.
 pub fn saved_codec() -> VideoCodec {
     psconnector_protocol::settings::get("codec")
         .and_then(|v| VideoCodec::parse(v.as_str()?))
-        .unwrap_or(if crate::video::hdr::enabled() { VideoCodec::H265Hdr } else { VideoCodec::H264 })
+        .or(crate::video::hdr::enabled().then_some(VideoCodec::H265Hdr))
+        .filter(|c| c.available())
+        .unwrap_or(VideoCodec::H264)
 }
 
 /// Remembers the codec for the next connection.
