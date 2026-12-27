@@ -1,4 +1,4 @@
-//! The display on macOS: how far above SDR white it can show (EDR headroom).
+//! The display on macOS: how far above SDR white it can show (EDR headroom), and the pointer on it.
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -45,4 +45,11 @@ pub(crate) fn current_headroom() -> f32 {
         let v: f64 = msg_send![screen, maximumExtendedDynamicRangeColorComponentValue];
         (v as f32).max(1.0)
     }
+}
+
+/// Hides the pointer until it moves.
+pub(crate) fn hide_pointer_until_moved() {
+    let Some(class) = AnyClass::get(c"NSCursor") else { return };
+    // SAFETY: a plain AppKit class method
+    unsafe { msg_send![class, setHiddenUntilMouseMoves: true] }
 }

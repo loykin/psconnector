@@ -15,6 +15,10 @@ pub(super) fn install_drawables() {}
 
 pub(super) fn set_fullscreen(_on: bool) {}
 
+pub(super) fn hide_pointer_until_moved() {}
+
+pub(super) fn set_text_input(_on: bool) {}
+
 pub(super) fn install_present_times() {}
 
 pub(super) fn frame_drawn(_seq: u64, _age: Duration) {}

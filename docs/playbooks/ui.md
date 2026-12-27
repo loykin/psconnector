@@ -76,6 +76,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
   the start page shows, the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
   the panel is narrow; a site that still overflows is the site's own layout.
+- **Do** end each window's `ui` with `platform::text_input::follow` if it has text fields, and try Korean in a
+  new field: right after changing the input source, and after a click in the guide's page.
 - **Don't** let the page take the game's input: the keyboard goes to the page or the panel's input only while it
   has focus, and a click on the video gives it back. Pads are read by our drivers, never as key events.
 - **Don't** load anything the player did not ask for, except a chosen game's last page

@@ -339,6 +339,7 @@ struct App(Gallery);
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.0.ui(ui);
+        crate::platform::text_input::follow(ui.ctx());
     }
 }
 

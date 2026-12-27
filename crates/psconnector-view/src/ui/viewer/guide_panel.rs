@@ -273,6 +273,7 @@ impl Viewer {
             let mut p = panel.lock().unwrap();
             let mut g = shared.guide.lock().unwrap();
             guide_window_ui(ui, &mut p, &mut g);
+            crate::platform::text_input::follow(ui.ctx());
         });
     }
 

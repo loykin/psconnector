@@ -125,6 +125,12 @@ pub(crate) mod display {
         super::imp::set_fullscreen(on)
     }
 
+    /// Hides the pointer until it moves, wherever the system last saw it. egui hides it only once the pointer
+    /// has moved inside the window, and going into full screen counts as leaving it.
+    pub(crate) fn hide_pointer_until_moved() {
+        super::imp::hide_pointer_until_moved()
+    }
+
     /// Whether to measure when frames reach the screen (PSCONNECTOR_MEASURE_PRESENT=1).
     pub(crate) fn measure_present_times() -> bool {
         std::env::var("PSCONNECTOR_MEASURE_PRESENT").as_deref() == Ok("1")
@@ -159,6 +165,18 @@ pub(crate) mod video_surface {
 /// window's (`video::upscale::Entry`); none where the system has none.
 pub(crate) mod gpu_upscale {
     pub(crate) use super::imp::UPSCALERS;
+}
+
+/// Typing in the window's text fields.
+pub(crate) mod text_input {
+    /// Keeps the system's input method (Korean, Japanese, Chinese) connected while a text field of the window
+    /// shown by `ctx` has the keyboard. Called each frame by every window with text fields.
+    pub(crate) fn follow(ctx: &eframe::egui::Context) {
+        // the window in front decides; the others have no keyboard to give
+        if ctx.input(|i| i.focused) {
+            super::imp::set_text_input(ctx.text_edit_focused());
+        }
+    }
 }
 
 /// Text recognition.

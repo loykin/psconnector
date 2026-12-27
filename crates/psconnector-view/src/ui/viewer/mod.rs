@@ -44,6 +44,8 @@ pub(crate) struct Viewer {
     pub(crate) rec_save: Option<RecSave>,
     /// When the mouse last moved or clicked (full screen hides a still pointer)
     pub(crate) pointer_moved: Instant,
+    /// Since when full screen hides the pointer, while it does
+    pub(crate) pointer_hidden: Option<Instant>,
     /// The folder changes (`folders::changes`) this viewer has taken up
     pub(crate) folders_seen: u64,
     /// The guide panel's tabs, fields and web view
@@ -157,6 +159,7 @@ impl Viewer {
             drawn_seq: 0,
             rec_save: None,
             pointer_moved: Instant::now(),
+            pointer_hidden: None,
             guide: Default::default(),
         }
     }
@@ -366,6 +369,14 @@ impl Viewer {
         // last, so no widget sets the pointer back for this frame
         if hide_pointer {
             ctx.set_cursor_icon(egui::CursorIcon::None);
+            // egui's own hiding does not reach a pointer that has not moved since the change to full screen. Only
+            // while that change may last: this hides the pointer on every display, also one it is moved to later.
+            let since = *self.pointer_hidden.get_or_insert_with(Instant::now);
+            if since.elapsed() < FULLSCREEN_CHANGE && ctx.input(|i| i.focused) {
+                crate::platform::display::hide_pointer_until_moved();
+            }
+        } else {
+            self.pointer_hidden = None;
         }
         // Frames wake the window immediately; this slower tick is for OSD, connection state and controls.
         ctx.request_repaint_after(Duration::from_millis(100));
@@ -374,6 +385,9 @@ impl Viewer {
 
 /// In full screen, a pointer left still this long is hidden until it moves.
 const POINTER_HIDE_AFTER: Duration = Duration::from_secs(2);
+
+/// Longer than the system takes to change to full screen.
+const FULLSCREEN_CHANGE: Duration = Duration::from_secs(2);
 
 /// Puts the window in or out of full screen.
 pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {

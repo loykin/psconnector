@@ -165,6 +165,7 @@ app never touches the protocol below it.
 | Desktop | open a URL, UI font (`platform::desktop`) | per OS |
 | Command port | commands from the MCP server and scripts (`psconnector-protocol`) | `commands.rs` in the app |
 | Guide | what is known about the game and the place, per-game profiles, one store per game (`games/<id>.json` in the settings folder: names, the newest 5 pages read, play history, bookmarks; documents in `games/<id>/notes/*.md`, draft and pins in `games/<id>/notes/.notebook.json`), searches (`guide/`, [ADR 0004](../decisions/0004-guide-panel.md)) | `Profiles`, `Context` (the game is the player's or a preset's; an AI only suggests it; the place may come from an AI), `Memory`, `Notes` |
+| Typing | the system's input method stays connected to the window while one of its text fields has the keyboard (`platform::text_input`) | macOS (`NSTextInputContext`); elsewhere winit does it |
 | Guide page | a system web view inside the main window, placed over the Guide tab (`platform::guide_view`) | WKWebView (macOS), WebView2 (Windows); elsewhere pages open in the default browser |
 
 ## Platform code
@@ -174,14 +175,17 @@ Rules: [platform playbook](../playbooks/platform.md).
 ```text
 psconnector-view/src/platform/
   mod.rs        the OS-facing interface (process, files, desktop, hid, display, video_surface, gpu_upscale,
-                text, web_login, guide_view) and the one place that picks an implementation
-  macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, metalfx.rs, vision.rs, web_login.rs
+                text, text_input, web_login, guide_view) and the one place that picks an implementation
+  macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, metalfx.rs, vision.rs, web_login.rs,
+                text_input.rs (Korean and other input methods)
   windows/      shell, signals, font, browser, sign-in window
   other.rs      other systems (Linux and other Unixes)
   unix.rs       shared by macOS and other Unixes: signals, sh, stopping a macro
   fallback.rs   what a system without a feature answers ("not available"), shared
   web_view.rs   the sign-in window (tao + wry) and the guide page (a wry child view) for systems with a
                 web view
+  guide_page.js runs in every guide page: drops a double click's second press where the page moved its
+                search box away
 
 psconnector/src/platform.rs   file permissions
 psconnector/src/video/hw/

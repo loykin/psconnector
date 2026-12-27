@@ -6,6 +6,7 @@ mod guide_window;
 mod metal;
 mod metalfx;
 mod present_time;
+mod text_input;
 mod vision;
 mod web_login;
 
@@ -15,12 +16,13 @@ use psconnector::Button;
 
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
 
-pub(super) use display::{current_headroom, potential_headroom};
+pub(super) use display::{current_headroom, hide_pointer_until_moved, potential_headroom};
 pub(super) use drawables::{install as install_drawables, set_fullscreen};
 pub(crate) use metal::MetalFrames as NativeFrames;
 pub(crate) use metalfx::UPSCALERS;
 pub(super) use present_time::{frame_drawn, install as install_present_times, take as take_present_times};
 
+pub(super) use text_input::set_text_input;
 pub(super) use vision::read_text;
 pub(super) use web_login::run as run_web_login;
 

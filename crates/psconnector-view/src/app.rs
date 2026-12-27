@@ -255,6 +255,7 @@ impl eframe::App for App {
                 }
             }
         }
+        crate::platform::text_input::follow(&ctx);
     }
 }
 

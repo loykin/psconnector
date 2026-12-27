@@ -100,6 +100,9 @@ unsafe impl Send for GuideView {}
 const PHONE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 \
     (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
+/// Added to every page: drops a double click's second press where the page has moved its search box away.
+const PAGE_SCRIPT: &str = include_str!("guide_page.js");
+
 /// The guide view is touched on the main thread only (see `unsafe impl Send`).
 fn assert_main() {
     debug_assert_eq!(std::thread::current().name(), Some("main"), "the guide view is used on the main thread only");
@@ -119,6 +122,7 @@ impl GuideView {
         let view = wry::WebViewBuilder::new()
             .with_visible(false)
             .with_user_agent(PHONE_USER_AGENT)
+            .with_initialization_script(PAGE_SCRIPT)
             .with_on_page_load_handler(move |event, url| {
                 let _ = loaded.send(match event {
                     wry::PageLoadEvent::Started => Event::Started(url),
