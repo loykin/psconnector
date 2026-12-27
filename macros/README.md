@@ -22,6 +22,9 @@ Each folder here is one macro for the psconnector-view bar. A folder needs a `ma
 | `repeat` | Recordings only: how many times one run plays it (0 = until stopped, the default for new recordings) |
 | `limit_min`, `after` | Default run time limit (0 = none) and what to do afterwards (`none` / `standby`) |
 
+Options changed in the bar are remembered per macro and used by the bar's Run button. A run from an AI or `--run`
+uses the values in `macro.json`.
+
 psconnector-view reads the macros folder set in Settings → Folders. Until one is set, that is the `macros`
 folder next to the program (in a development build, this folder in the repository), or `~/.psconnector/macros`. Put a macro folder here, choose **Add macro…** in the bar's macro list for one that
 is somewhere else, or link a whole repository:

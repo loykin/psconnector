@@ -14,7 +14,7 @@ use crate::commands::serve;
 use crate::macros::record;
 use crate::macros::{Runner, load_macros};
 use crate::quality::{self, Quality};
-use crate::video::picture;
+use crate::video::{picture, presets};
 
 pub(crate) struct Shared {
     /// Current connection; replaced when the viewer reconnects (quality change)
@@ -55,6 +55,8 @@ pub(crate) struct Shared {
     pub(crate) serve_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Picture adjustment for the window, and a counter bumped on every change
     pub(crate) picture: Mutex<picture::Picture>,
+    /// The preset and game the picture was set for
+    pub(crate) picture_base: Mutex<presets::Base>,
     pub(crate) picture_version: std::sync::atomic::AtomicU64,
     /// The guide panel's game, place, pages and notes, also read and changed through the command port
     pub(crate) guide: Mutex<crate::guide::Guide>,
@@ -73,14 +75,51 @@ impl Shared {
         }
     }
 
-    /// Changes the picture adjustment for this session. Named presets are persisted separately;
-    /// a new session always starts from the untouched picture.
+    /// Changes the picture adjustment. Only a change made in the panel is kept for the next session
+    /// (`keep_picture`); one from the command port is for this session.
     pub(crate) fn set_picture(&self, p: picture::Picture) {
         *self.picture.lock().unwrap() = p;
         self.picture_version.fetch_add(1, Ordering::SeqCst);
         if let Some(ctx) = self.ctx.get() {
             ctx.request_repaint();
         }
+    }
+
+    /// Changes to a preset, for the game chosen now.
+    pub(crate) fn use_preset(&self, preset: &presets::Preset) {
+        if let Some(range) = preset.range {
+            self.set_video_range(range);
+        }
+        self.set_picture(preset.picture);
+        let game = self.chosen_game();
+        *self.picture_base.lock().unwrap() = presets::Base { preset: Some(preset.name.clone()), game };
+    }
+
+    /// The id of the game chosen in the guide.
+    fn chosen_game(&self) -> Option<String> {
+        self.guide.lock().unwrap().profile().map(|p| p.id.clone())
+    }
+
+    /// Keeps the picture in use for the next session, as the one of the game chosen now (of none yet when no game
+    /// is chosen: the next one picked may keep it).
+    pub(crate) fn keep_picture(&self) {
+        let game = self.chosen_game();
+        let base = {
+            let mut base = self.picture_base.lock().unwrap();
+            base.game = game;
+            base.clone()
+        };
+        presets::keep_last(*self.picture.lock().unwrap(), *self.video_range.lock().unwrap(), &base);
+    }
+
+    /// Changes to the preset of a game the player just picked in the guide.
+    pub(crate) fn follow_game(&self) {
+        let Some(game) = self.guide.lock().unwrap().take_picked() else { return };
+        let preset = presets::for_game(&presets::all(), &self.picture_base.lock().unwrap(), &game);
+        if let Some(preset) = preset {
+            self.use_preset(&preset);
+        }
+        self.keep_picture();
     }
 
     pub(crate) fn set_video_range(&self, range: VideoRange) {
@@ -265,13 +304,16 @@ pub(crate) fn start_session(
     let added = crate::folders::added_macros();
     let mut runner = Runner::new(load_macros(&macro_sources, &added), macro_sources, l.port);
     runner.added = added;
+    runner.restore();
     let runner = Arc::new(Mutex::new(runner));
+    let (picture, video_range, picture_base) = presets::last();
+    client.set_video_range(video_range);
     let shared = Arc::new(Shared {
         client: std::sync::RwLock::new(client.clone()),
         host,
         quality: Mutex::new(l.quality),
         video_codec: Mutex::new(client.video_codec()),
-        video_range: Mutex::new(l.video_range),
+        video_range: Mutex::new(video_range),
         video_controls: l.video_controls.clone(),
         bitrate_kbps: l.bitrate_kbps,
         use_audio: l.use_audio,
@@ -292,7 +334,8 @@ pub(crate) fn start_session(
         leave: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         serve_task: Mutex::new(None),
-        picture: Mutex::new(picture::Picture::default()),
+        picture: Mutex::new(picture),
+        picture_base: Mutex::new(picture_base),
         picture_version: std::sync::atomic::AtomicU64::new(1),
         guide: Mutex::new(crate::guide::Guide::new(
             crate::guide::Profiles::load(),

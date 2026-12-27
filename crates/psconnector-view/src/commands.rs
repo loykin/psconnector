@@ -235,6 +235,7 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
                 bail!("picture_save needs a name other than Original");
             }
             presets::save(name, *sh.picture.lock().unwrap(), *sh.video_range.lock().unwrap());
+            sh.picture_base.lock().unwrap().preset = Some(name.to_string());
             return text(format!("ok saved {name}"));
         }
         Command::PictureDelete(name) => {
@@ -245,8 +246,11 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             return text(format!("ok deleted {name}"));
         }
         Command::Picture(change) => {
-            let next = match change {
-                PictureChange::Values(v) => Some((sh.picture.lock().unwrap().merged(&Value::Object(v)), None)),
+            match change {
+                PictureChange::Values(v) => {
+                    let p = sh.picture.lock().unwrap().merged(&Value::Object(v));
+                    sh.set_picture(p);
+                }
                 PictureChange::Preset(name) => {
                     let preset = presets::all().into_iter().find(|p| p.name.eq_ignore_ascii_case(&name));
                     let p = preset.ok_or_else(|| anyhow!("no picture preset named '{name}'"))?;
@@ -255,15 +259,9 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
                         sh.guide.lock().unwrap().set_game(&p.name, Source::Preset, 1.0);
                         repaint(sh);
                     }
-                    Some((p.picture, p.range))
+                    sh.use_preset(&p);
                 }
-                PictureChange::Report => None,
-            };
-            if let Some((p, range)) = next {
-                if let Some(range) = range {
-                    sh.set_video_range(range);
-                }
-                sh.set_picture(p);
+                PictureChange::Report => {}
             }
             return text(format!("ok {}", sh.picture.lock().unwrap().to_json()));
         }

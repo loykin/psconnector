@@ -120,6 +120,8 @@ pub(crate) struct Guide {
     pub(crate) suggestion: Option<Fact>,
     /// Names dismissed this session (lower case): not suggested again
     dismissed: HashSet<String>,
+    /// The player picked another game in the panel (not by a preset), and the picture has not followed yet
+    picked: bool,
     /// The game chosen now and when that play started (Unix seconds)
     play: Option<(String, u64)>,
 }
@@ -147,6 +149,7 @@ impl Guide {
             has_view,
             suggestion: None,
             dismissed: HashSet::new(),
+            picked: false,
             play: None,
         }
     }
@@ -282,6 +285,7 @@ impl Guide {
         if r == Offer::Changed {
             self.end_play();
             self.suggestion = None;
+            self.picked = source == Source::Player;
             let now = now_secs();
             let p = self.profiles.named(&canonical);
             p.start_play(now);
@@ -295,6 +299,11 @@ impl Guide {
             }
         }
         r
+    }
+
+    /// The game the player picked in the panel since the last call.
+    pub(crate) fn take_picked(&mut self) -> Option<profiles::Profile> {
+        std::mem::take(&mut self.picked).then(|| self.profile().cloned()).flatten()
     }
 
     /// Opens the current game's last page where it was left, if it has one.

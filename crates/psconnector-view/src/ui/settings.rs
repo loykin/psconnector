@@ -2,7 +2,7 @@
 //! (docs/playbooks/ui.md). A list on the left picks a section; each section is one purpose:
 //!
 //! - Picture (only while streaming): the live picture adjustment and the game presets
-//!   (`ui/viewer/picture_panel.rs`), for this session only; the panel sits beside the video so the change
+//!   (`ui/viewer/picture_panel.rs`), kept for the next session; the panel sits beside the video so the change
 //!   can be watched.
 //! - Stream: what the console sends (agreed when connecting, so a change while streaming reconnects), with
 //!   the common combinations in Quick setup on top.

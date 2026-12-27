@@ -41,6 +41,7 @@ impl Viewer {
                         .clicked()
                     {
                         self.shared.muted.store(!muted, Ordering::Relaxed);
+                        psconnector_protocol::settings::set(crate::sound::MUTED_KEY, (!muted).into());
                     }
                 }
                 self.status(ui);
@@ -59,6 +60,10 @@ impl Viewer {
                         self.save_widget(ui, r);
                     } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
                         self.shared.recorder.start();
+                    }
+                    // once a drag has ended, not at every step of it
+                    if r.plan_edited && !ui.input(|i| i.pointer.any_down()) {
+                        r.keep_plan();
                     }
                 });
             });
@@ -331,7 +336,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 combo.on_hover_text(e.clone());
             }
             if selected != r.selected {
-                r.select(selected);
+                r.choose(selected);
             }
         });
         if end_button(ui, icon::PLAY, t.accent, has).on_hover_text("Run the macro now").clicked() {
@@ -347,6 +352,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         |ui| {
             ui.set_min_width(280.0);
             theme::section_label(ui, "Macro options");
+            let before = r.plan;
             egui::Grid::new("macro_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
                 if recording {
                     ui.label("Repeat");
@@ -383,6 +389,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 });
                 ui.end_row();
             });
+            r.plan_edited |= r.plan != before;
             ui.separator();
             ui.label(theme::caption(ui, run_summary(&r.plan, recording)));
             if r.selected_added().is_some() {

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use psconnector_protocol::RunOptions;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::cli::{expand, home};
 
@@ -56,7 +56,7 @@ impl After {
 }
 
 /// How long to run and what to do afterwards.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(crate) struct Plan {
     /// 0 = no limit
     pub(crate) limit_min: u32,
@@ -69,6 +69,21 @@ impl Plan {
     /// Reads `limit_min`, `after` and `repeat` from a JSON object, keeping `self` for missing fields.
     pub(crate) fn merged(self, v: &Value) -> Result<Self, String> {
         self.with(&RunOptions::from_json(v).map_err(|e| e.0)?)
+    }
+
+    /// The fields that differ from `default`, as `merged` reads them.
+    fn changes(self, default: Self) -> Map<String, Value> {
+        let mut m = Map::new();
+        if self.limit_min != default.limit_min {
+            m.insert("limit_min".into(), self.limit_min.into());
+        }
+        if self.after != default.after {
+            m.insert("after".into(), self.after.as_str().into());
+        }
+        if self.repeat != default.repeat {
+            m.insert("repeat".into(), self.repeat.into());
+        }
+        m
     }
 
     /// `self` with the fields `o` gives replaced.
@@ -101,6 +116,20 @@ pub(crate) struct MacroDef {
     /// Default limit and after-action from the list
     pub(crate) plan: Plan,
 }
+
+impl MacroDef {
+    /// What tells it from the others in the list, whatever its place: its folder, or its name in a list file.
+    fn key(&self) -> String {
+        self.dir.as_ref().map_or_else(|| self.name.clone(), |d| d.to_string_lossy().into_owned())
+    }
+}
+
+/// The macro picked in the bar (`MacroDef::key`), in the settings.
+const SELECTED_KEY: &str = "macro";
+
+/// The options changed in the bar per macro (by `MacroDef::key`), in the settings: only what differs from the
+/// macro's own `macro.json`, so a change there still counts for the rest.
+const OPTIONS_KEY: &str = "macro_options";
 
 /// Reads macros from each source: a folder holds one macro per subfolder (each with a `macro.json`),
 /// a file is the older list form (`[{"name", "cmd", "cwd", ...}]`). Broken entries are skipped with a warning.
@@ -306,6 +335,10 @@ pub(crate) struct Runner {
     pub(crate) selected: usize,
     /// Limit and after-action set in the bar for the next run
     pub(crate) plan: Plan,
+    /// `plan` was changed in the bar and is not kept yet (`keep_plan`)
+    pub(crate) plan_edited: bool,
+    /// What is under `OPTIONS_KEY`
+    options: Map<String, Value>,
     /// Start-time text field in the bar
     pub(crate) at_text: String,
     pub(crate) scheduled: Option<Scheduled>,
@@ -325,6 +358,8 @@ impl Runner {
             port,
             selected: 0,
             plan: Plan::default(),
+            plan_edited: false,
+            options: Map::new(),
             at_text: String::new(),
             scheduled: None,
             running: None,
@@ -335,22 +370,72 @@ impl Runner {
         r
     }
 
-    /// Selects a macro and loads its default limit and after-action into the bar.
+    /// Selects a macro and loads its options into the bar: its own, with what was changed there before.
     pub(crate) fn select(&mut self, i: usize) {
         self.selected = i;
         if let Ok(list) = &self.macros
             && let Some(m) = list.get(i)
         {
-            self.plan = m.plan;
+            let changed = self.options.get(&m.key());
+            self.plan = changed.and_then(|c| m.plan.merged(c).ok()).unwrap_or(m.plan);
         }
     }
 
+    /// Selects the macro picked in the bar, also for the next start of the app.
+    pub(crate) fn choose(&mut self, i: usize) {
+        self.select(i);
+        if let Some(key) = self.selected_key() {
+            psconnector_protocol::settings::set(SELECTED_KEY, key.into());
+        }
+    }
+
+    /// Takes up what was chosen in the bar last time: the options per macro, and the macro if it is still in
+    /// the list.
+    pub(crate) fn restore(&mut self) {
+        if let Some(Value::Object(options)) = psconnector_protocol::settings::get(OPTIONS_KEY) {
+            self.options = options;
+        }
+        let saved = psconnector_protocol::settings::get(SELECTED_KEY);
+        self.select_key(saved.as_ref().and_then(Value::as_str));
+    }
+
+    /// Keeps the options set in the bar for the selected macro, also for the next start of the app.
+    pub(crate) fn keep_plan(&mut self) {
+        self.plan_edited = false;
+        if self.note_plan() {
+            psconnector_protocol::settings::set(OPTIONS_KEY, Value::Object(self.options.clone()));
+        }
+    }
+
+    /// Puts the selected macro's changed options in `options`; false when they are there already.
+    fn note_plan(&mut self) -> bool {
+        let Some(m) = self.macros.as_ref().ok().and_then(|l| l.get(self.selected)) else { return false };
+        let changes = self.plan.changes(m.plan);
+        if changes.is_empty() {
+            return self.options.remove(&m.key()).is_some();
+        }
+        let changes = Value::Object(changes);
+        self.options.insert(m.key(), changes.clone()) != Some(changes)
+    }
+
+    fn selected_key(&self) -> Option<String> {
+        self.macros.as_ref().ok()?.get(self.selected).map(MacroDef::key)
+    }
+
+    /// Selects the macro with this key; the first one without it.
+    fn select_key(&mut self, key: Option<&str>) {
+        let at = |l: &Vec<MacroDef>| l.iter().position(|m| Some(m.key().as_str()) == key);
+        self.select(self.macros.as_ref().ok().and_then(at).unwrap_or(0));
+    }
+
+    /// Reads the list again; the selected macro stays selected.
     pub(crate) fn reload(&mut self) {
         if self.running.is_none() && self.scheduled.is_none() {
+            let key = self.selected_key();
             self.sources = crate::folders::macro_sources();
             self.added = crate::folders::added_macros();
             self.macros = load_macros(&self.sources, &self.added);
-            self.select(0);
+            self.select_key(key.as_deref());
         }
     }
 
@@ -374,7 +459,7 @@ impl Runner {
                 }
                 let at = |m: &MacroDef| m.dir.as_deref().is_some_and(|d| same_folder(d, &found[0]));
                 if let Some(i) = self.macros.as_ref().ok().and_then(|l| l.iter().position(at)) {
-                    self.select(i);
+                    self.choose(i);
                 }
             }
         }
@@ -519,15 +604,15 @@ impl Runner {
     }
 
     /// Runs a macro by name now, or schedules it when `at` is given. `opts` may override
-    /// `limit_min` and `after` from the list.
+    /// `limit_min` and `after` from the list; what was changed in the bar does not count here.
     pub(crate) fn run_named(&mut self, name: &str, opts: &RunOptions, at: Option<&str>) -> Result<String, String> {
         if self.running.is_some() {
             return Err("another macro is already running".into());
         }
         let i = self.find(name)?;
         self.select(i);
-        let plan = self.plan.with(opts)?;
-        self.plan = plan;
+        let own = self.macros.as_ref().ok().and_then(|l| l.get(i)).map_or(self.plan, |m| m.plan);
+        let plan = own.with(opts)?;
         if let Some(at) = at {
             return self.schedule(i, plan, at);
         }
@@ -781,6 +866,55 @@ mod tests {
             plan: Plan::default().merged(&serde_json::json!({"limit_min": 5, "after": after})).unwrap(),
         }];
         Runner::new(Ok(list), Vec::new(), 0)
+    }
+
+    /// The list is sorted by folder, so the choice must not depend on a macro's place in it.
+    #[test]
+    fn the_chosen_macro_stays_chosen_when_the_list_changes() {
+        let root = std::env::temp_dir().join(format!("psconnector-choice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |name: &str| {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join(MACRO_FILE), r#"{"cmd": "true"}"#).unwrap();
+        };
+        make("b");
+        make("c");
+        let sources = vec![root.clone()];
+        let mut r = Runner::new(load_macros(&sources, &[]), sources.clone(), 0);
+        r.select(1);
+        let key = r.selected_key();
+        make("a");
+        r.macros = load_macros(&sources, &[]);
+        r.select_key(key.as_deref());
+        assert_eq!((r.selected, r.selected_key()), (2, key.clone()));
+        std::fs::remove_dir_all(root.join("c")).unwrap();
+        r.macros = load_macros(&sources, &[]);
+        r.select_key(key.as_deref());
+        assert_eq!(r.selected, 0, "the first one when it is gone");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn options_changed_in_the_bar_stay_with_their_macro() {
+        let mut r = runner_with("true", "standby");
+        let Ok(list) = &mut r.macros else { unreachable!() };
+        list.push(MacroDef { name: "other".into(), ..list[0].clone() });
+        r.plan.limit_min = 90;
+        assert!(r.note_plan());
+        assert!(!r.note_plan(), "nothing new to write");
+        r.select(1);
+        assert_eq!(r.plan.limit_min, 5, "the other macro keeps its own");
+        r.select(0);
+        assert_eq!((r.plan.limit_min, r.plan.after), (90, After::Standby));
+        // a new default in macro.json counts for what was not changed in the bar
+        if let Ok(list) = &mut r.macros {
+            list[0].plan.after = After::Nothing;
+        }
+        r.select(0);
+        assert_eq!((r.plan.limit_min, r.plan.after), (90, After::Nothing));
+        r.plan.limit_min = 5;
+        assert!(r.note_plan());
+        assert!(r.options.is_empty(), "back to its own: nothing kept");
     }
 
     #[test]

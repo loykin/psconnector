@@ -41,6 +41,11 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
+    /// Whether `name` is one of its names, or the one it was first given.
+    pub(crate) fn was_called(&self, name: &str) -> bool {
+        self.is_called(name) || id_for(name) == self.id
+    }
+
     pub(crate) fn new(name: &str) -> Self {
         Self {
             id: id_for(name),

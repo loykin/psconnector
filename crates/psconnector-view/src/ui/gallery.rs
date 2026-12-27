@@ -9,6 +9,8 @@ use eframe::egui;
 use crate::macros::{Adding, After, MacroDef, Plan, Runner, hms};
 use crate::ui::theme::{self, Tone, icon};
 use crate::ui::viewer::bar;
+use crate::ui::viewer::picture_panel::preset_row;
+use crate::video::presets::Shown;
 
 /// Example data for the components; nothing here is real.
 pub(crate) struct Gallery {
@@ -135,6 +137,12 @@ impl Gallery {
                 "Side panel",
                 Some("Fixed title; the content scrolls with its bar in the panel's own gutter."),
                 |ui| {
+                    theme::section_label(ui, "Preset");
+                    for shown in [Shown::Preset("Example game".into()), Shown::Edited("Example game".into())] {
+                        ui.push_id(format!("{shown:?}"), |ui| {
+                            preset_row(ui, &crate::video::presets::builtin(), &shown, &mut String::new())
+                        });
+                    }
                     theme::section_label(ui, "Adjust");
                     for name in ["Brightness", "Shadows", "Highlights", "Contrast", "Saturation", "Warmth"] {
                         ui.horizontal(|ui| {

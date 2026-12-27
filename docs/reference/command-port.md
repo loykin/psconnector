@@ -35,7 +35,7 @@ An empty string only reports the current value.
 | `{"quality":"1080p"}` reconnects at `low`, `720p` or `1080p` | `ok {"quality", "width", "height", "reconnecting"}` |
 | `{"video_codec":"h264"}` reconnects with `h264`, `h265` or `h265-hdr` | `ok reconnecting h265-hdr` |
 | `{"video_range":"full"}` overrides wrong H.264 range metadata: `auto`, `limited`, `full` | `ok full` |
-| `{"picture":{"shadows":0.5,"highlights":0.7}}` or `{"picture":"preset name"}` | `ok {values}` |
+| `{"picture":{"shadows":0.5,"highlights":0.7}}` or `{"picture":"preset name"}`, for this session | `ok {values}` |
 | `{"picture_save":"game name"}` / `{"picture_delete":"game name"}` | `ok saved game name` |
 
 ## Console

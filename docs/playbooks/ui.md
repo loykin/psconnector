@@ -12,12 +12,15 @@ Every control has one home, chosen by **how often it is used and whether its eff
 |---|---|---|
 | Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens) and the macro widget | `ui/viewer/bar.rs` |
 | Bar, right | the stream's state (pad and its battery, size, frame rate), then the tools, in this order: sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
-| Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; this session only | `ui/viewer/picture_panel.rs` |
+| Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; what the player sets there is kept for the next session; a game picked in the guide brings the preset with its name, else Original | `ui/viewer/picture_panel.rs` |
 | Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
-| Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide, Folders (and Picture first, which is live and for this session only) | `ui/settings.rs` |
+| Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide, Folders (and Picture first, which is live) | `ui/settings.rs` |
 | ⋯ menu | actions on the session, not settings: full screen, reload macros, disconnect, rest mode | `ui/viewer/bar.rs` |
 | Start screen | finding, pairing and connecting; Settings at the top right, the same panel as in the viewer | `ui/setup.rs` |
 
+- **Do** keep what the player chose for the next start: sound off, the macro and its options, the picture. What a
+  macro or script sets through the command port is for that session. Open panels, full screen and a start time are
+  not kept.
 - **Do** put a new kept-between-runs choice in a Settings section; add a section only for a new purpose
   (a section per node in [components](../architecture/components.md)), not per control.
 - **Don't** put a setting in ⋯ or a session action in Settings. The ⋯ menu has no toggles and no choices.

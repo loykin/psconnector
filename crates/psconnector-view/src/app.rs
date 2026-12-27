@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 use eframe::egui;
-use psconnector::{Audio, Options, VideoRange};
+use psconnector::{Audio, Options};
 use psconnector_protocol::{RunOptions, settings};
 
 use crate::cli::Args;
@@ -21,10 +21,8 @@ use crate::{session, sound};
 pub(crate) fn run(args: Args) -> Result<()> {
     crate::folders::set_macros_option(args.macro_sources);
     let quality = args.quality.or_else(quality::saved).unwrap_or(Quality::Hd720);
-    // Picture and range are deliberately session-scoped. Most games should always start untouched;
-    // game-specific combinations live in named presets and are selected only when needed. The codec is
-    // picked before connecting (quality::saved_codec).
-    let video_range = VideoRange::Auto;
+    // Left by old versions. The picture used last is under `presets::LAST_KEY`; the codec is picked before
+    // connecting (quality::saved_codec).
     for legacy_global in ["picture", "video_codec", "video_range"] {
         settings::remove(legacy_global);
     }
@@ -39,10 +37,9 @@ pub(crate) fn run(args: Args) -> Result<()> {
         run_at: args.run_at,
         use_pad: args.use_pad,
         use_audio: args.use_audio,
-        start_muted: args.start_muted,
+        start_muted: args.start_muted || settings::get(sound::MUTED_KEY).and_then(|v| v.as_bool()) == Some(true),
         quality,
         bitrate_kbps: args.bitrate_kbps,
-        video_range,
         video_controls: psconnector::VideoControls::default(),
     };
     let rt = tokio::runtime::Runtime::new()?;
@@ -156,7 +153,6 @@ pub(crate) struct Launch {
     pub(crate) start_muted: bool,
     pub(crate) quality: Quality,
     pub(crate) bitrate_kbps: Option<u32>,
-    pub(crate) video_range: VideoRange,
     /// The switches of the stages after decoding, shared by the window and every connection
     pub(crate) video_controls: psconnector::VideoControls,
 }
@@ -170,7 +166,7 @@ impl Launch {
         Options {
             audio: self.use_audio,
             stream: q.stream(self.bitrate_kbps),
-            video_range: self.video_range,
+            video_range: crate::video::presets::last().1,
             video_codec: quality::saved_codec(),
             hdr_passthrough: crate::video::hdr::enabled(),
             video_controls: self.video_controls.clone(),

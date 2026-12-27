@@ -3,7 +3,7 @@
 
 pub(crate) mod bar;
 mod guide_panel;
-mod picture_panel;
+pub(crate) mod picture_panel;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -34,6 +34,8 @@ pub(crate) struct Viewer {
     pub(crate) guide_open: bool,
     pub(crate) settings_section: crate::ui::settings::Section,
     pub(crate) preset_name: String,
+    /// The picture was changed in the panel and is not in the settings file yet
+    pub(crate) picture_edited: bool,
     /// Time spent turning frames into the window texture, logged every 10 s
     pub(crate) upload: (u32, Duration, Option<Instant>),
     /// Time from the decoder finishing a frame to this window drawing it, ms (since the last report)
@@ -154,6 +156,7 @@ impl Viewer {
             folders_seen: crate::folders::changes(),
             settings_section: crate::ui::settings::Section::Picture,
             preset_name: String::new(),
+            picture_edited: false,
             upload: (0, Duration::ZERO, None),
             draw_delay: Vec::new(),
             drawn_seq: 0,
@@ -220,6 +223,7 @@ impl Viewer {
             self.guide_panel(ui);
         }
         self.guide_follow(&ctx, frame, fullscreen);
+        self.shared.follow_game();
 
         let latest = self.shared.client().frame();
         let version = self.shared.picture_version.load(Ordering::SeqCst);

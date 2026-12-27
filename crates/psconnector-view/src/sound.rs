@@ -217,6 +217,9 @@ impl Converter {
     }
 }
 
+/// The sound button's last state, in the settings.
+pub const MUTED_KEY: &str = "muted";
+
 /// Starts playback. Returns false when there is no usable output device.
 pub fn spawn(rx: Receiver<Audio>, muted: Arc<AtomicBool>) -> bool {
     let host = cpal::default_host();
