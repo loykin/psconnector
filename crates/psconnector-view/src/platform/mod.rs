@@ -79,6 +79,9 @@ pub(crate) mod desktop {
         super::imp::open_url(url)
     }
 
+    /// The page of the system's settings that holds the local network permission, on a system that asks for one.
+    pub(crate) const LOCAL_NETWORK_SETTINGS: Option<&str> = super::imp::LOCAL_NETWORK_SETTINGS;
+
     /// Whether the system has a folder dialog, and asking for a folder with it.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) use super::folder_dialog::{FOLDER_DIALOG, choose_folder};

@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui;
 use psconnector::{Client, Options, VideoCodec, ddp, profile, psn, register};
 
+use crate::platform::desktop::{LOCAL_NETWORK_SETTINGS, open_url};
 use crate::quality::Quality;
 use crate::ui::theme::icon;
 use crate::ui::{settings, theme};
@@ -116,10 +117,10 @@ enum Confirm {
     Forget { host_id: String, name: String },
 }
 
-/// Opens a web page in the default browser.
-fn open_browser(url: &str) {
-    if let Err(e) = crate::platform::desktop::open_url(url) {
-        log::warn!("cannot open the browser: {e}");
+/// Opens a web page in the default browser, or a page of the system's settings.
+fn open_page(url: &str) {
+    if let Err(e) = open_url(url) {
+        log::warn!("cannot open {}: {e}", url.split('?').next().unwrap_or(url));
     }
 }
 
@@ -326,7 +327,7 @@ impl Setup {
     }
 
     fn sign_in_with_browser(&mut self) {
-        open_browser(&psn::login_url());
+        open_page(&psn::login_url());
         self.login = Some(String::new());
     }
 
@@ -629,12 +630,7 @@ impl Setup {
 
         // ---- consoles: one card each
         if self.consoles.is_empty() {
-            theme::card(ui, if self.searching { "Searching…" } else { "No PS5 found" }, None, |ui| {
-                ui.label(theme::muted(
-                    ui,
-                    "Check that it is on (or in rest mode with Remote Play enabled) and on this network, or type its address below.",
-                ));
-            });
+            no_console(ui, self.searching);
         }
         for c in &self.consoles {
             egui::Frame::new()
@@ -838,6 +834,29 @@ impl Setup {
     }
 }
 
+/// What stands in the list's place without a console. A system that blocks the local network does not tell the
+/// app, so a search that found nothing also says where that is allowed.
+fn no_console(ui: &mut egui::Ui, searching: bool) {
+    theme::card(ui, if searching { "Searching…" } else { "No PS5 found" }, None, |ui| {
+        ui.label(theme::muted(
+            ui,
+            "Check that it is on (or in rest mode with Remote Play enabled) and on this network, or type its address below.",
+        ));
+        if let Some(page) = LOCAL_NETWORK_SETTINGS.filter(|_| !searching) {
+            ui.add_space(4.0);
+            ui.label(theme::muted(
+                ui,
+                "If it is, macOS may be blocking PsConnector: turn it on in System Settings → Privacy & Security → \
+                 Local Network, then search again.",
+            ));
+            ui.add_space(4.0);
+            if theme::secondary(ui, true, "Open System Settings").clicked() {
+                open_page(page);
+            }
+        }
+    });
+}
+
 /// How an error from a lost session starts (`after_disconnect`).
 const LOST: &str = "Disconnected: ";
 
@@ -877,5 +896,28 @@ mod tests {
         assert_eq!(body, "console disconnected: Client Shutdown");
         let (title, _) = explain_error(&format!("{LOST}UDP receive failed repeatedly: No route (os error 65)"));
         assert_eq!(title.as_deref(), Some("Cannot reach the PS5"));
+    }
+
+    /// Only a search that is over and found nothing points at the permission, where the system has one.
+    #[test]
+    fn finding_nothing_points_at_the_local_network_permission() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h =
+            Harness::builder().with_size(egui::vec2(520.0, 220.0)).with_accessibility_check(false).build_ui_state(
+                |ui, searching: &mut bool| {
+                    crate::app::setup_fonts(ui.ctx());
+                    theme::apply(ui.ctx());
+                    no_console(ui, *searching);
+                },
+                true,
+            );
+        h.run_steps(3);
+        assert!(h.query_by_label("Open System Settings").is_none());
+        *h.state_mut() = false;
+        h.run_steps(3);
+        assert_eq!(h.query_by_label("Open System Settings").is_some(), LOCAL_NETWORK_SETTINGS.is_some());
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_NO_CONSOLE") {
+            h.render().unwrap().save(to).unwrap();
+        }
     }
 }

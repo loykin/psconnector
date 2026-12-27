@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+pub(super) const LOCAL_NETWORK_SETTINGS: Option<&str> = None;
+
 pub(super) fn potential_headroom() -> f32 {
     1.0
 }

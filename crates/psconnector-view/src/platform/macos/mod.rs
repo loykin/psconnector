@@ -38,6 +38,10 @@ pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
 
 pub(super) const UI_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
 
+/// Opens at Privacy & Security, the list "Local Network" is in: macOS 27 has no address for that page itself.
+pub(super) const LOCAL_NETWORK_SETTINGS: Option<&str> =
+    Some("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
+
 pub(super) fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("open").arg(url).spawn().map(drop)
 }
