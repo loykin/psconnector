@@ -95,6 +95,8 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
   and keeps the run before as `psconnector-view.prev.log` next to it.
   When macOS keeps blocking the local network for that app, `scripts/macos-app.sh --copy <folder>` makes one
   with the viewer inside; it has to be made again after each build.
+  macOS keeps that permission by the name the viewer is signed with and by its UUID: the script gives the copy a
+  fixed name and a UUID of its own, so don't sign it another way.
 - **Do** check the log lines the change should produce (the decoder's `video decoded by …`, `upscaling …
   with …`, the 10-second `window:` and `video:` stats for frames shown and skipped) and look at the picture.
 - **Don't** quit or start a viewer over one the user is running; check first (`pgrep -x psconnector-view`).

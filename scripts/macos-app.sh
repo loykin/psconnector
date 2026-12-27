@@ -93,7 +93,28 @@ LAUNCHER
 chmod +x "$app/Contents/MacOS/PsConnector"
 
 if [ -n "$bin" ]; then
-    codesign --force --deep --sign - "$app"
+    if [ "${1:-}" = "--copy" ]; then
+        # macOS also tells programs apart by the UUID the linker gave them. The copy shares it with the build in
+        # target/release: once that one had the local network permission, the app was blocked without a question.
+        # So the copy gets its own (LC_UUID, load command 0x1b, with the bits of its first byte turned over).
+        perl -e '
+            open(my $f, "+<:raw", $ARGV[0]) or die "$ARGV[0]: $!";
+            read($f, my $head, 32);
+            unpack("V", $head) == 0xfeedfacf or die "not a 64-bit Mach-O file";
+            my $at = 32;
+            for (1 .. unpack("x16 V", $head)) {
+                seek($f, $at, 0); read($f, my $command, 9);
+                my ($kind, $size, $first) = unpack("V V C", $command);
+                if ($kind == 0x1b) { seek($f, $at + 8, 0); print $f chr($first ^ 0xff); close($f) or die $!; exit 0 }
+                $at += $size;
+            }
+            die "no LC_UUID";
+        ' "$app/Contents/MacOS/psconnector-view"
+    fi
+    # The viewer is the process that uses the network, and macOS keeps the local network permission by the name it
+    # is signed with. Signed without one it gets a new name with every build, and is blocked again.
+    codesign --force --sign - --identifier local.psconnector.view "$app/Contents/MacOS/psconnector-view"
+    codesign --force --sign - "$app"
 fi
 
 # Finder caches icons: touching the bundle makes it read the new one
