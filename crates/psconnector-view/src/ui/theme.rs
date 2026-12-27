@@ -37,8 +37,9 @@ fn visuals(t: &Tokens, dark: bool) -> Visuals {
     v.window_stroke = Stroke::new(1.0, t.border);
     v.window_corner_radius = CornerRadius::same(size::PANEL_RADIUS);
     v.menu_corner_radius = CornerRadius::same(size::PANEL_RADIUS);
-    v.extreme_bg_color = t.surface; // text fields, slider rails
-    v.text_edit_bg_color = Some(t.surface);
+    v.extreme_bg_color = t.surface; // slider rails
+    // unlike the bars, panels and cards the fields are on
+    v.text_edit_bg_color = Some(t.raised);
     v.faint_bg_color = t.surface;
     v.code_bg_color = t.surface;
     v.hyperlink_color = t.accent_text;

@@ -59,8 +59,8 @@ Every colour has a role; pick by role, never by hex.
 | Token | Role | Dark | Light |
 |---|---|---|---|
 | `bg` | window background (start screen) | `#0E0F12` | `#FFFFFF` |
-| `surface` | bars, side panels, cards, fields | `#16181D` | `#F6F7F9` |
-| `raised` | controls, menus, popovers | `#1F2229` | `#FFFFFF` |
+| `surface` | bars, side panels, cards | `#16181D` | `#F6F7F9` |
+| `raised` | controls, fields, menus, popovers | `#1F2229` | `#FFFFFF` |
 | `hover` | hovered or selected control; neutral badge | `#2A2E37` | `#ECEEF1` |
 | `border` | 1px lines: separators, control and card borders | `#2A2E37` | `#E3E5E8` |
 | `text` | body text | `#E8EAED` | `#14161A` |
@@ -121,7 +121,7 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `list_row` | a `choice_row` with one icon button at its end: its only action, or ⋯ when there are more |
 | `choice_row` | a row of a `list_card` that a click chooses: icon, name, a caption at its right end. No border of its own: an outlined box is a `field` |
 | `chip_menu` | a known fact as a pill; a click opens a menu to change it (the guide's place) |
-| `field` | single-line text input, as tall as the buttons beside it, text centred vertically |
+| `field` | single-line text input, as tall as the buttons beside it, text centred vertically. Filled with `raised`, so it stands out from the bar, panel or card (`surface`) it is on |
 | `text_area` | text input of several lines (the note editor) |
 | `progress` | how much of a list is done: a thin bar and "2 / 5" |
 | `badge` | small state label (On / Rest); `Tone::Success` adds a dot |
