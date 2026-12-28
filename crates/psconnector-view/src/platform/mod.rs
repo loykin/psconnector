@@ -62,11 +62,21 @@ pub(crate) mod process {
 
 /// Files and folders.
 pub(crate) mod files {
-    use std::path::PathBuf;
+    use std::path::Path;
 
-    /// Where deleted things go to be recoverable (None: they are deleted).
-    pub(crate) fn trash_dir(home: &std::path::Path) -> Option<PathBuf> {
-        super::imp::trash_dir(home)
+    /// What the system calls the place deleted things can be taken back from (None: it has none).
+    pub(crate) const TRASH: Option<&str> = super::imp::TRASH;
+
+    /// Deletes a file or folder of the player's: into the trash, or for good on a system without one. When the
+    /// trash does not take it, it stays where it is.
+    pub(crate) fn delete(path: &Path) -> std::io::Result<()> {
+        if TRASH.is_some() {
+            super::imp::move_to_trash(path)
+        } else if path.symlink_metadata()?.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
     }
 }
 

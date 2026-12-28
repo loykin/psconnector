@@ -14,7 +14,8 @@ use std::time::{Duration, Instant, SystemTime};
 use psconnector_protocol::RunOptions;
 use serde_json::{Map, Value};
 
-use crate::cli::{expand, home};
+use crate::cli::expand;
+use crate::platform::files;
 
 /// Lines of macro output kept for the bar and `macro_status`
 const LOG_LINES: usize = 200;
@@ -502,7 +503,8 @@ impl Runner {
         let m = self.macros.as_ref().ok().and_then(|l| l.get(self.selected)).cloned().ok_or("no macro selected")?;
         let rec = m.recording.as_ref().ok_or("only recordings made with Record can be deleted here")?;
         let dir = rec.parent().ok_or("recording has no folder")?;
-        let msg = remove_recording(dir, &self.sources, trash_dir().as_deref())?;
+        remove_recording(dir, &self.sources, files::delete)?;
+        let msg = files::TRASH.map_or_else(|| "deleted".to_string(), |trash| format!("moved to the {trash}"));
         let index = self.selected;
         self.reload();
         let count = self.macros.as_ref().map(Vec::len).unwrap_or(0);
@@ -768,18 +770,13 @@ impl Runner {
     }
 }
 
-/// The system Trash, where deleted recordings go so they can be restored (macOS; elsewhere they are removed).
-pub(crate) fn trash_dir() -> Option<PathBuf> {
-    crate::platform::files::trash_dir(&home())
-}
-
-/// Moves a recording's folder to `trash` (or deletes it without one). Refuses anything that is not a real
-/// folder directly inside one of the macro folders, so a linked repository is never touched.
+/// Deletes a recording's folder with `delete`. Refuses anything that is not a real folder directly inside one of
+/// the macro folders, so a linked repository is never touched.
 fn remove_recording(
     dir: &std::path::Path,
     sources: &[PathBuf],
-    trash: Option<&std::path::Path>,
-) -> Result<String, String> {
+    delete: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !meta.is_dir() {
         return Err(format!("{} is a link, not a recording folder; remove it yourself", dir.display()));
@@ -789,23 +786,7 @@ fn remove_recording(
     if !inside {
         return Err(format!("{} is not in a macro folder; remove it yourself", dir.display()));
     }
-    match trash {
-        Some(trash) => {
-            let name = dir.file_name().ok_or("bad folder name")?;
-            let mut to = trash.join(name);
-            let mut n = 2;
-            while to.exists() {
-                to = trash.join(format!("{} {n}", name.to_string_lossy()));
-                n += 1;
-            }
-            std::fs::rename(dir, &to).map_err(|e| format!("cannot move to the Trash: {e}"))?;
-            Ok("moved to the Trash".into())
-        }
-        None => {
-            std::fs::remove_dir_all(dir).map_err(|e| format!("cannot delete: {e}"))?;
-            Ok("deleted".into())
-        }
-    }
+    delete(dir).map_err(|e| format!("cannot delete: {e}"))
 }
 
 /// Runs the macro command line through the system shell.
@@ -921,21 +902,19 @@ mod tests {
     fn only_recording_folders_inside_the_macro_folder_are_removed() {
         let base = std::env::temp_dir().join(format!("psconnector-del-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let (macros, trash, repo) = (base.join("macros"), base.join("trash"), base.join("repo"));
-        for d in [macros.join("Run"), trash.clone(), repo.clone()] {
+        let (macros, repo) = (base.join("macros"), base.join("repo"));
+        for d in [macros.join("Run"), repo.clone()] {
             std::fs::create_dir_all(d).unwrap();
         }
         std::os::unix::fs::symlink(&repo, macros.join("linked")).unwrap();
         let sources = vec![macros.clone()];
-        let err = remove_recording(&macros.join("linked"), &sources, Some(&trash)).unwrap_err();
+        let never = |dir: &std::path::Path| -> std::io::Result<()> { panic!("deletes {}", dir.display()) };
+        let err = remove_recording(&macros.join("linked"), &sources, never).unwrap_err();
         assert!(err.contains("link"), "{err}");
         assert!(repo.is_dir(), "a linked repository is never touched");
-        assert!(remove_recording(&repo, &sources, Some(&trash)).unwrap_err().contains("not in a macro folder"));
-        assert_eq!(remove_recording(&macros.join("Run"), &sources, Some(&trash)).unwrap(), "moved to the Trash");
-        assert!(!macros.join("Run").exists() && trash.join("Run").is_dir());
-        std::fs::create_dir_all(macros.join("Run")).unwrap();
-        remove_recording(&macros.join("Run"), &sources, Some(&trash)).unwrap();
-        assert!(trash.join("Run 2").is_dir(), "a second one with the same name is kept apart");
+        assert!(remove_recording(&repo, &sources, never).unwrap_err().contains("not in a macro folder"));
+        remove_recording(&macros.join("Run"), &sources, |dir| std::fs::remove_dir_all(dir)).unwrap();
+        assert!(!macros.join("Run").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -1,9 +1,9 @@
 //! Windows.
 
 mod guide_window;
+mod recycle_bin;
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use psconnector::Button;
@@ -19,6 +19,7 @@ pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
 pub(crate) use super::web_view::GuideView;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
+pub(super) use recycle_bin::move_to_trash;
 pub(super) const GUIDE_VIEW: bool = true;
 
 /// The page's view (its `ICoreWebView2`), for the handlers it calls.
@@ -69,9 +70,7 @@ pub(super) fn interrupt(child: &mut Child) {
     let _ = child.kill();
 }
 
-pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
-    None
-}
+pub(super) const TRASH: Option<&str> = Some("Recycle Bin");
 
 /// WSAENETUNREACH, WSAEHOSTUNREACH
 pub(super) const UNREACHABLE: [i32; 2] = [10051, 10065];

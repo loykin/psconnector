@@ -287,20 +287,10 @@ impl Profiles {
             let p = self.games.remove(i);
             let _ = std::fs::remove_file(self.path(&p.id));
             let folder = self.dir.join(&p.id);
-            if folder.exists() {
-                let trash = std::env::home_dir().and_then(|h| crate::platform::files::trash_dir(&h));
-                let moved = trash.is_some_and(|t| {
-                    let mut to = t.join(format!("{} notes", p.name));
-                    let mut n = 2;
-                    while to.exists() {
-                        to = t.join(format!("{} notes {n}", p.name));
-                        n += 1;
-                    }
-                    std::fs::rename(&folder, to).is_ok()
-                });
-                if !moved {
-                    let _ = std::fs::remove_dir_all(&folder);
-                }
+            if folder.exists()
+                && let Err(e) = crate::platform::files::delete(&folder)
+            {
+                log::warn!("{}: its documents stay in {}: {e}", p.name, folder.display());
             }
         }
     }

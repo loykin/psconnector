@@ -260,8 +260,7 @@ impl Notebook {
                     ui.menu_button("Delete", |ui| {
                         ui.label(format!("Delete “{name}”?"));
                         if theme::destructive(ui, true, "Delete").clicked() {
-                            let trash = std::env::home_dir().and_then(|h| crate::platform::files::trash_dir(&h));
-                            match docs.delete(&name, trash.as_deref()) {
+                            match docs.delete(&name) {
                                 Ok(()) => {
                                     self.saved.pins.remove(&name);
                                     self.persist(docs);

@@ -8,10 +8,9 @@ mod metal;
 mod metalfx;
 mod present_time;
 mod text_input;
+mod trash;
 mod vision;
 mod web_login;
-
-use std::path::{Path, PathBuf};
 
 use psconnector::Button;
 
@@ -24,6 +23,7 @@ pub(crate) use metalfx::UPSCALERS;
 pub(super) use present_time::{frame_drawn, take as take_present_times};
 
 pub(super) use text_input::set_text_input;
+pub(super) use trash::move_to_trash;
 pub(super) use vision::read_text;
 pub(super) use web_login::run as run_web_login;
 
@@ -34,9 +34,7 @@ pub(super) use guide_page::{PageView, prepare as prepare_page, set_user_agent};
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) const GUIDE_VIEW: bool = true;
 
-pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
-    Some(home.join(".Trash")).filter(|p| p.is_dir())
-}
+pub(super) const TRASH: Option<&str> = Some("Trash");
 
 pub(super) const UI_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
 

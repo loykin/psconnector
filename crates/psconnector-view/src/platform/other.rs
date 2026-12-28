@@ -16,8 +16,10 @@ pub(super) const GUIDE_VIEW: bool = false;
 
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
 
-pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
-    None
+pub(super) const TRASH: Option<&str> = None;
+
+pub(super) fn move_to_trash(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 pub(crate) const FOLDER_DIALOG: bool = false;

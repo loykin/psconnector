@@ -46,7 +46,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     feature("Sign-in window", Yes, Yes),
     feature("Folder dialog", Yes, Yes),
     feature("Advice on the network permission", Yes, NotNeeded("there is no such permission")),
-    feature("Deleted recordings and notes go to the trash", Yes, Missing("they are deleted for good")),
+    feature("Deleted recordings and notes go to the trash", Yes, Yes),
     feature("Stopping a macro lets it clean up", Yes, Missing("the macro is ended at once")),
     feature("Touchpad click on a pad without a driver", Yes, Missing("not tried: the button does nothing")),
 ];
@@ -110,10 +110,11 @@ mod tests {
     /// The list says what the code has, where the code can be asked.
     #[test]
     fn the_list_agrees_with_the_code() {
-        use crate::platform::{desktop, gpu_upscale, guide_view, network};
+        use crate::platform::{desktop, files, gpu_upscale, guide_view, network};
         let facts = [
             ("The system's own window upscaler", !gpu_upscale::UPSCALERS.is_empty()),
             ("Guide page inside the window", guide_view::AVAILABLE),
+            ("Deleted recordings and notes go to the trash", files::TRASH.is_some()),
             ("Folder dialog", desktop::FOLDER_DIALOG),
             ("Advice on the network permission", network::PERMISSION.is_some()),
         ];

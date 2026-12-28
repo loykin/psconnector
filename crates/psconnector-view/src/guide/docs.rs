@@ -143,21 +143,14 @@ impl Docs {
         Ok(to)
     }
 
-    /// Removes a document: into `trash` where there is one, else deleted.
-    pub(crate) fn delete(&self, name: &str, trash: Option<&Path>) -> Result<(), String> {
+    /// Deletes a document (into the system's trash where there is one).
+    pub(crate) fn delete(&self, name: &str) -> Result<(), String> {
+        self.delete_with(name, crate::platform::files::delete)
+    }
+
+    fn delete_with(&self, name: &str, delete: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), String> {
         let path = self.path(name)?;
-        if let Some(trash) = trash {
-            let mut to = trash.join(format!("{}.md", doc_name(name)?));
-            let mut n = 2;
-            while to.exists() {
-                to = trash.join(format!("{} {n}.md", doc_name(name)?));
-                n += 1;
-            }
-            if std::fs::rename(&path, &to).is_ok() {
-                return Ok(());
-            }
-        }
-        std::fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))
+        delete(&path).map_err(|e| format!("cannot delete {name}: {e}"))
     }
 
     /// Ticks, clears or turns a checklist item; returns its new state.
@@ -297,10 +290,9 @@ mod tests {
         assert_eq!(docs.list(), vec!["Bosses".to_string(), "Route".into()]);
         assert!(docs.rename("Route", "Bosses").is_err());
         assert_eq!(docs.rename("Route", "Main route"), Ok("Main route".into()));
-        let trash = dir.join("trash");
-        std::fs::create_dir_all(&trash).unwrap();
-        docs.delete("Main route", Some(&trash)).unwrap();
-        assert!(trash.join("Main route.md").exists());
+        assert!(docs.delete_with("Main route", |_| Err(std::io::ErrorKind::Other.into())).is_err());
+        assert_eq!(docs.list().len(), 2, "kept when it cannot be deleted");
+        docs.delete_with("Main route", |path| std::fs::remove_file(path)).unwrap();
         assert_eq!(docs.list(), vec!["Bosses".to_string()]);
         assert!(docs.read("../secret").is_err());
         let _ = std::fs::remove_dir_all(&dir);
