@@ -12,8 +12,8 @@ use windows_core::{HSTRING, Interface as _};
 
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    LOCAL_NETWORK_SETTINGS, NATIVE_FRAMES, current_headroom, frame_drawn, hide_pointer_until_moved, install_drawables,
-    install_present_times, potential_headroom, set_fullscreen, set_text_input, take_present_times,
+    NATIVE_FRAMES, NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom,
+    prepare_display, set_fullscreen, set_text_input, take_present_times,
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
@@ -24,8 +24,8 @@ pub(super) const GUIDE_VIEW: bool = true;
 /// The page's view (its `ICoreWebView2`), for the handlers it calls.
 pub(super) type PageView = *mut c_void;
 
-/// WebView2 handles the editing shortcuts itself, so this only returns the view.
-pub(super) fn install_guide_keys(view: &wry::WebView) -> PageView {
+/// Nothing to add: WebView2 handles the editing shortcuts itself.
+pub(super) fn prepare_page(view: &wry::WebView) -> PageView {
     use wry::WebViewExtWindows as _;
     view.webview().as_raw()
 }
@@ -72,6 +72,9 @@ pub(super) fn interrupt(child: &mut Child) {
 pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
     None
 }
+
+/// WSAENETUNREACH, WSAEHOSTUNREACH
+pub(super) const UNREACHABLE: [i32; 2] = [10051, 10065];
 
 pub(super) const UI_FONT: &str = "C:\\Windows\\Fonts\\malgun.ttf";
 

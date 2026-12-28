@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-pub(super) const LOCAL_NETWORK_SETTINGS: Option<&str> = None;
+pub(super) const NETWORK_PERMISSION: Option<&super::network::Permission> = None;
 
 pub(super) fn potential_headroom() -> f32 {
     1.0
@@ -13,15 +13,13 @@ pub(super) fn current_headroom() -> f32 {
     1.0
 }
 
-pub(super) fn install_drawables() {}
+pub(super) fn prepare_display(_measure: bool) {}
 
 pub(super) fn set_fullscreen(_on: bool) {}
 
 pub(super) fn hide_pointer_until_moved() {}
 
 pub(super) fn set_text_input(_on: bool) {}
-
-pub(super) fn install_present_times() {}
 
 pub(super) fn frame_drawn(_seq: u64, _age: Duration) {}
 
@@ -30,7 +28,7 @@ pub(super) fn take_present_times() -> Vec<f32> {
 }
 
 pub(super) fn read_text(_png: &[u8]) -> Result<Vec<String>, String> {
-    Err("OCR is only supported on macOS for now".into())
+    Err("text recognition is not available on this system yet".into())
 }
 
 pub(super) const NATIVE_FRAMES: &str = "copied (no native frames on this platform)";

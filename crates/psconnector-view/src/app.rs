@@ -46,10 +46,8 @@ pub(crate) fn run(args: Args) -> Result<()> {
     // an address given on the command line is connected to as it is; otherwise the start screen finds the
     // console used last time by its id (its address may have changed) and connects to it
     let host = args.host;
-    crate::platform::display::install_drawables();
-    if crate::platform::display::measure_present_times() {
-        crate::platform::display::install_present_times();
-    }
+    crate::platform::features::log_missing();
+    crate::platform::display::prepare();
     let options = eframe::NativeOptions {
         viewport: {
             let v = egui::ViewportBuilder::default().with_title("PsConnector").with_inner_size([1280.0, 760.0]);
@@ -134,7 +132,7 @@ fn outputs(launch: &Launch, session: &Arc<Mutex<Option<Arc<Shared>>>>) -> Output
 /// later on screen. Measured with PSCONNECTOR_MEASURE_PRESENT on a 60 Hz display (1080p60): decoded to on
 /// screen p50 37-41 ms with 2, 21-28 ms with 1, both at a steady 60 fps. Showing frames without vsync
 /// (Immediate) was worse on macOS: fewer frames shown and later. PSCONNECTOR_FRAME_LATENCY overrides it.
-/// In full screen the layer keeps one drawable more (`platform::display::install_drawables`).
+/// A system may keep one more in full screen (`platform::display::set_fullscreen`).
 pub(crate) fn frame_latency() -> u32 {
     std::env::var("PSCONNECTOR_FRAME_LATENCY").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
 }

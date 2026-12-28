@@ -7,7 +7,8 @@ use std::time::Duration;
 use eframe::egui;
 use psconnector::{Client, Options, VideoCodec, ddp, profile, psn, register};
 
-use crate::platform::desktop::{LOCAL_NETWORK_SETTINGS, open_url};
+use crate::platform::desktop::open_url;
+use crate::platform::network;
 use crate::quality::Quality;
 use crate::ui::theme::icon;
 use crate::ui::{settings, theme};
@@ -842,16 +843,12 @@ fn no_console(ui: &mut egui::Ui, searching: bool) {
             ui,
             "Check that it is on (or in rest mode with Remote Play enabled) and on this network, or type its address below.",
         ));
-        if let Some(page) = LOCAL_NETWORK_SETTINGS.filter(|_| !searching) {
+        if let Some(permission) = network::PERMISSION.filter(|_| !searching) {
             ui.add_space(4.0);
-            ui.label(theme::muted(
-                ui,
-                "If it is, macOS may be blocking PsConnector: turn it on in System Settings → Privacy & Security → \
-                 Local Network, then search again.",
-            ));
+            ui.label(theme::muted(ui, format!("If it is, {}, then search again.", permission.advice)));
             ui.add_space(4.0);
-            if theme::secondary(ui, true, "Open System Settings").clicked() {
-                open_page(page);
+            if theme::secondary(ui, true, permission.button).clicked() {
+                open_page(permission.page);
             }
         }
     });
@@ -867,17 +864,18 @@ fn explain_error(e: &str) -> (Option<String>, String) {
         return (title.or_else(|| Some("Disconnected".into())), body);
     }
     let addr = e.split(':').next().unwrap_or("").trim();
-    if e.contains("os error 51") || e.contains("os error 65") || e.contains("Network is unreachable") {
+    if network::unreachable(e) {
         let title = if addr.is_empty() || addr.contains(' ') {
             "Cannot reach the PS5".into()
         } else {
             format!("Cannot reach {addr}")
         };
+        let permission = network::PERMISSION.map(|p| format!(" {}.", p.advice)).unwrap_or_default();
         return (
             Some(title),
             format!(
-                "Direct connections to the PS5 are blocked or routed elsewhere ({}). A VPN that covers this network does this; \
-                 on macOS the app may also need Local Network access (System Settings → Privacy & Security → Local Network).",
+                "Direct connections to the PS5 are blocked or routed elsewhere ({}). A VPN that covers this network \
+                 does this.{permission}",
                 e.rsplit(':').next().unwrap_or(e).trim()
             ),
         );
@@ -894,8 +892,14 @@ mod tests {
         let (title, body) = explain_error(&format!("{LOST}console disconnected: Client Shutdown"));
         assert_eq!(title.as_deref(), Some("Disconnected"));
         assert_eq!(body, "console disconnected: Client Shutdown");
-        let (title, _) = explain_error(&format!("{LOST}UDP receive failed repeatedly: No route (os error 65)"));
+        // the system's own error, with its number and its words
+        let no_route = std::io::Error::from_raw_os_error(network::NO_ROUTE);
+        let (title, _) = explain_error(&format!("{LOST}UDP receive failed repeatedly: {no_route}"));
         assert_eq!(title.as_deref(), Some("Cannot reach the PS5"));
+    }
+
+    fn network_button() -> &'static str {
+        network::PERMISSION.map_or("Open System Settings", |p| p.button)
     }
 
     /// Only a search that is over and found nothing points at the permission, where the system has one.
@@ -912,10 +916,10 @@ mod tests {
                 true,
             );
         h.run_steps(3);
-        assert!(h.query_by_label("Open System Settings").is_none());
+        assert!(h.query_by_label(network_button()).is_none());
         *h.state_mut() = false;
         h.run_steps(3);
-        assert_eq!(h.query_by_label("Open System Settings").is_some(), LOCAL_NETWORK_SETTINGS.is_some());
+        assert_eq!(h.query_by_label(network_button()).is_some(), network::PERMISSION.is_some());
         if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_NO_CONSOLE") {
             h.render().unwrap().save(to).unwrap();
         }

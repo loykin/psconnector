@@ -6,8 +6,8 @@ use psconnector::Button;
 
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    LOCAL_NETWORK_SETTINGS, NATIVE_FRAMES, current_headroom, frame_drawn, hide_pointer_until_moved, install_drawables,
-    install_present_times, potential_headroom, set_fullscreen, set_text_input, take_present_times,
+    NATIVE_FRAMES, NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom,
+    prepare_display, set_fullscreen, set_text_input, take_present_times,
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
@@ -23,6 +23,9 @@ pub(super) fn trash_dir(_home: &Path) -> Option<PathBuf> {
 pub(crate) const FOLDER_DIALOG: bool = false;
 
 pub(crate) fn choose_folder(_from: &Path, _done: impl FnOnce(PathBuf) + Send + 'static) {}
+
+/// ENETUNREACH, EHOSTUNREACH
+pub(super) const UNREACHABLE: [i32; 2] = [libc::ENETUNREACH, libc::EHOSTUNREACH];
 
 pub(super) const UI_FONT: &str = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf";
 

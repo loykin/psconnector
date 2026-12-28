@@ -6,6 +6,7 @@
 
 #[cfg(not(target_os = "macos"))]
 mod fallback;
+pub(crate) mod features;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod folder_dialog;
 #[cfg(target_os = "macos")]
@@ -79,14 +80,38 @@ pub(crate) mod desktop {
         super::imp::open_url(url)
     }
 
-    /// The page of the system's settings that holds the local network permission, on a system that asks for one.
-    pub(crate) const LOCAL_NETWORK_SETTINGS: Option<&str> = super::imp::LOCAL_NETWORK_SETTINGS;
-
     /// Whether the system has a folder dialog, and asking for a folder with it.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) use super::folder_dialog::{FOLDER_DIALOG, choose_folder};
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     pub(crate) use super::imp::{FOLDER_DIALOG, choose_folder};
+}
+
+/// Reaching the console over the network.
+pub(crate) mod network {
+    /// A permission the system asks for before a program may reach other devices on the network.
+    #[allow(dead_code)] // made only by a system that asks for one
+    pub(crate) struct Permission {
+        /// What may be wrong and what to do about it, a sentence without its full stop
+        pub(crate) advice: &'static str,
+        /// The button that opens `page`
+        pub(crate) button: &'static str,
+        /// The page of the system's settings (for `desktop::open_url`)
+        pub(crate) page: &'static str,
+    }
+
+    /// None where no permission is needed.
+    pub(crate) const PERMISSION: Option<&Permission> = super::imp::NETWORK_PERMISSION;
+
+    /// The system's error number for "no route to host".
+    #[cfg(test)]
+    pub(crate) const NO_ROUTE: i32 = super::imp::UNREACHABLE[1];
+
+    /// Whether an error's text says that the network or the host cannot be reached.
+    pub(crate) fn unreachable(error: &str) -> bool {
+        super::imp::UNREACHABLE.iter().any(|code| error.contains(&format!("os error {code})")))
+            || error.contains("Network is unreachable")
+    }
 }
 
 /// Game controllers as the system presents them.
@@ -118,9 +143,10 @@ pub(crate) mod display {
         super::imp::current_headroom()
     }
 
-    /// Sets up the window's swap chain to keep one drawable more in full screen, where that helps.
-    pub(crate) fn install_drawables() {
-        super::imp::install_drawables()
+    /// Called once before the window opens: whatever the system needs to show frames early and evenly, and to
+    /// measure when they reach the screen if PSCONNECTOR_MEASURE_PRESENT=1 asks for it.
+    pub(crate) fn prepare() {
+        super::imp::prepare_display(std::env::var("PSCONNECTOR_MEASURE_PRESENT").as_deref() == Ok("1"))
     }
 
     /// Tells whether the window is in full screen (before the frame that follows the change is painted).
@@ -132,16 +158,6 @@ pub(crate) mod display {
     /// has moved inside the window, and going into full screen counts as leaving it.
     pub(crate) fn hide_pointer_until_moved() {
         super::imp::hide_pointer_until_moved()
-    }
-
-    /// Whether to measure when frames reach the screen (PSCONNECTOR_MEASURE_PRESENT=1).
-    pub(crate) fn measure_present_times() -> bool {
-        std::env::var("PSCONNECTOR_MEASURE_PRESENT").as_deref() == Ok("1")
-    }
-
-    /// Starts measuring when frames reach the screen, where the system can tell.
-    pub(crate) fn install_present_times() {
-        super::imp::install_present_times()
     }
 
     /// The window drew video frame `seq`, decoded `age` ago.

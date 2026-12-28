@@ -60,8 +60,9 @@ A change is done when all of these pass, run here, not assumed from a report:
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. `scripts/check-platform.sh` (no platform checks outside the platform modules)
-5. `scripts/check-docs.py` (every link, heading and file path the documents name exists)
-6. For video, controller, sound or protocol changes: a real session on the console (below).
+5. `scripts/check-windows.sh` (the code for Windows, warnings as errors; it runs nothing)
+6. `scripts/check-docs.py` (every link, heading and file path the documents name exists)
+7. For video, controller, sound or protocol changes: a real session on the console (below).
 
 CI runs the same on macOS and Windows. Windows builds the code paths macOS does not (`hw/none.rs`,
 `platform/windows`), so:

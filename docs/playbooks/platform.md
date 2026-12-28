@@ -9,9 +9,19 @@
   video decoding, `psconnector/src/video/hw/`. `cfg(target_os)`, `cfg(unix)`, `cfg(windows)` and `cfg!(...)`
   appear nowhere else (tests excepted); `scripts/check-platform.sh` fails the build otherwise.
 - **Do** expose a feature as a module of `platform/mod.rs` (`process`, `files`, `desktop`, `hid`,
-  `display`, `video_surface`, `gpu_upscale`, `text`, `web_login`, `guide_view`) that the rest of the app
+  `network`, `display`, `video_surface`, `gpu_upscale`, `text`, `web_login`, `guide_view`) that the rest of the app
   calls; each
   system's module (`macos/`, `windows/`, `other.rs`) implements the same items.
+- **Do** solve a feature once, in shared code: first look for a way that is the same on every system (egui, wgpu,
+  wry, winit or plain Rust). What is left for the systems is as small as it can be, and rules (which address gets
+  which page) stay shared.
+- **Do** shape the interface as the feature or a fact, not as one system's way of doing it: `display::prepare`,
+  not "install drawables"; `network::PERMISSION` with its advice and page, not "macOS may be blocking" in a
+  screen. Error numbers, settings pages and names of system parts belong to the system's module.
+- **Do** write a feature for macOS and Windows in the same change. Give it a line in `platform/features.rs`, where
+  every system answers: yes, not needed (why), or missing (what happens instead).
+  [Systems](../reference/systems.md) is written from that list, a test keeps the two the same, and the app
+  logs what is missing at the start. Say it before starting when a system will be left out.
 - **Do** answer "not available" where a system has no way (`fallback.rs`), so callers ask instead of
   checking which system they are on. An optional capability says that it cannot (`presentedTime` where the
   system does not report it).
@@ -31,10 +41,10 @@
 
 ## Checking
 
-- **Do** build the other systems' paths before pushing. Without their toolchains here, point the selectors
-  in `video/hw/mod.rs` and `platform/mod.rs` at `none.rs` and the fallback (`cfg(any())` / `cfg(not(any()))`)
-  for one `cargo clippy -p psconnector -p psconnector-view --all-targets -- -D warnings` and put them back;
-  CI builds Windows with `-D warnings` ([workflow](workflow.md#done-means-checked)).
+- **Do** run `scripts/check-windows.sh` before committing: it checks all the code for Windows on this computer,
+  `platform/windows` and its tests included ([workflow](workflow.md#done-means-checked)). It runs nothing.
+- **Do** give Windows code a test that CI can run there, with the real system part where it can be had
+  (`each_page_is_asked_for_as_its_browser` opens a WebView2). CI has no PS5, controller or display to look at.
 - **Do** mark a contract item that only some systems use (a `DecodeError` only hardware decoders make,
   `Commands::separate` for a system upscaler) `#[allow(dead_code)]` with a comment saying so, rather than
   a platform check.

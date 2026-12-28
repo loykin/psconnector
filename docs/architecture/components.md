@@ -174,11 +174,12 @@ Rules: [platform playbook](../playbooks/platform.md).
 
 ```text
 psconnector-view/src/platform/
-  mod.rs        the OS-facing interface (process, files, desktop, hid, display, video_surface, gpu_upscale,
+  mod.rs        the OS-facing interface (process, files, desktop, network, hid, display, video_surface, gpu_upscale,
                 text, text_input, web_login, guide_view) and the one place that picks an implementation
   macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, metalfx.rs, vision.rs, web_login.rs,
-                text_input.rs (Korean and other input methods)
-  windows/      shell, signals, font, browser, sign-in window
+                guide_page.rs, text_input.rs (Korean and other input methods)
+  windows/      shell, signals, font, browser, sign-in window, guide page
+  features.rs   what each system has, needs not or lacks (docs/reference/systems.md is written from it)
   other.rs      other systems (Linux and other Unixes)
   unix.rs       shared by macOS and other Unixes: signals, sh, stopping a macro
   fallback.rs   what a system without a feature answers ("not available"), shared

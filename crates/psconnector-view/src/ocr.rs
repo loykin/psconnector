@@ -1,6 +1,6 @@
 //! Text recognition on a cropped frame.
 //!
-//! The recognition itself is the system's (`platform::text`: Vision on macOS; not available elsewhere yet).
+//! The recognition itself is the system's (`platform::text`).
 
 use psconnector::Frame;
 

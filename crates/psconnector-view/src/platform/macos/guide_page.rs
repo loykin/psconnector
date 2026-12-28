@@ -19,8 +19,8 @@ static ORIGINAL: OnceLock<Imp> = OnceLock::new();
 /// The page's view, for the handlers it calls.
 pub(crate) type PageView = *mut AnyObject;
 
-/// Wraps the view's `performKeyEquivalent:` (once, for its class) and returns the view.
-pub(crate) fn install(view: &wry::WebView) -> PageView {
+/// Makes the editing shortcuts reach the page: wraps the view's `performKeyEquivalent:` (once, for its class).
+pub(crate) fn prepare(view: &wry::WebView) -> PageView {
     let view = Retained::as_ptr(&view.webview()).cast::<AnyObject>().cast_mut();
     // SAFETY: the view is alive; the replacement has the method's signature and calls the original
     unsafe {

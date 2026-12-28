@@ -2,7 +2,7 @@
 
 mod display;
 mod drawables;
-mod guide_keys;
+mod guide_page;
 mod guide_window;
 mod metal;
 mod metalfx;
@@ -18,10 +18,10 @@ use psconnector::Button;
 pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
 
 pub(super) use display::{current_headroom, hide_pointer_until_moved, potential_headroom};
-pub(super) use drawables::{install as install_drawables, set_fullscreen};
+pub(super) use drawables::set_fullscreen;
 pub(crate) use metal::MetalFrames as NativeFrames;
 pub(crate) use metalfx::UPSCALERS;
-pub(super) use present_time::{frame_drawn, install as install_present_times, take as take_present_times};
+pub(super) use present_time::{frame_drawn, take as take_present_times};
 
 pub(super) use text_input::set_text_input;
 pub(super) use vision::read_text;
@@ -30,7 +30,7 @@ pub(super) use web_login::run as run_web_login;
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 
 pub(crate) use super::web_view::GuideView;
-pub(super) use guide_keys::{install as install_guide_keys, set_user_agent};
+pub(super) use guide_page::{PageView, prepare as prepare_page, set_user_agent};
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) const GUIDE_VIEW: bool = true;
 
@@ -40,9 +40,21 @@ pub(super) fn trash_dir(home: &Path) -> Option<PathBuf> {
 
 pub(super) const UI_FONT: &str = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
 
-/// Opens at Privacy & Security, the list "Local Network" is in: macOS 27 has no address for that page itself.
-pub(super) const LOCAL_NETWORK_SETTINGS: Option<&str> =
-    Some("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
+pub(super) const NETWORK_PERMISSION: Option<&super::network::Permission> = Some(&super::network::Permission {
+    advice: "macOS may be blocking PsConnector: turn it on in System Settings → Privacy & Security → Local Network",
+    button: "Open System Settings",
+    // Privacy & Security, the list "Local Network" is in: macOS 27 has no address for that page itself
+    page: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+});
+
+pub(super) const UNREACHABLE: [i32; 2] = [libc::ENETUNREACH, libc::EHOSTUNREACH];
+
+pub(super) fn prepare_display(measure: bool) {
+    drawables::install();
+    if measure {
+        present_time::install();
+    }
+}
 
 pub(super) fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("open").arg(url).spawn().map(drop)

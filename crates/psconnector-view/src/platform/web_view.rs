@@ -139,7 +139,7 @@ impl GuideView {
     ) -> Option<Self> {
         use super::guide_view::Event;
         let (loaded, titled, opened) = (events.clone(), events.clone(), events.clone());
-        let page = std::rc::Rc::new(std::cell::Cell::new(None));
+        let page = std::rc::Rc::new(std::cell::Cell::new(None::<super::imp::PageView>));
         let going = page.clone();
         let view = wry::WebViewBuilder::new()
             .with_visible(false)
@@ -169,7 +169,7 @@ impl GuideView {
             .build_as_child(parent);
         match view {
             Ok(view) => {
-                page.set(Some(super::imp::install_guide_keys(&view)));
+                page.set(Some(super::imp::prepare_page(&view)));
                 Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None, host: None })
             }
             Err(e) => {
