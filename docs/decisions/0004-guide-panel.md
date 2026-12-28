@@ -136,7 +136,8 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
   changes), hidden when the panel is closed, the start page shows, or the window is in full screen. A
   system without a web view opens addresses in the default browser. The view keeps its site data
   (cookies, consents, a site's sign-in), unlike the PSN sign-in window, which keeps nothing. It presents
-  itself as Safari on an iPhone, so sites serve the narrow layout the panel's width needs.
+  itself as Safari on an iPhone, so sites serve the narrow layout the panel's width needs
+  (a search on Google gets the page for a computer, which fits and keeps its search box in place).
 - **Notes tab is a notebook per game:** the game's Markdown documents, picked by name, one shown rendered
   by egui (headings, lists, links, checklists). A checklist is edited in place: a checkbox ticks an item,
   a click on an item's text edits it, × removes it, and "+ Add item" under the checklist adds one; each

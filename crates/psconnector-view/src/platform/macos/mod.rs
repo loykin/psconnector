@@ -2,6 +2,7 @@
 
 mod display;
 mod drawables;
+mod guide_keys;
 mod guide_window;
 mod metal;
 mod metalfx;
@@ -29,6 +30,7 @@ pub(super) use web_login::run as run_web_login;
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 
 pub(crate) use super::web_view::GuideView;
+pub(super) use guide_keys::{install as install_guide_keys, set_user_agent};
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) const GUIDE_VIEW: bool = true;
 

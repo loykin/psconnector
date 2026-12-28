@@ -100,6 +100,26 @@ unsafe impl Send for GuideView {}
 const PHONE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 \
     (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
+/// What it says to a search on Google, whose page for a computer fits the panel too. The one for a phone moves
+/// the search box to the top when it is clicked and covers the page with suggestions.
+const COMPUTER_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
+    (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
+
+/// Which of the two an address gets. None: leave it as it is, since the address may be of a frame in the page
+/// (Google puts its own there, and other sites put its sign-in and checks in theirs). A frame of another site does
+/// switch a search page to the phone; the page stays as it is, and the next search switches back.
+fn user_agent_for(url: &str) -> Option<&'static str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.starts_with("google.") {
+        return matches!(path, "" | "/" | "/search" | "/webhp").then_some(COMPUTER_USER_AGENT);
+    }
+    let googles = host.contains(".google.") || host.ends_with(".gstatic.com");
+    (!googles).then_some(PHONE_USER_AGENT)
+}
+
 /// Added to every page: drops a double click's second press where the page has moved its search box away.
 const PAGE_SCRIPT: &str = include_str!("guide_page.js");
 
@@ -119,10 +139,19 @@ impl GuideView {
     ) -> Option<Self> {
         use super::guide_view::Event;
         let (loaded, titled, opened) = (events.clone(), events.clone(), events.clone());
+        let page = std::rc::Rc::new(std::cell::Cell::new(None));
+        let going = page.clone();
         let view = wry::WebViewBuilder::new()
             .with_visible(false)
             .with_user_agent(PHONE_USER_AGENT)
             .with_initialization_script(PAGE_SCRIPT)
+            .with_navigation_handler(move |url| {
+                if let (Some(view), Some(agent)) = (going.get(), user_agent_for(&url)) {
+                    // SAFETY: the view itself calls this, on the main thread
+                    unsafe { super::imp::set_user_agent(view, agent) };
+                }
+                true
+            })
             .with_on_page_load_handler(move |event, url| {
                 let _ = loaded.send(match event {
                     wry::PageLoadEvent::Started => Event::Started(url),
@@ -140,6 +169,7 @@ impl GuideView {
             .build_as_child(parent);
         match view {
             Ok(view) => {
+                page.set(Some(super::imp::install_guide_keys(&view)));
                 Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None, host: None })
             }
             Err(e) => {
@@ -259,5 +289,101 @@ impl GuideView {
                 let _ = events.send(super::guide_view::Event::Scroll(url.clone(), f.clamp(0.0, 1.0)));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only Google's search gets the page for a computer; the addresses of frames change nothing.
+    #[test]
+    fn a_search_gets_the_page_for_a_computer() {
+        for url in ["https://www.google.com/search?q=map", "https://www.google.co.kr/", "https://google.com"] {
+            assert_eq!(user_agent_for(url), Some(COMPUTER_USER_AGENT), "{url}");
+        }
+        for url in ["https://namu.wiki/w/a", "https://www.inven.co.kr/search?q=google.com", "http://notgoogle.com/"] {
+            assert_eq!(user_agent_for(url), Some(PHONE_USER_AGENT), "{url}");
+        }
+        for url in ["about:blank", "https://ogs.google.com/widget", "https://www.google.com/recaptcha/api2/anchor"] {
+            assert_eq!(user_agent_for(url), None, "{url}");
+        }
+    }
+
+    /// A real view gets each page as the browser meant for it, already in the request for that page, whether the
+    /// app or the page before opens it. Not on macOS, where a view needs the process's main thread.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn each_page_is_asked_for_as_its_browser() {
+        // the view checks that it is on the thread of this name
+        std::thread::Builder::new().name("main".into()).spawn(visit_pages).unwrap().join().unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    fn visit_pages() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+        use tao::event_loop::{ControlFlow, EventLoopBuilder};
+        use tao::platform::run_return::EventLoopExtRunReturn as _;
+        use tao::platform::windows::EventLoopBuilderExtWindows as _;
+
+        // answers every page and reports its path and whether a phone asked
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (asked, requests) = channel();
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                let asked = asked.clone();
+                // a browser also opens connections it sends nothing on
+                std::thread::spawn(move || {
+                    let head: Vec<String> = BufReader::new(stream.try_clone().unwrap())
+                        .lines()
+                        .map_while(Result::ok)
+                        .take_while(|l| !l.is_empty())
+                        .collect();
+                    let Some(path) = head.first().and_then(|l| l.split(' ').nth(1)) else { return };
+                    if !path.starts_with("/favicon") {
+                        let phone =
+                            head.iter().any(|l| l.to_lowercase().starts_with("user-agent:") && l.contains("iPhone"));
+                        let _ = asked.send((path.to_string(), phone));
+                    }
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    );
+                });
+            }
+        });
+        // a name under localhost is this computer; its first part is what marks it as Google's
+        let site = |n: u32| format!("http://127.0.0.1:{port}/site?{n}");
+        let search = |n: u32| format!("http://google.localhost:{port}/search?q={n}");
+
+        let mut event_loop = EventLoopBuilder::<()>::with_user_event().with_any_thread(true).build();
+        let window = tao::window::WindowBuilder::new().with_visible(false).build(&event_loop).unwrap();
+        let (events, happened) = channel();
+        let mut guide = GuideView::new(&window, events).expect("a web view");
+        guide.load(&site(1), 0.0);
+        let (mut loaded, end) = (0, Instant::now() + Duration::from_secs(60));
+        event_loop.run_return(|_, _, flow| {
+            *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50));
+            while let Ok(event) = happened.try_recv() {
+                if !matches!(event, crate::platform::guide_view::Event::Loaded(_)) {
+                    continue;
+                }
+                loaded += 1;
+                match loaded {
+                    1 => guide.load(&search(1), 0.0),
+                    2 => guide.view.evaluate_script(&format!("location.href = '{}'", site(2))).unwrap(),
+                    3 => guide.view.evaluate_script(&format!("location.href = '{}'", search(2))).unwrap(),
+                    _ => {}
+                }
+            }
+            if loaded >= 4 || Instant::now() > end {
+                *flow = ControlFlow::Exit;
+            }
+        });
+        let requests: Vec<(String, bool)> = requests.try_iter().collect();
+        let expected = [("/site?1", true), ("/search?q=1", false), ("/site?2", true), ("/search?q=2", false)];
+        assert_eq!(requests, expected.map(|(path, phone)| (path.to_string(), phone)));
     }
 }

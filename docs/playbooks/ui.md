@@ -78,7 +78,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
   the start page shows, the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
-  the panel is narrow; a site that still overflows is the site's own layout.
+  the panel is narrow; a site that still overflows is the site's own layout. A search on Google gets the page for
+  a computer: it fits, and its search box stays in place when clicked (`user_agent_for`).
 - **Do** end each window's `ui` with `platform::text_input::follow` if it has text fields, and try Korean in a
   new field: right after changing the input source, and after a click in the guide's page.
 - **Don't** let the page take the game's input: the keyboard goes to the page or the panel's input only while it
