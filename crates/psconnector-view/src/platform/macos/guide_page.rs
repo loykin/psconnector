@@ -4,44 +4,70 @@
 //! fields read the keys themselves), and wry's view passes every ⌘ key on. So the view answers these here, while
 //! it has the keyboard.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::NSString;
-use wry::WebViewExtMacOS as _;
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS as _};
 
 type KeyEquivalent = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
 
 static ORIGINAL: OnceLock<Imp> = OnceLock::new();
 
-/// The page's view, for the handlers it calls.
-pub(crate) type PageView = *mut AnyObject;
-
-/// Makes the editing shortcuts reach the page: wraps the view's `performKeyEquivalent:` (once, for its class).
-pub(crate) fn prepare(view: &wry::WebView) -> PageView {
-    let view = Retained::as_ptr(&view.webview()).cast::<AnyObject>().cast_mut();
-    // SAFETY: the view is alive; the replacement has the method's signature and calls the original
-    unsafe {
-        let class: *const AnyClass = msg_send![view, class];
-        if ORIGINAL.get().is_none()
-            && let Some(method) = (*class).instance_method(sel!(performKeyEquivalent:))
-        {
-            let _ = ORIGINAL.set(method.implementation());
-            let hook: KeyEquivalent = key_equivalent;
-            method.set_implementation(std::mem::transmute::<KeyEquivalent, Imp>(hook));
-        }
-    }
-    view
+/// Which browser each address is asked for as (None: leave it as it is).
+pub(crate) struct Page {
+    agent_for: fn(&str) -> Option<&'static str>,
+    /// The view, once it is there
+    view: Rc<Cell<*mut AnyObject>>,
 }
 
-/// Sets the browser the view says it is. Called while the page asks to go to another one, it already applies to
-/// that one.
-///
+impl Page {
+    pub(crate) fn new(agent_for: fn(&str) -> Option<&'static str>) -> Self {
+        Self { agent_for, view: Rc::new(Cell::new(std::ptr::null_mut())) }
+    }
+
+    /// What the view is made with: it changes the browser it says it is when the page asks to go to another
+    /// one, which already applies to that one.
+    pub(crate) fn build<'a>(&self, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
+        let (agent_for, view) = (self.agent_for, self.view.clone());
+        builder.with_navigation_handler(move |url| {
+            let view = view.get();
+            if let Some(agent) = agent_for(&url)
+                && !view.is_null()
+            {
+                // SAFETY: the view itself calls this, on the main thread
+                unsafe { set_user_agent(view, agent) };
+            }
+            true
+        })
+    }
+
+    /// Once the view is there: makes the editing shortcuts reach the page by wrapping the view's
+    /// `performKeyEquivalent:` (once, for its class).
+    pub(crate) fn ready(self, view: &WebView) {
+        let view = Retained::as_ptr(&view.webview()).cast::<AnyObject>().cast_mut();
+        self.view.set(view);
+        // SAFETY: the view is alive; the replacement has the method's signature and calls the original
+        unsafe {
+            let class: *const AnyClass = msg_send![view, class];
+            if ORIGINAL.get().is_none()
+                && let Some(method) = (*class).instance_method(sel!(performKeyEquivalent:))
+            {
+                let _ = ORIGINAL.set(method.implementation());
+                let hook: KeyEquivalent = key_equivalent;
+                method.set_implementation(std::mem::transmute::<KeyEquivalent, Imp>(hook));
+            }
+        }
+    }
+}
+
 /// # Safety
 /// `view` is alive, and this is the main thread.
-pub(crate) unsafe fn set_user_agent(view: PageView, agent: &str) {
+unsafe fn set_user_agent(view: *mut AnyObject, agent: &str) {
     let agent = NSString::from_str(agent);
     // SAFETY: as the caller promises
     unsafe {

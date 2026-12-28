@@ -30,7 +30,7 @@ pub(super) use web_login::run as run_web_login;
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
 
 pub(crate) use super::web_view::GuideView;
-pub(super) use guide_page::{PageView, prepare as prepare_page, set_user_agent};
+pub(super) use guide_page::Page;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) const GUIDE_VIEW: bool = true;
 

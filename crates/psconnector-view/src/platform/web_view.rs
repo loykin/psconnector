@@ -106,8 +106,9 @@ const COMPUTER_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_
     (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
 
 /// Which of the two an address gets. None: leave it as it is, since the address may be of a frame in the page
-/// (Google puts its own there, and other sites put its sign-in and checks in theirs). A frame of another site does
-/// switch a search page to the phone; the page stays as it is, and the next search switches back.
+/// (Google puts its own there, and other sites put its sign-in and checks in theirs). On macOS a
+/// frame of another site does switch a search page to the phone; the page stays as it is, and the next search
+/// switches back.
 fn user_agent_for(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
     let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
@@ -139,19 +140,12 @@ impl GuideView {
     ) -> Option<Self> {
         use super::guide_view::Event;
         let (loaded, titled, opened) = (events.clone(), events.clone(), events.clone());
-        let page = std::rc::Rc::new(std::cell::Cell::new(None::<super::imp::PageView>));
-        let going = page.clone();
-        let view = wry::WebViewBuilder::new()
+        let page = super::imp::Page::new(user_agent_for);
+        let view = page
+            .build(wry::WebViewBuilder::new())
             .with_visible(false)
             .with_user_agent(PHONE_USER_AGENT)
             .with_initialization_script(PAGE_SCRIPT)
-            .with_navigation_handler(move |url| {
-                if let (Some(view), Some(agent)) = (going.get(), user_agent_for(&url)) {
-                    // SAFETY: the view itself calls this, on the main thread
-                    unsafe { super::imp::set_user_agent(view, agent) };
-                }
-                true
-            })
             .with_on_page_load_handler(move |event, url| {
                 let _ = loaded.send(match event {
                     wry::PageLoadEvent::Started => Event::Started(url),
@@ -169,7 +163,7 @@ impl GuideView {
             .build_as_child(parent);
         match view {
             Ok(view) => {
-                page.set(Some(super::imp::prepare_page(&view)));
+                page.ready(&view);
                 Some(Self { view, events, bounds: None, visible: false, scroll_to: None, page: None, host: None })
             }
             Err(e) => {
