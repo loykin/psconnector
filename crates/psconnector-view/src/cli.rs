@@ -103,6 +103,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode> {
                 let kbps = value("--bitrate needs kbit/s")?.parse().map_err(|_| anyhow!("--bitrate needs kbit/s"))?;
                 a.bitrate_kbps = Some(kbps);
             }
+            _ if arg.starts_with('-') => bail!("unknown option {arg}"),
             _ => a.host = Some(arg),
         }
     }
