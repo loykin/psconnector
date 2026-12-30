@@ -1,10 +1,9 @@
 //! What macOS registers for decoding: VideoToolbox (`vt`) for H.264 and H.265 (`decoders`), AI super
-//! resolution of decoded frames (`super_resolution`, `ai`), HDR10 colour math (`hdr10`), and the decode
+//! resolution of decoded frames (`super_resolution`, `ai`), and the decode
 //! thread's QoS class (`thread`).
 
 mod ai;
 mod decoders;
-mod hdr10;
 mod super_resolution;
 mod thread;
 mod vt;
@@ -67,13 +66,13 @@ impl Picture for NativeBuf {
                         nv12_to_rgb(y, ys, uv, uvs, w, h, spec, out);
                     }
                 }
-                PixelFormat::Hdr10 if pb.plane_count() == 2 => {
+                PixelFormat::Hdr10 | PixelFormat::Hdr10ToSdr if pb.plane_count() == 2 => {
                     let (y, ys) = (pb.plane_base_address(0), pb.plane_bytes_per_row(0));
                     let (uv, uvs) = (pb.plane_base_address(1), pb.plane_bytes_per_row(1));
                     if !y.is_null() && !uv.is_null() {
                         let y = std::slice::from_raw_parts(y, ys * h);
                         let uv = std::slice::from_raw_parts(uv, uvs * h.div_ceil(2));
-                        hdr10::hdr10_to_sdr_rgb(y, ys, uv, uvs, w, h, out);
+                        super::super::hdr10::hdr10_to_sdr_rgb(y, ys, uv, uvs, w, h, out);
                     }
                 }
                 PixelFormat::Bgra8 | PixelFormat::BgraHdr8 => {

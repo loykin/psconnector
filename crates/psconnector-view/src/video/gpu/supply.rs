@@ -11,8 +11,10 @@ use crate::video::commands::Commands;
 use crate::video::native::NativeFrames;
 
 /// The shader's format codes (picture.wgsl). From the buffer: 0 packed RGB, 1 BGRA, 2 BGRA from an HDR
-/// stream (SDR curve applied there). From textures: 3 NV12, 4 BGRA, 5 BGRA from an HDR stream, 6 HDR10.
+/// stream (SDR curve applied there). From textures: 3 NV12, 4 BGRA, 5 BGRA from an HDR stream, 6 HDR10,
+/// 7 HDR10 for an SDR window (mapped to SDR there).
 pub(super) const HDR10: u32 = 6;
+const HDR10_TO_SDR: u32 = 7;
 
 /// What the supply hands the picture pass: where the frame is (`FrameSupply::inputs`) and in which format.
 #[derive(Clone, Copy)]
@@ -76,6 +78,7 @@ impl FrameSupply {
             PixelFormat::BgraHdr8 => 2,
             PixelFormat::Nv12 { .. } => 3,
             PixelFormat::Hdr10 => HDR10,
+            PixelFormat::Hdr10ToSdr => HDR10_TO_SDR,
         };
         if native {
             let format = match format {

@@ -5,10 +5,12 @@ use std::time::Duration;
 
 pub(super) const NETWORK_PERMISSION: Option<&super::network::Permission> = None;
 
+#[allow(dead_code)] // Windows has its own
 pub(super) fn potential_headroom() -> f32 {
     1.0
 }
 
+#[allow(dead_code)] // Windows has its own
 pub(super) fn current_headroom() -> f32 {
     1.0
 }

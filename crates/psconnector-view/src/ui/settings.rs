@@ -421,7 +421,9 @@ fn stream_section(
         .to_string(),
     );
     if h265 && !hdr10 {
-        notes.push("HDR is not available on this system yet.".into());
+        notes.push(
+            "HDR is not available: PsConnector found no 10-bit H.265 decoder it can use on this computer.".into(),
+        );
     }
     if stream.live {
         notes.push("Changing these reconnects (a few seconds).".into());

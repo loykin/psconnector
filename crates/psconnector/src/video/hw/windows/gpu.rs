@@ -3,13 +3,14 @@
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter, IDXGIFactory6,
 };
 use windows::Win32::Media::MediaFoundation::{MF_E_UNEXPECTED, MF_E_UNSUPPORTED_D3D_TYPE};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::core::{Error, GUID, Interface, Result};
+use windows::core::{Error, Interface, Result};
+
+use super::transform::Codec;
 
 /// The GPU not finishing a picture in this time (ms) counts as a failure.
 const TIMEOUT: u32 = 1000;
@@ -21,9 +22,9 @@ pub(super) struct Gpu {
 }
 
 impl Gpu {
-    /// The fastest GPU that decodes `profile` as 8-bit 4:2:0. The window prefers the fastest one too, and only
+    /// The fastest GPU that decodes `codec`. The window prefers the fastest one too, and only
     /// on the same GPU can it open the decoder's pictures.
-    pub(super) fn decoding(profile: &GUID) -> Result<Self> {
+    pub(super) fn decoding(codec: &Codec) -> Result<Self> {
         // SAFETY: plain calls
         let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory1() }?;
         let adapters = (0..).map_while(|i| {
@@ -32,7 +33,7 @@ impl Gpu {
         });
         for adapter in adapters {
             if let Ok(gpu) = Self::on(&adapter)
-                && gpu.decodes(profile)
+                && gpu.decodes(codec)
             {
                 return Ok(gpu);
             }
@@ -62,11 +63,11 @@ impl Gpu {
         }
     }
 
-    fn decodes(&self, profile: &GUID) -> bool {
+    fn decodes(&self, codec: &Codec) -> bool {
         // SAFETY: plain calls
         self.device
             .cast::<ID3D11VideoDevice>()
-            .and_then(|v| unsafe { v.CheckVideoDecoderFormat(profile, DXGI_FORMAT_NV12) })
+            .and_then(|v| unsafe { v.CheckVideoDecoderFormat(&codec.profile, codec.format) })
             .is_ok_and(|yes| yes.as_bool())
     }
 }

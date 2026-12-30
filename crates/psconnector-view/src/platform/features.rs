@@ -29,7 +29,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     feature("AI upscaling while decoding", Yes, Missing("the window's upscalers only")),
     feature("Priority for the decode thread", Yes, Missing("the system's default priority")),
     feature("Frames drawn without a copy", Yes, Yes),
-    feature("HDR on the display", Yes, Missing("the picture is SDR, and HDR streams are not offered")),
+    feature("HDR on the display", Yes, Missing("made, but not tried on a display with HDR turned on yet")),
     feature("The system's own window upscaler", Yes, Missing("FSR only")),
     feature("Even frames in full screen", Yes, NotNeeded("the wait is in how macOS shows Metal frames")),
     feature("Measuring when frames reach the screen", Yes, Missing("measured up to the drawing")),

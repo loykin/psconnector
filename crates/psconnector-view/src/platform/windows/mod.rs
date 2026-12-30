@@ -1,5 +1,6 @@
 //! Windows.
 
+mod display;
 mod guide_page;
 mod guide_window;
 mod output;
@@ -13,11 +14,12 @@ use psconnector::Button;
 pub(crate) use super::fallback::UPSCALERS;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom, prepare_display,
-    set_fullscreen, set_text_input, take_present_times,
+    NETWORK_PERMISSION, frame_drawn, hide_pointer_until_moved, prepare_display, set_fullscreen, set_text_input,
+    take_present_times,
 };
 
 pub(crate) use super::web_view::GuideView;
+pub(super) use display::{current_headroom, potential_headroom};
 pub(super) use guide_page::Page;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) use output::connect_output;

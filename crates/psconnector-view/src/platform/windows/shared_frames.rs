@@ -1,4 +1,4 @@
-//! Zero-copy video on Windows: the decoder's pictures are NV12 textures shared by handle, which are opened on
+//! Zero-copy video on Windows: the decoder's pictures are NV12 (or 10-bit P010) textures shared by handle, which are opened on
 //! the window's Direct3D 12 device and bound as they are.
 
 use std::ffi::c_void;
@@ -33,8 +33,16 @@ impl SharedFrames {
         frame: &Arc<Frame>,
     ) -> Option<Vec<wgpu::Texture>> {
         let handle = frame.native_buffer()?;
-        let PixelFormat::Nv12 { .. } = frame.format else { return None };
-        match planes(&self.device, device, handle, frame.width as u32, frame.height as u32) {
+        let formats = match frame.format {
+            PixelFormat::Nv12 { .. } => [wgpu::TextureFormat::R8Unorm, wgpu::TextureFormat::Rg8Unorm],
+            PixelFormat::Hdr10 | PixelFormat::Hdr10ToSdr
+                if device.features().contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM) =>
+            {
+                [wgpu::TextureFormat::R16Unorm, wgpu::TextureFormat::Rg16Unorm]
+            }
+            _ => return None,
+        };
+        match planes(&self.device, device, handle, formats, frame.width as u32, frame.height as u32) {
             Ok(planes) => {
                 // what draws the last frame has been submitted by now: it is let go when the GPU is done with that
                 if let Some(last) = self.shown.replace(frame.clone()) {
@@ -53,11 +61,12 @@ impl SharedFrames {
     }
 }
 
-/// Opens an NV12 texture of this size by its shared `handle`: its Y plane and its CbCr plane.
+/// Opens a 4:2:0 texture of this size by its shared `handle`: its Y plane and its CbCr plane, in `formats`.
 fn planes(
     raw: &ID3D12Device,
     device: &wgpu::Device,
     handle: *mut c_void,
+    formats: [wgpu::TextureFormat; 2],
     width: u32,
     height: u32,
 ) -> windows::core::Result<Vec<wgpu::Texture>> {
@@ -87,10 +96,7 @@ fn planes(
             device.create_texture_from_hal::<Dx12>(hal, &desc, wgpu::TextureUses::RESOURCE)
         }
     };
-    Ok(vec![
-        plane(0, wgpu::TextureFormat::R8Unorm, width, height),
-        plane(1, wgpu::TextureFormat::Rg8Unorm, width.div_ceil(2), height.div_ceil(2)),
-    ])
+    Ok(vec![plane(0, formats[0], width, height), plane(1, formats[1], width.div_ceil(2), height.div_ceil(2))])
 }
 
 #[cfg(test)]
@@ -98,7 +104,7 @@ mod tests {
     use windows::Win32::Foundation::{GENERIC_ALL, HMODULE};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::*;
-    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC};
     use windows::Win32::Graphics::Dxgi::IDXGIResource1;
     use windows::core::Interface;
 
@@ -106,22 +112,23 @@ mod tests {
 
     const SIZE: (u32, u32) = (64, 32);
 
-    /// An NV12 texture made as the decoder makes them, with these bytes (Y rows, then CbCr rows).
-    fn shared(nv12: &[u8]) -> windows::core::Result<(ID3D11Texture2D, HANDLE)> {
+    /// A texture made as the decoder makes them, with these samples (Y rows, then CbCr rows).
+    fn shared(format: DXGI_FORMAT, samples: &[u8]) -> windows::core::Result<(ID3D11Texture2D, HANDLE)> {
         let (mut device, mut context, mut texture) = (None, None, None);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: SIZE.0,
             Height: SIZE.1,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_NV12,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             CPUAccessFlags: 0,
             MiscFlags: (D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0) as u32,
         };
-        let data = D3D11_SUBRESOURCE_DATA { pSysMem: nv12.as_ptr().cast(), SysMemPitch: SIZE.0, SysMemSlicePitch: 0 };
+        let row = samples.len() as u32 / (SIZE.1 * 3 / 2);
+        let data = D3D11_SUBRESOURCE_DATA { pSysMem: samples.as_ptr().cast(), SysMemPitch: row, SysMemSlicePitch: 0 };
         unsafe {
             D3D11CreateDevice(
                 None,
@@ -146,17 +153,39 @@ mod tests {
     /// computers have no GPU, so there is nothing to test there.
     #[test]
     fn a_shared_picture_is_read_without_a_copy() {
+        let count = (SIZE.0 * SIZE.1 * 3 / 2) as usize;
+        let sample = |i: usize| i * 7 + i / SIZE.0 as usize * 13;
+        let eight: Vec<u8> = (0..count).map(|i| sample(i) as u8).collect();
+        let bytes = [wgpu::TextureFormat::R8Unorm, wgpu::TextureFormat::Rg8Unorm];
+        read_back(DXGI_FORMAT_NV12, bytes, &eight, eight.iter().map(|v| u32::from(*v)).collect(), 255);
+        // 10-bit values in the high bits
+        let ten: Vec<u16> = (0..count).map(|i| (sample(i) as u16 % 1024) << 6).collect();
+        let words = [wgpu::TextureFormat::R16Unorm, wgpu::TextureFormat::Rg16Unorm];
+        let expected = ten.iter().map(|v| u32::from(*v)).collect();
+        read_back(DXGI_FORMAT_P010, words, bytemuck::cast_slice(&ten), expected, 65535);
+    }
+
+    fn read_back(
+        format: DXGI_FORMAT,
+        planes_as: [wgpu::TextureFormat; 2],
+        samples: &[u8],
+        expected: Vec<u32>,
+        most: u32,
+    ) {
         let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
-        let nv12: Vec<u8> = (0..w * h * 3 / 2).map(|i| (i * 7 + i / w * 13) as u8).collect();
-        let Ok((_texture, handle)) = shared(&nv12) else { return };
+        let Ok((_texture, handle)) = shared(format, samples) else { return };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::DX12,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else { return };
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let (device, queue) = {
+            let required_features = adapter.features() & wgpu::Features::TEXTURE_FORMAT_16BIT_NORM;
+            let desc = wgpu::DeviceDescriptor { required_features, ..Default::default() };
+            pollster::block_on(adapter.request_device(&desc)).unwrap()
+        };
         let raw = unsafe { device.as_hal::<Dx12>() }.unwrap().raw_device().clone();
-        let planes = planes(&raw, &device, handle.0, SIZE.0, SIZE.1).unwrap();
+        let planes = planes(&raw, &device, handle.0, planes_as, SIZE.0, SIZE.1).unwrap();
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -168,8 +197,9 @@ mod tests {
                      let p = id.xy;
                      let c = textureLoad(uv, p / 2u, 0).rg;
                      let v = vec3<f32>(textureLoad(y, p, 0).r, c);
-                     out[p.y * 64u + p.x] = vec4<u32>(vec3<u32>(round(v * 255.0)), 0u);
+                     out[p.y * 64u + p.x] = vec4<u32>(vec3<u32>(round(v * MOST)), 0u);
                  }"
+                .replace("MOST", &format!("{most}.0"))
                 .into(),
             ),
         });
@@ -213,7 +243,7 @@ mod tests {
         for (i, got) in got.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % w, i / w);
             let chroma = w * h + y / 2 * w + x / 2 * 2;
-            let expected = [nv12[i], nv12[chroma], nv12[chroma + 1], 0].map(u32::from);
+            let expected = [expected[i], expected[chroma], expected[chroma + 1], 0];
             assert_eq!(*got, expected, "at {x}, {y}");
         }
         unsafe { windows::Win32::Foundation::CloseHandle(handle) }.unwrap();

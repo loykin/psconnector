@@ -20,7 +20,7 @@ does not go through.
 ```text
                  ┌ H.264 ───────┐                     ┌ AI upscale (720p) ┐
 stream ─ codec ──┼ H.265 SDR ───┴─ 8-bit 4:2:0 ── SDR ┴───────────────────┴─┐
-                 └ H.265 HDR ─┬─ SDR window: BGRA, HDR mapped to SDR ───────┤
+                 └ H.265 HDR ─┬─ SDR window: HDR mapped to SDR ─────────────┤
                               │                                             ├─ frame supply ─ picture pass ─┐
                               └─ HDR window: 10-bit HDR10 ──────────────────┘   (zero-copy   (SDR: adjust;  │
                                                                                  or copy)    HDR10: as sent)│
@@ -53,7 +53,7 @@ implementation made it.
 |---|---|---|
 | stream → decoder | `AccessUnit` (Annex-B, the console's frame index, when it was queued), every one in order (`UnitTx`) | `video/decode.rs` |
 | decoder → stream | `KeyRequest`: the picture is damaged from a frame on (or no picture yet), or the decoder needs a key frame; the stream task sends a corrupt-frame report or an IDR request | `video/decode.rs` |
-| decoder → stages after it → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`), the pixels or the decoder's own buffer (`hw::NativeBuf`, `native_buffer`); on the decode thread, then the latest one only (`FrameTx`) | `video/frame.rs`, `video/runtime.rs` |
+| decoder → stages after it → window | `psconnector::Frame`: size, `PixelFormat` (`Rgb8`, `Bgra8`, `BgraHdr8`, `Nv12`, `Hdr10`, `Hdr10ToSdr`), the pixels or the decoder's own buffer (`hw::NativeBuf`, `native_buffer`); on the decode thread, then the latest one only (`FrameTx`) | `video/frame.rs`, `video/runtime.rs` |
 | frame supply → picture pass | the frame bound as a storage buffer or as two texture planes, with picture.wgsl's format code | `gpu/supply.rs` |
 | picture pass → upscale, present | the frame texture, at the stream's size, in one `Light`: `Sdr` (8-bit sRGB) or `Hdr` (16-bit float linear light, 1.0 = SDR white) | `video/light.rs` |
 | upscale → present | a result texture in the same light, at the size the method chose; present scales it to the window | `video/upscale` |
@@ -63,13 +63,13 @@ implementation made it.
 
 | Stage | Interface | Implementations |
 |---|---|---|
-| Decoder | `decode::Decoder`, registered as a `DecoderEntry` (`hw::DECODERS`, then the software ones) | VideoToolbox H.264 and H.265 with HDR10 (`hw/macos/decoders.rs`); openh264 (`video/software.rs`); Media Foundation H.264 and H.265 SDR on a D3D11 device (`hw/windows/decoders.rs`: pictures in shared textures) |
+| Decoder | `decode::Decoder`, registered as a `DecoderEntry` (`hw::DECODERS`, then the software ones) | VideoToolbox H.264 and H.265 with HDR10 (`hw/macos/decoders.rs`); openh264 (`video/software.rs`); Media Foundation H.264 and H.265 with HDR10 on a D3D11 device (`hw/windows/decoders.rs`: pictures in shared textures) |
 | After decoding | `stage::FrameStage`, registered as a `StageEntry` (`hw::STAGES`), switched by `VideoControls` | AI upscaling: VideoToolbox super resolution (`hw/macos/ai.rs`; macOS 26: 720p SDR, H.264 or H.265, to 1080p, about 2.5 ms); none elsewhere |
 | Frame supply | `platform::video_surface::NativeFrames` (None: copy) | Metal zero-copy over IOSurfaces; the decoder's D3D11 textures opened on D3D12 (`platform/windows/shared_frames.rs`); copy into a buffer |
-| Picture pass | one shader for every format (picture.wgsl) | any format to the frame texture; the adjustment on SDR only |
+| Picture pass | one shader for every format (picture.wgsl) | any format to the frame texture; HDR10 mapped to SDR for an SDR window; the adjustment on SDR only |
 | Upscale | `upscale::Method`, registered as an `upscale::Entry` (FSR in `video/upscale`, the system's in `platform::gpu_upscale::UPSCALERS`); a `Mode` is one entry or `OFF` | FSR 1 (SDR); MetalFX spatial (`platform/macos/metalfx.rs`: SDR, and HDR10 in its HDR mode: 1080p to 5K 2.8 ms) |
-| Present | present.wgsl | into the window, HDR fitted under the display's headroom |
-| Display control | `platform::display` | macOS: EDR headroom, one more drawable in full screen, `presentedTime`; others: not available |
+| Present | present.wgsl | into the window, HDR fitted under the display's headroom; on Windows a last pass turns the whole window into linear light (`third_party/egui-wgpu`, `scrgb.rs`) |
+| Display control | `platform::display` | macOS: EDR headroom, one more drawable in full screen, `presentedTime`; Windows: the headroom (`platform/windows/display.rs`); others: not available |
 
 `video/gpu/mod.rs` only connects the window's stages: each gets the frame's `Commands` (device, queue, the
 commands recorded so far) and the typed output of the stage before it. Each choice is made once, where its
@@ -192,7 +192,7 @@ psconnector/src/platform.rs   file permissions
 psconnector/src/video/hw/
   mod.rs        what a system registers for decoding (DECODERS, STAGES, NativeBuf: Picture) and the one
                 place that picks it
-  macos/        decoders.rs, ai.rs (registered); vt.rs, hdr10.rs, super_resolution.rs (VideoToolbox)
+  macos/        decoders.rs, ai.rs (registered); vt.rs, super_resolution.rs (VideoToolbox)
   windows/      decoders.rs (registered); transform.rs (one decoder on the GPU), picture.rs (its pictures
                 in shared textures: NativeBuf), gpu.rs (its D3D11 device), mf.rs (Media Foundation's functions, looked
                 up at run time)

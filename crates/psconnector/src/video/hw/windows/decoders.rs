@@ -14,30 +14,50 @@ pub(super) const H264: DecoderEntry = DecoderEntry {
     name: "Media Foundation H.264 (hardware)",
     hardware: true,
     takes: |codec, decoded| codec == VideoCodec::H264 && decoded == Decoded::Yuv8,
-    make: |setup| MfDecoder::make(&transform::H264, |unit| nal_types(unit).any(|n| n & 0x1f == 5), &setup.range),
+    make: |setup| MfDecoder::make(&transform::H264, |unit| nal_types(unit).any(|n| n & 0x1f == 5), None, &setup.range),
 };
 
 pub(super) const H265: DecoderEntry = DecoderEntry {
     name: "Media Foundation H.265 (hardware)",
     hardware: true,
-    takes: |codec, decoded| codec == VideoCodec::H265 && decoded == Decoded::Yuv8 && h265_works(),
+    takes: |codec, decoded| {
+        codec == VideoCodec::H265 && decoded == Decoded::Yuv8 && works(&transform::H265, &H265_WORKS)
+    },
+    make: |setup| MfDecoder::make(&transform::H265, h265_key, None, &setup.range),
+};
+
+pub(super) const H265_HDR: DecoderEntry = DecoderEntry {
+    name: "Media Foundation H.265 10-bit (hardware)",
+    hardware: true,
+    takes: |codec, decoded| {
+        codec == VideoCodec::H265Hdr
+            && matches!(decoded, Decoded::Hdr10 | Decoded::SdrFromHdr)
+            && works(&transform::H265_10BIT, &H265_10BIT_WORKS)
+    },
     make: |setup| {
-        // any picture later ones can start from (IRAP)
-        let key = |unit: &[u8]| nal_types(unit).any(|n| (16..=23).contains(&(n >> 1 & 0x3f)));
-        MfDecoder::make(&transform::H265, key, &setup.range)
+        // the picture is the same; the window maps it to SDR where it shows only that
+        let hdr = if setup.decoded == Decoded::Hdr10 { PixelFormat::Hdr10 } else { PixelFormat::Hdr10ToSdr };
+        MfDecoder::make(&transform::H265_10BIT, h265_key, Some(hdr), &setup.range)
     },
 };
 
+/// A picture later ones can start from (IRAP).
+fn h265_key(unit: &[u8]) -> bool {
+    nal_types(unit).any(|n| (16..=23).contains(&(n >> 1 & 0x3f)))
+}
+
+static H265_WORKS: OnceLock<bool> = OnceLock::new();
+static H265_10BIT_WORKS: OnceLock<bool> = OnceLock::new();
+
 /// H.265 needs a GPU that decodes it and Microsoft's HEVC Video Extensions, which not every computer has.
-fn h265_works() -> bool {
-    static WORKS: OnceLock<bool> = OnceLock::new();
-    *WORKS.get_or_init(|| {
+fn works(codec: &'static Codec, known: &OnceLock<bool>) -> bool {
+    *known.get_or_init(|| {
         // on a thread of its own: this may be asked from the window's, whose COM setup is not ours to choose
-        let tried = std::thread::spawn(|| Transform::new(&transform::H265).map(drop).map_err(|e| e.to_string()));
+        let tried = std::thread::spawn(move || Transform::new(codec).map(drop).map_err(|e| e.to_string()));
         match tried.join() {
             Ok(Ok(())) => true,
             Ok(Err(e)) => {
-                log::info!("H.265 is not offered: {e}");
+                log::info!("H.265 {} is not offered: {e}", if codec.ten_bit() { "HDR" } else { "SDR" });
                 false
             }
             Err(_) => false,
@@ -62,18 +82,26 @@ struct MfDecoder {
     /// None after a reset, until the next key frame
     transform: Option<Transform>,
     waiting_for_key: bool,
+    /// What the pictures are, where the stream does not say it (HDR)
+    format: Option<PixelFormat>,
     color: H264Color,
     range: Arc<AtomicU8>,
 }
 
 impl MfDecoder {
-    fn make(codec: &'static Codec, key: fn(&[u8]) -> bool, range: &Arc<AtomicU8>) -> Option<Box<dyn Decoder>> {
+    fn make(
+        codec: &'static Codec,
+        key: fn(&[u8]) -> bool,
+        format: Option<PixelFormat>,
+        range: &Arc<AtomicU8>,
+    ) -> Option<Box<dyn Decoder>> {
         let transform = Transform::new(codec).inspect_err(|e| log::warn!("no hardware video decoder: {e}")).ok()?;
         Some(Box::new(Self {
             codec,
             key,
             transform: Some(transform),
             waiting_for_key: true,
+            format,
             color: H264Color::default(),
             range: range.clone(),
         }))
@@ -104,7 +132,9 @@ impl Decoder for MfDecoder {
         }
         let spec = self.color.spec(&self.range);
         let picture = transform.keep(&decoded).map_err(failed)?;
-        let format = PixelFormat::Nv12 { full_range: spec.full_range, bt709: spec.matrix == Matrix::Bt709 };
+        let format = self
+            .format
+            .unwrap_or(PixelFormat::Nv12 { full_range: spec.full_range, bt709: spec.matrix == Matrix::Bt709 });
         Ok(Output::Picture(Frame::native(picture, format, decoded.index)))
     }
 
@@ -240,6 +270,14 @@ mod tests {
                 report(entry.name, ms);
             }
         }
+    }
+
+    /// A computer whose GPU decodes 10-bit H.265 is offered it, unless the HEVC Video Extensions are missing (then
+    /// 8-bit is not offered either).
+    #[test]
+    fn hdr_is_offered_where_the_gpu_decodes_it() {
+        let ten_bit = super::super::gpu::Gpu::decoding(&transform::H265_10BIT).is_ok();
+        assert_eq!(VideoCodec::H265Hdr.available(), ten_bit && VideoCodec::H265.available());
     }
 
     #[test]

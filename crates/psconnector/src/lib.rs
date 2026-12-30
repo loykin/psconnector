@@ -113,8 +113,8 @@ pub struct Options {
     pub video_range: VideoRange,
     /// H.264 SDR, H.265 SDR, or H.265 HDR (PS5 only).
     pub video_codec: VideoCodec,
-    /// H.265 HDR on macOS: hand the frames over as HDR10 ([`PixelFormat::Hdr10`]) for a window that shows
-    /// HDR, instead of VideoToolbox's SDR mapping ([`PixelFormat::BgraHdr8`]).
+    /// H.265 HDR: hand the frames over as HDR10 ([`PixelFormat::Hdr10`]) for a window that shows HDR, instead
+    /// of for one that shows SDR ([`PixelFormat::BgraHdr8`] on macOS, [`PixelFormat::Hdr10ToSdr`] on Windows).
     pub hdr_passthrough: bool,
     /// Switches for the stages after decoding (AI upscaling), shared with the app so they can change while
     /// streaming and outlive a reconnect

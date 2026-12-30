@@ -11,9 +11,8 @@
 //!
 //! macOS: VideoToolbox (`macos/`): H.264 and H.265 (SDR and HDR10), super resolution, pictures in
 //! IOSurface-backed buffers, the decode thread at QoS class user-interactive. Windows: Media Foundation
-//! (`windows/`): H.264 and H.265 SDR on the GPU, pictures in
-//! shared textures. Other systems register
-//! nothing yet (`none.rs`): H.264 is decoded in software and H.265 is not offered. A new system is a
+//! (`windows/`): H.264 and H.265 (SDR and HDR10) on the GPU, pictures in shared textures. Other systems
+//! register nothing yet (`none.rs`): H.264 is decoded in software and H.265 is not offered. A new system is a
 //! module of its own here; the decode thread, the settings and the window then use what it registers
 //! without change.
 
@@ -26,7 +25,7 @@ pub(crate) trait Picture: Clone + Send + Sync + Sized {
     fn width(&self) -> usize;
     fn height(&self) -> usize;
     /// The system's handle for the window's GPU import (macOS: the CVPixelBufferRef; Windows: the texture's
-    /// shared handle, for an NV12 picture).
+    /// shared handle, for an NV12 or P010 picture).
     fn handle(&self) -> *mut std::ffi::c_void;
     /// 8-bit SDR RGB, 3 bytes per pixel, for macros, text recognition and screenshots.
     fn to_rgb(&self, format: PixelFormat, out: &mut [u8]);

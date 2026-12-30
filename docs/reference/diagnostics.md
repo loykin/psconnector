@@ -47,6 +47,7 @@ The viewer on the same computer, 1080p60, PS5 home screen, a DualSense Edge on U
 | | CPU (100 % = one core) |
 |---|---|
 | H.264 / H.265, no copy | about 17 % / 13 % |
+| H.265 HDR, no copy, HDR window on a display with HDR off (`PSCONNECTOR_HDR=1`) | about 12 % |
 | H.264 hardware, copied and converted by the CPU (`WGPU_BACKEND=vulkan`) | about 128 % |
 | H.264 software (`PSCONNECTOR_H264=software`) | about 123 % |
 

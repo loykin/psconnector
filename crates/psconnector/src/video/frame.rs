@@ -20,6 +20,8 @@ pub enum PixelFormat {
     /// video range, BT.2020, PQ, in a Y plane and an interleaved CbCr plane of 16-bit samples (the value in
     /// the high 10 bits). Only in a native frame; [`Frame::rgb`] maps it to SDR.
     Hdr10,
+    /// The same samples for a window that shows SDR, which maps them to it as [`Frame::rgb`] does
+    Hdr10ToSdr,
 }
 
 /// One decoded frame (row-major, no padding between rows).
@@ -57,7 +59,7 @@ impl Frame {
     }
 
     /// The decoder's own buffer when the pixels were not copied out (macOS: an IOSurface-backed,
-    /// Metal-compatible CVPixelBufferRef; Windows: the shared handle of an NV12 texture; other systems: always
+    /// Metal-compatible CVPixelBufferRef; Windows: the shared handle of an NV12 or P010 texture; other systems: always
     /// `None`). It lives as long as this frame:
     /// hold the frame while the GPU reads it.
     pub fn native_buffer(&self) -> Option<*mut std::ffi::c_void> {
@@ -78,7 +80,7 @@ impl Frame {
             match self.format {
                 PixelFormat::Bgra8 => bgra_to_rgb(&self.data, &mut out),
                 PixelFormat::BgraHdr8 => hdr_bgra_to_sdr_rgb(&self.data, &mut out, &hdr_sdr_curve()),
-                PixelFormat::Rgb8 | PixelFormat::Nv12 { .. } | PixelFormat::Hdr10 => {}
+                PixelFormat::Rgb8 | PixelFormat::Nv12 { .. } | PixelFormat::Hdr10 | PixelFormat::Hdr10ToSdr => {}
             }
             out
         })

@@ -11,7 +11,7 @@ mod transform;
 use super::super::decode::DecoderEntry;
 use super::super::stage::StageEntry;
 
-pub(crate) const DECODERS: &[DecoderEntry] = &[decoders::H264, decoders::H265];
+pub(crate) const DECODERS: &[DecoderEntry] = &[decoders::H264, decoders::H265, decoders::H265_HDR];
 pub(crate) const STAGES: &[StageEntry] = &[];
 pub(crate) use picture::NativeBuf;
 

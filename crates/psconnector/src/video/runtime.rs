@@ -223,7 +223,7 @@ fn announce(entry: &DecoderEntry, frame: &Frame, decoded: Decoded) {
         match (decoded, frame.format) {
             (_, super::PixelFormat::Rgb8) => "RGB",
             (Decoded::Hdr10, _) => "HDR10 passed through as 10-bit YUV",
-            (Decoded::SdrFromHdr, _) => "BGRA, HDR mapped to SDR display",
+            (Decoded::SdrFromHdr, _) => "HDR mapped to SDR",
             (Decoded::Yuv8, _) => "8-bit 4:2:0, SDR",
         }
     );

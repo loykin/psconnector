@@ -16,7 +16,7 @@ use crate::VideoCodec;
 pub enum Decoded {
     /// 8-bit video-range 4:2:0: SDR streams
     Yuv8,
-    /// BGRA with HDR mapped to SDR by the system: HDR streams on an SDR window
+    /// HDR streams on an SDR window: BGRA mapped to SDR by the system, or 10-bit pictures the window maps
     SdrFromHdr,
     /// 10-bit HDR10 as sent: HDR streams on an HDR window
     Hdr10,

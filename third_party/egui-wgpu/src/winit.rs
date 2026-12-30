@@ -4,7 +4,7 @@
 #![expect(unsafe_code)]
 
 use crate::{RenderState, SurfaceConfig, SurfaceErrorAction, WgpuConfiguration, renderer};
-use crate::{RendererOptions, capture::CaptureState};
+use crate::{RendererOptions, capture::CaptureState, scrgb::ScRgb};
 use core::num::NonZeroU32;
 use egui::{Context, ViewportId, ViewportIdMap, ViewportIdSet};
 use std::sync::Arc;
@@ -17,6 +17,25 @@ struct SurfaceState {
     resizing: bool,
     needs_reconfigure: bool,
     needs_recreate: bool,
+    /// `PsConnector` patch: an HDR surface that takes linear values is written through this
+    scrgb: Option<ScRgb>,
+}
+
+/// `PsConnector` patch: the color space for `SurfaceConfig::hdr`: values as egui writes them where the system
+/// takes them (macOS), else linear ones (Windows).
+fn hdr_color_space(
+    surface: &wgpu::Surface<'_>,
+    adapter: &wgpu::Adapter,
+) -> wgpu::SurfaceColorSpace {
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let spaces = surface.get_capabilities(adapter).color_spaces(format);
+    if spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB) {
+        wgpu::SurfaceColorSpace::ExtendedSrgb
+    } else if spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR) {
+        wgpu::SurfaceColorSpace::ExtendedSrgbLinear
+    } else {
+        wgpu::SurfaceColorSpace::Auto
+    }
 }
 
 /// Everything you need to paint egui with [`wgpu`] on [`winit`].
@@ -149,7 +168,7 @@ impl Painter {
         }
         // PsConnector patch: see `SurfaceConfig::hdr`
         if hdr && render_state.target_format == wgpu::TextureFormat::Rgba16Float {
-            surf_config.color_space = wgpu::SurfaceColorSpace::ExtendedSrgb;
+            surf_config.color_space = hdr_color_space(&surface_state.surface, &render_state.adapter);
         }
 
         surface_state
@@ -307,6 +326,13 @@ impl Painter {
                 wgpu::CompositeAlphaMode::Auto
             }
         };
+        let scrgb = self.render_state.as_ref().and_then(|r| {
+            let linear = self.config.surface.hdr
+                && r.target_format == wgpu::TextureFormat::Rgba16Float
+                && hdr_color_space(&surface, &r.adapter)
+                    == wgpu::SurfaceColorSpace::ExtendedSrgbLinear;
+            linear.then(|| ScRgb::new(&r.device))
+        });
         self.surfaces.insert(
             viewport_id,
             SurfaceState {
@@ -317,6 +343,7 @@ impl Painter {
                 resizing,
                 needs_reconfigure: false,
                 needs_recreate: false,
+                scrgb,
             },
         );
         let Some(width) = NonZeroU32::new(width) else {
@@ -642,6 +669,20 @@ impl Painter {
         {
             let renderer = render_state.renderer.read();
 
+            // PsConnector patch: see `ScRgb`
+            let scrgb_target = match (&mut surface_state.scrgb, &output_frame) {
+                (Some(scrgb), Some(output_frame)) => {
+                    scrgb.follow_display(
+                        &surface_state.surface,
+                        &render_state.adapter,
+                        &render_state.queue,
+                        viewport_id == ViewportId::ROOT,
+                    );
+                    (!capture).then(|| scrgb.target(&render_state.device, output_frame.texture.size()))
+                }
+                _ => None,
+            };
+
             let target_texture = if capture {
                 // The frame we would have presented decides the capture, when there is one.
                 // Without it we have only the surface we configured, which is the same thing
@@ -670,6 +711,8 @@ impl Painter {
                 capture_state.update(&render_state.device, size);
 
                 &capture_state.texture
+            } else if let Some(texture) = &scrgb_target {
+                texture
             } else if let Some(output_frame) = &output_frame {
                 &output_frame.texture
             } else {
@@ -743,10 +786,24 @@ impl Painter {
                 &screen_descriptor,
             );
 
+            // PsConnector patch: a linear surface is written here, not by the capture
+            if let Some(scrgb) = &surface_state.scrgb
+                && let Some(output_frame) = &output_frame
+            {
+                scrgb.present(
+                    &render_state.device,
+                    &mut encoder,
+                    target_texture,
+                    &output_frame.texture,
+                );
+            }
+
             if capture && let Some(capture_state) = &mut self.screen_capture_state {
                 capture_buffer = Some(capture_state.copy_textures(
                     &render_state.device,
-                    output_frame.as_ref(),
+                    output_frame
+                        .as_ref()
+                        .filter(|_| surface_state.scrgb.is_none()),
                     &mut encoder,
                 ));
             }

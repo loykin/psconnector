@@ -34,8 +34,8 @@
   decode thread, `decode_path`, the settings and the window then use them without change.
 - **Do** register the system's own window upscaler in `platform::gpu_upscale::UPSCALERS`; a system without one
   registers none (`fallback.rs`).
-- **Do** give the output `decode_path` asks for (`Decoded`): 8-bit video-range 4:2:0, BGRA with HDR mapped to
-  SDR, or 10-bit 4:2:0 as sent.
+- **Do** give the output `decode_path` asks for (`Decoded`): 8-bit video-range 4:2:0, 10-bit 4:2:0 as sent, or
+  HDR for an SDR window: mapped by the system (`BgraHdr8`), or as sent for the window to map (`Hdr10ToSdr`).
 - **Do** give the window a way to draw the decoder's buffers without a copy (`platform::video_surface`) where
   the system has one; without it, frames are copied, which works everywhere.
 
@@ -44,8 +44,10 @@
 - **Do** keep the frame until the GPU has read it, and write to a decoder's texture again only when no frame
   holds it (`Pictures::copy`, `SharedFrames::textures`).
 - **Do** let a decoder's `takes` say no when this computer cannot do it, not only this system: H.265 on Windows
-  needs a GPU that decodes it and an extension from the Microsoft Store (`h265_works`). The settings and the
-  connection offer what `takes` accepts.
+  needs a GPU that decodes it and an extension from the Microsoft Store (`works` in
+  `hw/windows/decoders.rs`). The settings and the connection offer what `takes` accepts.
+- **Do** tell Media Foundation's H.265 decoder that the stream is 10-bit (`MF_MT_VIDEO_PROFILE`); it offers only
+  8-bit pictures otherwise.
 - **Do** look up Media Foundation's functions at run time (`hw/windows/mf.rs`): Windows N does not have them, and
   a program linked to a missing library does not start.
 

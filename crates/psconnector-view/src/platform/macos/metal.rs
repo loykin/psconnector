@@ -84,7 +84,7 @@ impl MetalFrames {
                     height: h.div_ceil(2),
                 },
             ],
-            PixelFormat::Hdr10 => vec![
+            PixelFormat::Hdr10 | PixelFormat::Hdr10ToSdr => vec![
                 Plane {
                     index: 0,
                     mtl: mtl::PixelFormat::R16UNorm,

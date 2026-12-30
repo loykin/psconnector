@@ -1,18 +1,19 @@
-//! Decoded pictures in NV12 textures of their own, which the window opens on its Direct3D 12 device by their
-//! shared handle. The decoder's textures are copied into them on the GPU: it has only a few, in an array that
-//! cannot be shared, and needs them back.
+//! Decoded pictures in textures of their own (NV12, or P010 for 10-bit ones), which the window opens on its
+//! Direct3D 12 device by their shared handle. The decoder's textures are copied into them on the GPU: it has only
+//! a few, in an array that cannot be shared, and needs them back.
 
 use std::ffi::c_void;
 use std::sync::Arc;
 
 use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIResource1;
 use windows::Win32::Media::MediaFoundation::MF_E_UNEXPECTED;
 use windows::core::{Error, Interface, Result};
 
 use super::super::super::color::nv12_to_rgb;
+use super::super::super::hdr10::hdr10_to_sdr_rgb;
 use super::super::super::{ColorSpec, Matrix, PixelFormat};
 use super::super::Picture;
 use super::gpu::{Finish, Gpu};
@@ -28,6 +29,7 @@ struct Shared {
     gpu: Gpu,
     texture: ID3D11Texture2D,
     handle: HANDLE,
+    format: DXGI_FORMAT,
     width: usize,
     height: usize,
 }
@@ -39,16 +41,16 @@ unsafe impl Send for Shared {}
 unsafe impl Sync for Shared {}
 
 impl Shared {
-    fn new(gpu: &Gpu, width: usize, height: usize) -> Result<Self> {
+    fn new(gpu: &Gpu, format: DXGI_FORMAT, width: usize, height: usize) -> Result<Self> {
         let desc = D3D11_TEXTURE2D_DESC {
             BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             MiscFlags: (D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0) as u32,
-            ..nv12(width, height)
+            ..yuv(format, width, height)
         };
         let texture = texture(gpu, &desc)?;
         // SAFETY: a plain call on a texture made to be shared this way
         let handle = unsafe { texture.cast::<IDXGIResource1>()?.CreateSharedHandle(None, GENERIC_ALL.0, None) }?;
-        Ok(Self { gpu: gpu.clone(), texture, handle, width, height })
+        Ok(Self { gpu: gpu.clone(), texture, handle, format, width, height })
     }
 
     /// Copies the picture to main memory and gives `read` its Y plane, its CbCr plane and their row length.
@@ -56,11 +58,11 @@ impl Shared {
         let desc = D3D11_TEXTURE2D_DESC {
             Usage: D3D11_USAGE_STAGING,
             CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            ..nv12(self.width, self.height)
+            ..yuv(self.format, self.width, self.height)
         };
         let copy = texture(&self.gpu, &desc)?;
         let context = &self.gpu.context;
-        // SAFETY: an NV12 texture of `Height` rows is mapped as that many rows of Y, then half as many of CbCr
+        // SAFETY: a 4:2:0 texture of `Height` rows is mapped as that many rows of Y, then half as many of CbCr
         unsafe {
             context.CopyResource(&copy, &self.texture);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -99,11 +101,17 @@ impl Picture for NativeBuf {
     }
 
     fn to_rgb(&self, format: PixelFormat, out: &mut [u8]) {
-        let PixelFormat::Nv12 { full_range, bt709 } = format else { return };
-        let matrix = if bt709 { Matrix::Bt709 } else { Matrix::Bt601 };
-        let spec = ColorSpec { full_range, matrix, ..ColorSpec::default() };
         let (w, h) = (self.0.width, self.0.height);
-        if let Err(e) = self.0.read(|y, uv, stride| nv12_to_rgb(y, stride, uv, stride, w, h, spec, out)) {
+        let read = self.0.read(|y, uv, stride| match format {
+            PixelFormat::Nv12 { full_range, bt709 } => {
+                let matrix = if bt709 { Matrix::Bt709 } else { Matrix::Bt601 };
+                let spec = ColorSpec { full_range, matrix, ..ColorSpec::default() };
+                nv12_to_rgb(y, stride, uv, stride, w, h, spec, out);
+            }
+            PixelFormat::Hdr10 | PixelFormat::Hdr10ToSdr => hdr10_to_sdr_rgb(y, stride, uv, stride, w, h, out),
+            _ => {}
+        });
+        if let Err(e) = read {
             log::warn!("cannot read a decoded picture: {e}");
         }
     }
@@ -112,13 +120,14 @@ impl Picture for NativeBuf {
 /// The textures pictures are given out in.
 pub(super) struct Pictures {
     gpu: Gpu,
+    format: DXGI_FORMAT,
     finish: Finish,
     made: Vec<NativeBuf>,
 }
 
 impl Pictures {
-    pub(super) fn new(gpu: &Gpu) -> Result<Self> {
-        Ok(Self { gpu: gpu.clone(), finish: Finish::new(gpu)?, made: Vec::new() })
+    pub(super) fn new(gpu: &Gpu, format: DXGI_FORMAT) -> Result<Self> {
+        Ok(Self { gpu: gpu.clone(), format, finish: Finish::new(gpu)?, made: Vec::new() })
     }
 
     /// Copies the top left `size` of a decoder's texture (`index` in its array) to a texture nothing holds, and
@@ -130,30 +139,30 @@ impl Pictures {
         let picture = match free {
             Some(p) => p,
             None => {
-                let new = NativeBuf(Arc::new(Shared::new(&self.gpu, size.0, size.1)?));
+                let new = NativeBuf(Arc::new(Shared::new(&self.gpu, self.format, size.0, size.1)?));
                 if self.made.len() < KEPT {
                     self.made.push(new.clone());
                 }
                 new
             }
         };
-        let to = nv12(size.0, size.1);
+        let to = yuv(self.format, size.0, size.1);
         let area = D3D11_BOX { left: 0, top: 0, front: 0, right: to.Width, bottom: to.Height, back: 1 };
-        // SAFETY: both are NV12 textures on this device, and `area` lies in both
+        // SAFETY: both are textures of this format on this device, and `area` lies in both
         unsafe { self.gpu.context.CopySubresourceRegion(&picture.0.texture, 0, 0, 0, 0, from, index, Some(&area)) };
         self.finish.wait()?;
         Ok(picture)
     }
 }
 
-/// An NV12 texture's description; its size is even in both directions.
-fn nv12(width: usize, height: usize) -> D3D11_TEXTURE2D_DESC {
+/// A 4:2:0 texture's description; its size is even in both directions.
+fn yuv(format: DXGI_FORMAT, width: usize, height: usize) -> D3D11_TEXTURE2D_DESC {
     D3D11_TEXTURE2D_DESC {
         Width: width.next_multiple_of(2) as u32,
         Height: height.next_multiple_of(2) as u32,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_NV12,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Usage: D3D11_USAGE_DEFAULT,
         ..Default::default()

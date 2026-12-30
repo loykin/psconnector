@@ -2,8 +2,8 @@
 //! display allows right now (its headroom).
 //!
 //! Decided once at start (the window's surface format depends on it): on when a display can show
-//! extended dynamic range (macOS: HDR turned on for it in System Settings), or as PSCONNECTOR_HDR=0/1 says.
-//! With it on, the window's surface is 16-bit float in extended sRGB, and H.265 HDR streams come as HDR10
+//! extended dynamic range (HDR turned on for it in the system's settings), or as PSCONNECTOR_HDR=0/1 says.
+//! With it on, the window's surface is 16-bit float (extended sRGB on macOS, linear on Windows), and H.265 HDR streams come as HDR10
 //! (see `psconnector::Options::hdr_passthrough`); SDR pictures look the same either way.
 
 use std::sync::OnceLock;

@@ -20,6 +20,11 @@ pub use wgpu;
 
 /// Low-level painting of [`egui`](https://github.com/emilk/egui) on [`wgpu`].
 mod renderer;
+// PsConnector patch
+#[cfg(feature = "winit")]
+mod scrgb;
+#[cfg(feature = "winit")]
+pub use scrgb::display_headroom;
 
 mod setup;
 
@@ -79,7 +84,7 @@ pub struct SurfaceConfig {
     /// `None` => Let `wgpu` pick a default (currently `2`).
     pub desired_maximum_frame_latency: Option<u32>,
 
-    /// PsConnector patch: draw into a 16-bit float surface in the extended sRGB color space (macOS EDR),
+    /// PsConnector patch: draw into a 16-bit float surface: extended sRGB (macOS EDR) or linear (Windows, see `scrgb`),
     /// so values above 1.0 show brighter than SDR white on an HDR display. egui itself still writes its
     /// usual sRGB-encoded values, which mean the same in that color space. Only read when the window is
     /// made; ignored where the surface has no `Rgba16Float`.

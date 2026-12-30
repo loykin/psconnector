@@ -16,7 +16,7 @@
 //! decoders there are), `stage` (stages after the decoder, such as AI upscaling), `runtime` (the decode
 //! thread that runs and connects them), `software` (openh264), `hw` (what the system registers: VideoToolbox
 //! in `hw/macos`); `path` (which branch a stream takes), `frame` (decoded frames → RGB), `color` (YUV → RGB
-//! from the SPS), `bits` (bitstream reading), `stats`.
+//! from the SPS), `hdr10` (HDR10 → SDR RGB), `bits` (bitstream reading), `stats`.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +25,8 @@ mod color;
 pub(crate) mod decode;
 mod fec;
 mod frame;
+#[allow(dead_code)] // used by the systems' decoders (`hw`), which not every system has
+mod hdr10;
 // what this system registers for decoding (VideoToolbox on macOS, Media Foundation on Windows)
 mod hw;
 mod packet;

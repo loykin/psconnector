@@ -93,10 +93,11 @@ Done:
 9. Hardware decoding on Windows: Media Foundation's H.264 and H.265 decoders on a D3D11 device
    (`video/hw/windows`), the pictures in textures the window opens on D3D12
    (`platform/windows/shared_frames.rs`).
+10. HDR on Windows: 10-bit H.265 through the same decoder, and a window in linear 16-bit float
+    (`third_party/egui-wgpu`, `scrgb.rs`). Not tried yet on a display with HDR turned on.
 
 Next:
 
-10. HDR on Windows: 10-bit decoding and an HDR window.
 11. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
 12. Sound and haptics behind the same kind of runtime as video, if a second implementation of either
     appears.

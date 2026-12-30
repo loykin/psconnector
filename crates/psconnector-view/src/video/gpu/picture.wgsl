@@ -4,7 +4,8 @@ struct Params {
     target_is_srgb: u32,
     // buffer: 0 = packed RGB, 1 = BGRA, 2 = BGRA from an HDR stream
     // textures (zero-copy): 3 = NV12, 4 = BGRA, 5 = BGRA from an HDR stream,
-    // 6 = HDR10 (10-bit YUV in 16-bit planes, BT.2020, PQ), written as linear light into an HDR frame texture
+    // 6 = HDR10 (10-bit YUV in 16-bit planes, BT.2020, PQ), written as linear light into an HDR frame texture,
+    // 7 = the same for an SDR window: mapped to SDR, then like any SDR picture
     format: u32,
     red: i32,
     blue: i32,
@@ -129,6 +130,9 @@ fn source_colour(x: i32, y_pos: i32) -> vec3<i32> {
         if params.format == 3u {
             return yuv_to_rgb(xy);
         }
+        if params.format == 7u {
+            return hdr10_to_sdr(xy);
+        }
         let t = textureLoad(plane0, xy, 0);
         if params.format == 5u {
             return hdr_to_sdr(vec3<u32>(u32(to_byte(t.b)), u32(to_byte(t.g)), u32(to_byte(t.r))));
@@ -229,6 +233,17 @@ fn hdr10_linear(p: vec2<i32>) -> vec3<f32> {
         dot(vec3<f32>(-0.1246, 1.1329, -0.0083), lin),
         dot(vec3<f32>(-0.0182, -0.1006, 1.1187), lin),
     );
+}
+
+// HDR10 as an SDR picture: light above 60% of SDR white is brought smoothly under it, keeping hue. Same as the
+// library's hdr10_to_sdr_rgb.
+fn hdr10_to_sdr(p: vec2<i32>) -> vec3<i32> {
+    var c = hdr10_linear(p);
+    let m = max(c.r, max(c.g, c.b));
+    if m > 0.6 {
+        c = c * ((0.6 + 0.4 * (1.0 - exp(-(m - 0.6) / 0.4))) / m);
+    }
+    return vec3<i32>(round(encode_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))) * 255.0));
 }
 
 fn shifted(c: vec3<i32>, delta: vec3<f32>) -> vec3<i32> {

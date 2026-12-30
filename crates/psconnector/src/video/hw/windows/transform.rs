@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{Error, GUID, Interface, Result};
@@ -19,12 +19,38 @@ const FRAME_TIME: i64 = 166_667;
 /// A codec as Media Foundation and Direct3D name it.
 pub(super) struct Codec {
     pub(super) subtype: GUID,
-    /// What the GPU must support for 8-bit 4:2:0
+    /// What the GPU must support
     pub(super) profile: GUID,
+    /// How the pictures come out, as Media Foundation and Direct3D name it
+    output: GUID,
+    pub(super) format: DXGI_FORMAT,
 }
 
-pub(super) const H264: Codec = Codec { subtype: MFVideoFormat_H264, profile: D3D11_DECODER_PROFILE_H264_VLD_NOFGT };
-pub(super) const H265: Codec = Codec { subtype: MFVideoFormat_HEVC, profile: D3D11_DECODER_PROFILE_HEVC_VLD_MAIN };
+impl Codec {
+    pub(super) fn ten_bit(&self) -> bool {
+        self.format == DXGI_FORMAT_P010
+    }
+}
+
+pub(super) const H264: Codec = Codec {
+    subtype: MFVideoFormat_H264,
+    profile: D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
+    output: MFVideoFormat_NV12,
+    format: DXGI_FORMAT_NV12,
+};
+pub(super) const H265: Codec = Codec {
+    subtype: MFVideoFormat_HEVC,
+    profile: D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
+    output: MFVideoFormat_NV12,
+    format: DXGI_FORMAT_NV12,
+};
+/// 10-bit, as HDR10 is
+pub(super) const H265_10BIT: Codec = Codec {
+    subtype: MFVideoFormat_HEVC,
+    profile: D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
+    output: MFVideoFormat_P010,
+    format: DXGI_FORMAT_P010,
+};
 
 /// A decoded picture in a texture of the decoder's.
 pub(super) struct Decoded {
@@ -34,6 +60,7 @@ pub(super) struct Decoded {
 }
 
 pub(super) struct Transform {
+    codec: &'static Codec,
     mf: &'static Mf,
     decoder: IMFTransform,
     pictures: Pictures,
@@ -50,10 +77,10 @@ pub(super) struct Transform {
 
 impl Transform {
     /// Fails where the GPU or Windows cannot decode `codec`.
-    pub(super) fn new(codec: &Codec) -> Result<Self> {
+    pub(super) fn new(codec: &'static Codec) -> Result<Self> {
         let mf = Mf::get().ok_or_else(|| Error::from(MF_E_PLATFORM_NOT_INITIALIZED))?;
         // without this check a decoder would quietly work in software
-        let gpu = Gpu::decoding(&codec.profile)?;
+        let gpu = Gpu::decoding(codec)?;
         // SAFETY: plain calls on objects made here
         unsafe {
             // already initialised (either way) is fine: the decoders work in both
@@ -75,11 +102,16 @@ impl Transform {
             input.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             // a first guess: the decoder reads the size from the stream and says when it differs
             input.SetUINT64(&MF_MT_FRAME_SIZE, 1920 << 32 | 1080)?;
+            if codec.ten_bit() {
+                // without it the decoder offers 8-bit pictures only
+                input.SetUINT32(&MF_MT_VIDEO_PROFILE, eAVEncH265VProfile_Main_420_10.0 as u32)?;
+            }
             decoder.SetInputType(0, &input, 0)?;
             let mut made = Self {
+                codec,
                 mf,
                 decoder,
-                pictures: Pictures::new(&gpu)?,
+                pictures: Pictures::new(&gpu, codec.format)?,
                 _manager: manager,
                 shown: (0, 0),
                 next_time: 0,
@@ -93,14 +125,14 @@ impl Transform {
         }
     }
 
-    /// Asks for NV12 pictures in the size the stream has now.
+    /// Asks for pictures in the codec's format and in the size the stream has now.
     fn choose_output(&mut self) -> Result<()> {
         // SAFETY: plain calls; the blob is read into a buffer of the size it has
         unsafe {
             for i in 0.. {
                 // ends the list with an error
                 let output = self.decoder.GetOutputAvailableType(0, i)?;
-                if output.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12 {
+                if output.GetGUID(&MF_MT_SUBTYPE)? != self.codec.output {
                     continue;
                 }
                 self.decoder.SetOutputType(0, &output, 0)?;
@@ -190,7 +222,7 @@ impl Transform {
             let texture = ID3D11Texture2D::from_raw(texture);
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
-            if desc.Format != DXGI_FORMAT_NV12 {
+            if desc.Format != self.codec.format {
                 return Err(MF_E_INVALIDMEDIATYPE.into());
             }
             let shown = (self.shown.0.min(desc.Width as usize), self.shown.1.min(desc.Height as usize));
