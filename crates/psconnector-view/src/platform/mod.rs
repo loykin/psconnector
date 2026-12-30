@@ -194,6 +194,9 @@ pub(crate) mod video_surface {
 
     /// How frames reach the GPU, for the log.
     pub(crate) const KIND: &str = super::imp::NATIVE_FRAMES;
+
+    /// The GPU interface the window must be drawn with for that, where it matters which.
+    pub(crate) const BACKEND: Option<eframe::wgpu::Backend> = super::imp::WINDOW_BACKEND;
 }
 
 /// The system's own GPU upscalers for a finished picture (macOS: MetalFX spatial), registered with the

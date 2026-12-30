@@ -30,6 +30,8 @@ pub(super) use vision::read_text;
 pub(super) use web_login::run as run_web_login;
 
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (decoder buffers drawn as Metal textures)";
+/// Metal is the only one.
+pub(super) const WINDOW_BACKEND: Option<eframe::wgpu::Backend> = None;
 
 pub(crate) use super::web_view::GuideView;
 pub(super) use guide_page::Page;

@@ -55,7 +55,7 @@ It knows `discover`, `login`, `<host> register <PIN>`, `status`, `wake`, `connec
 | `net::proto` | Takion protobuf messages |
 | `crypto::gkcrypt` | Stream encryption (ECDH, key stream, GMAC) |
 | `controller` | Button events and stick state |
-| `video` | Frame assembly with FEC recovery, decoders (VideoToolbox on macOS, openh264 elsewhere) |
+| `video` | Frame assembly with FEC recovery, decoders (VideoToolbox on macOS, Media Foundation on Windows, openh264 everywhere) |
 | `audio` | Audio packets, loss recovery, the Opus decoder thread |
 | `account::psn` | PSN sign-in and the account id |
 | `account::register` | Pairing with a console by PIN |

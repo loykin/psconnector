@@ -39,6 +39,16 @@
 - **Do** give the window a way to draw the decoder's buffers without a copy (`platform::video_surface`) where
   the system has one; without it, frames are copied, which works everywhere.
 
+- **Do** say which GPU interface the window must use for that where it matters (`video_surface::BACKEND`):
+  Windows' decoder textures are opened with Direct3D 12, and wgpu would pick Vulkan.
+- **Do** keep the frame until the GPU has read it, and write to a decoder's texture again only when no frame
+  holds it (`Pictures::copy`, `SharedFrames::textures`).
+- **Do** let a decoder's `takes` say no when this computer cannot do it, not only this system: H.265 on Windows
+  needs a GPU that decodes it and an extension from the Microsoft Store (`h265_works`). The settings and the
+  connection offer what `takes` accepts.
+- **Do** look up Media Foundation's functions at run time (`hw/windows/mf.rs`): Windows N does not have them, and
+  a program linked to a missing library does not start.
+
 ## Checking
 
 - **Do** run `scripts/check-windows.sh` before committing: it checks all the code for Windows on this computer,

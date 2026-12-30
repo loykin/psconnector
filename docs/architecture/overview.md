@@ -90,11 +90,13 @@ Done:
    `hw::decode_thread_started()`. Measured on a real session: no difference on an idle Mac; with every
    core busy, decoding 25-30% faster per frame and the decode queue empty instead of up to 33 ms behind
    with skipped frames. `PSCONNECTOR_DECODE_QOS=0` turns it off.
+9. Hardware decoding on Windows: Media Foundation's H.264 and H.265 decoders on a D3D11 device
+   (`video/hw/windows`), the pictures in textures the window opens on D3D12
+   (`platform/windows/shared_frames.rs`).
 
 Next:
 
-9. A Windows hardware decoder (Media Foundation / D3D11) registered in its own `video/hw` module, and D3D11
-   shared textures for the frame supply (`platform::video_surface`).
-10. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
-11. Sound and haptics behind the same kind of runtime as video, if a second implementation of either
+10. HDR on Windows: 10-bit decoding and an HDR window.
+11. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
+12. Sound and haptics behind the same kind of runtime as video, if a second implementation of either
     appears.

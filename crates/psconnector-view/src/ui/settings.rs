@@ -167,7 +167,7 @@ pub(crate) fn panel(
                         draw(ui);
                     }
                 }
-                Section::Stream => picked = stream_section(ui, stream, gpu, VideoCodec::H265.available()),
+                Section::Stream => picked = stream_section(ui, stream, gpu, VideoCodec::available),
                 Section::Display => match gpu {
                     Some(g) => display(ui, g, stream.current),
                     None => {
@@ -332,9 +332,15 @@ fn show_folder(path: &std::path::Path) {
     }
 }
 
-/// Quick setup and the stream. Returns a new stream when one was picked. Without `h265` (a system that cannot
-/// decode it) HDR and H.265 cannot be picked.
-fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo>, h265: bool) -> Option<Stream> {
+/// Quick setup and the stream. Returns a new stream when one was picked. A codec the system cannot
+/// decode (`can`) cannot be picked.
+fn stream_section(
+    ui: &mut egui::Ui,
+    stream: &StreamState,
+    gpu: Option<&GpuVideo>,
+    can: fn(VideoCodec) -> bool,
+) -> Option<Stream> {
+    let (h265, hdr10) = (can(VideoCodec::H265), can(VideoCodec::H265Hdr));
     let mut picked = None;
     let ai = gpu.is_some_and(|g| g.upscale().ai);
 
@@ -343,11 +349,8 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
     let current = Quick::of(stream.current, ai);
     ui.add_enabled_ui(stream.enabled, |ui| {
         let mut choice = current;
-        let options: Vec<_> = Quick::ALL
-            .iter()
-            .filter(|q| h265 || q.stream().codec == VideoCodec::H264)
-            .map(|q| (Some(*q), q.label()))
-            .collect();
+        let options: Vec<_> =
+            Quick::ALL.iter().filter(|q| can(q.stream().codec)).map(|q| (Some(*q), q.label())).collect();
         if theme::segmented(ui, &mut choice, &options)
             && let Some(q) = choice
         {
@@ -382,7 +385,7 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
             ui.end_row();
             ui.label("Dynamic range");
             let mut hdr = s.codec == VideoCodec::H265Hdr;
-            ui.add_enabled_ui(h265, |ui| {
+            ui.add_enabled_ui(hdr10, |ui| {
                 if theme::segmented(ui, &mut hdr, &[(false, "SDR"), (true, "HDR")]) {
                     s.codec = if hdr { VideoCodec::H265Hdr } else { VideoCodec::H265 };
                 }
@@ -404,7 +407,7 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
     notes.push(
         match s.codec {
             VideoCodec::H264 if !h265 => {
-                "H.265 and HDR are not available: PsConnector cannot decode H.265 on this system yet."
+                "H.265 and HDR are not available: PsConnector found no H.265 decoder it can use on this computer."
             }
             VideoCodec::H264 => "H.264: decoded everywhere.",
             VideoCodec::H265 => "H.265: a cleaner picture at the same data rate.",
@@ -417,6 +420,9 @@ fn stream_section(ui: &mut egui::Ui, stream: &StreamState, gpu: Option<&GpuVideo
         }
         .to_string(),
     );
+    if h265 && !hdr10 {
+        notes.push("HDR is not available on this system yet.".into());
+    }
     if stream.live {
         notes.push("Changing these reconnects (a few seconds).".into());
     }
@@ -516,25 +522,28 @@ mod tests {
         assert!(!Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 }.plan().decode.ai_upscale);
     }
 
-    /// Where H.265 cannot be decoded, nothing offers a stream the connection would refuse.
+    /// Nothing offers a stream the system cannot decode and the connection would refuse.
     #[test]
-    fn without_h265_only_h264_can_be_picked() {
-        for h265 in [true, false] {
-            let app = |ui: &mut egui::Ui, picked: &mut Option<Stream>| {
+    fn only_codecs_the_system_decodes_can_be_picked() {
+        let all: fn(VideoCodec) -> bool = |_| true;
+        let no_hdr: fn(VideoCodec) -> bool = |c| c != VideoCodec::H265Hdr;
+        let only_h264: fn(VideoCodec) -> bool = |c| c == VideoCodec::H264;
+        for can in [all, no_hdr, only_h264] {
+            let app = move |ui: &mut egui::Ui, picked: &mut Option<Stream>| {
                 let current = Stream { quality: Quality::Hd1080, codec: VideoCodec::H264 };
                 let state = StreamState { current, enabled: true, live: false };
-                if let Some(s) = stream_section(ui, &state, None, h265) {
+                if let Some(s) = stream_section(ui, &state, None, can) {
                     *picked = Some(s);
                 }
             };
             let mut h = Harness::builder().with_size(egui::vec2(WIDTH, 420.0)).build_ui_state(app, None);
             h.run_steps(2);
             // one in Quick setup, one under Dynamic range
-            assert_eq!(h.get_all_by_label("HDR").count(), if h265 { 2 } else { 1 });
-            for label in ["HDR", "H.265"] {
+            assert_eq!(h.get_all_by_label("HDR").count(), if can(VideoCodec::H265Hdr) { 2 } else { 1 });
+            for (label, codec) in [("HDR", VideoCodec::H265Hdr), ("H.265", VideoCodec::H265)] {
                 h.get_all_by_label(label).last().unwrap().click();
                 h.run_steps(2);
-                assert_eq!(h.state_mut().take().is_some(), h265, "{label}");
+                assert_eq!(h.state_mut().take().map(|s| s.codec), can(codec).then_some(codec), "{label}");
             }
             h.get_by_label("Light network").click();
             h.run_steps(2);

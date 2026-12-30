@@ -242,3 +242,33 @@ pub(crate) fn write_rgb8(yuv: &(impl YUVSource + Sync), spec: ColorSpec, target:
         }
     });
 }
+
+/// The 8-bit integer YUV→RGB that the window's shader also uses, from a Y plane (`ys` bytes a row) and an
+/// interleaved CbCr plane (`uvs` bytes a row).
+#[allow(dead_code)] // used by the systems' decoders (`hw`), which not every system has
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn nv12_to_rgb(
+    y: &[u8],
+    ys: usize,
+    uv: &[u8],
+    uvs: usize,
+    w: usize,
+    h: usize,
+    spec: ColorSpec,
+    out: &mut [u8],
+) {
+    let (ym, rv, gu, gv, bu) = coefficients(spec);
+    let y_offset = if spec.full_range { 0 } else { 16 };
+    out.par_chunks_mut(w * 3).take(h).enumerate().for_each(|(row, line)| {
+        for x in 0..w {
+            let c = i32::from(y[row * ys + x]) - y_offset;
+            let d = i32::from(uv[(row / 2) * uvs + (x / 2) * 2]) - 128;
+            let e = i32::from(uv[(row / 2) * uvs + (x / 2) * 2 + 1]) - 128;
+            let base = ym * c;
+            let p = &mut line[x * 3..x * 3 + 3];
+            p[0] = ((base + rv * e + 128) >> 8).clamp(0, 255) as u8;
+            p[1] = ((base + gu * d + gv * e + 128) >> 8).clamp(0, 255) as u8;
+            p[2] = ((base + bu * d + 128) >> 8).clamp(0, 255) as u8;
+        }
+    });
+}

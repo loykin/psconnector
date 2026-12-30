@@ -151,9 +151,16 @@ pub(crate) fn decoders_for(codec: VideoCodec, decoded: Decoded) -> Vec<&'static 
     decoders().filter(|d| (d.takes)(codec, decoded) && !(skip_hardware && d.hardware)).collect()
 }
 
-/// Whether this system can decode the H.265 stream (else only H.264 is requested).
-pub(crate) fn hevc_available() -> bool {
-    decoders().any(|d| (d.takes)(VideoCodec::H265, Decoded::Yuv8))
+/// Whether this system can decode `codec`, HDR shown in at least one way.
+pub(crate) fn available(codec: VideoCodec) -> bool {
+    [Decoded::Yuv8, Decoded::SdrFromHdr, Decoded::Hdr10]
+        .into_iter()
+        .any(|decoded| makes(codec, decoded) && decoders().any(|d| (d.takes)(codec, decoded)))
+}
+
+/// Whether `decode_path` ever asks for `decoded` from a `codec` stream.
+fn makes(codec: VideoCodec, decoded: Decoded) -> bool {
+    [false, true].into_iter().any(|hdr| super::decode_path(codec, 0, 0, hdr).decoded == decoded)
 }
 
 #[cfg(test)]
@@ -196,7 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn hevc_is_offered_only_with_a_decoder() {
-        assert_eq!(hevc_available(), !decoders_for(VideoCodec::H265, Decoded::Yuv8).is_empty());
+    fn a_codec_is_offered_only_with_a_decoder() {
+        assert!(available(VideoCodec::H264));
+        assert_eq!(available(VideoCodec::H265), !decoders_for(VideoCodec::H265, Decoded::Yuv8).is_empty());
+        assert_eq!(available(VideoCodec::H265Hdr), !decoders_for(VideoCodec::H265Hdr, Decoded::SdrFromHdr).is_empty());
     }
 }

@@ -55,6 +55,17 @@ wry = "0.57.1"
 # the guide's web view, for what wry has no call for (the versions wry uses)
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
+# the decoder's pictures on the window's Direct3D 12 device (the version wgpu uses)
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Direct3D12"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Edit menu for the sign-in window: on macOS, copy/paste shortcuts only work through the app menu

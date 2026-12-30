@@ -18,7 +18,6 @@ pub(crate) use thread::decode_thread_started;
 
 use super::super::frame::*;
 use super::*;
-use rayon::prelude::*;
 
 /// The decoder's own pixel buffer: an IOSurface-backed, Metal-compatible CVPixelBuffer.
 #[derive(Clone)]
@@ -96,23 +95,4 @@ impl Picture for NativeBuf {
             pb.unlock_lock_base_addr(flags);
         }
     }
-}
-
-/// The 8-bit integer YUV→RGB that the window's shader also uses.
-#[allow(clippy::too_many_arguments)]
-fn nv12_to_rgb(y: &[u8], ys: usize, uv: &[u8], uvs: usize, w: usize, h: usize, spec: ColorSpec, out: &mut [u8]) {
-    let (ym, rv, gu, gv, bu) = coefficients(spec);
-    let y_offset = if spec.full_range { 0 } else { 16 };
-    out.par_chunks_mut(w * 3).take(h).enumerate().for_each(|(row, line)| {
-        for x in 0..w {
-            let c = i32::from(y[row * ys + x]) - y_offset;
-            let d = i32::from(uv[(row / 2) * uvs + (x / 2) * 2]) - 128;
-            let e = i32::from(uv[(row / 2) * uvs + (x / 2) * 2 + 1]) - 128;
-            let base = ym * c;
-            let p = &mut line[x * 3..x * 3 + 3];
-            p[0] = ((base + rv * e + 128) >> 8).clamp(0, 255) as u8;
-            p[1] = ((base + gu * d + gv * e + 128) >> 8).clamp(0, 255) as u8;
-            p[2] = ((base + bu * d + 128) >> 8).clamp(0, 255) as u8;
-        }
-    });
 }

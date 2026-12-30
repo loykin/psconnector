@@ -4909,6 +4909,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "ureq",
+ "windows",
 ]
 
 [[package]]
@@ -4971,6 +4972,7 @@ dependencies = [
  "tao",
  "tokio",
  "webview2-com",
+ "windows",
  "windows-core",
  "winresource",
  "wry",

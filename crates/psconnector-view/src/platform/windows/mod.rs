@@ -4,23 +4,28 @@ mod guide_page;
 mod guide_window;
 mod output;
 mod recycle_bin;
+mod shared_frames;
 
 use std::process::{Child, Command};
 
 use psconnector::Button;
 
+pub(crate) use super::fallback::UPSCALERS;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    NATIVE_FRAMES, NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom,
-    prepare_display, set_fullscreen, set_text_input, take_present_times,
+    NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom, prepare_display,
+    set_fullscreen, set_text_input, take_present_times,
 };
-pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 
 pub(crate) use super::web_view::GuideView;
 pub(super) use guide_page::Page;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) use output::connect_output;
 pub(super) use recycle_bin::move_to_trash;
+pub(crate) use shared_frames::SharedFrames as NativeFrames;
+pub(super) const NATIVE_FRAMES: &str = "zero-copy (textures shared between Direct3D 11 and 12)";
+/// The decoder's textures can be opened with Direct3D 12; wgpu would pick Vulkan.
+pub(super) const WINDOW_BACKEND: Option<eframe::wgpu::Backend> = Some(eframe::wgpu::Backend::Dx12);
 pub(super) const GUIDE_VIEW: bool = true;
 
 pub(super) async fn wait_for_quit_signal() {

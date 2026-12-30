@@ -16,11 +16,12 @@ MIT licensed. [Releases](https://github.com/loykin/psconnector/releases)
 
 | | macOS (Apple Silicon, Intel) | Windows (x64) |
 |---|---|---|
-| Video | H.264, H.265 and HDR, decoded in hardware | H.264, decoded in software |
+| Video | H.264, H.265 and HDR, decoded in hardware | H.264 and H.265, decoded in hardware |
 | Upscaling | FSR, MetalFX, AI (depends on the Mac) | FSR |
 | Text recognition for macros | yes | not yet |
 
-Everything else is the same on both. Hardware decoding on Windows is the
+Everything else is the same on both. H.265 on Windows needs Microsoft's HEVC Video Extensions; without them, or
+without a graphics card that decodes it, H.264 is offered alone. HDR on Windows is a
 [next step](docs/architecture/overview.md#direction-and-steps).
 
 ## Installation

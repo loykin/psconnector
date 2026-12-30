@@ -61,6 +61,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
             w.surface.desired_maximum_frame_latency = Some(frame_latency());
             w.surface.hdr = crate::video::hdr::decide();
             if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut w.wgpu_setup {
+                setup.native_adapter_selector = crate::video::native::window_adapter();
                 let base = setup.device_descriptor.clone();
                 setup.device_descriptor = Arc::new(move |adapter| {
                     let mut d = base(adapter);

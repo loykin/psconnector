@@ -69,7 +69,7 @@ impl FrameSupply {
     /// Supplies `frame`.
     pub(super) fn supply(&mut self, gpu: &Commands, frame: &Arc<Frame>) -> Supplied {
         let (device, queue) = (gpu.device(), gpu.queue());
-        let native = self.bind_native(device, frame);
+        let native = self.bind_native(gpu, frame);
         let format = match frame.format {
             PixelFormat::Rgb8 => 0,
             PixelFormat::Bgra8 => 1,
@@ -97,8 +97,10 @@ impl FrameSupply {
     }
 
     /// Binds a native frame's planes directly. False when the frame has none or they cannot be wrapped.
-    fn bind_native(&mut self, device: &wgpu::Device, frame: &Arc<Frame>) -> bool {
-        let Some(textures) = self.native.as_mut().and_then(|m| m.textures(device, frame)) else { return false };
+    fn bind_native(&mut self, gpu: &Commands, frame: &Arc<Frame>) -> bool {
+        let Some(textures) = self.native.as_mut().and_then(|m| m.textures(gpu.device(), gpu.queue(), frame)) else {
+            return false;
+        };
         let views: Vec<wgpu::TextureView> = textures.iter().map(|t| t.create_view(&Default::default())).collect();
         let second = views.get(1).unwrap_or(&self.unused_planes[1]).clone();
         self.planes = Some([views[0].clone(), second]);

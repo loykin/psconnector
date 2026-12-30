@@ -31,6 +31,11 @@ pub(super) fn read_text(_png: &[u8]) -> Result<Vec<String>, String> {
     Err("text recognition is not available on this system yet".into())
 }
 
+/// Any of the GPU interfaces the system has will do.
+#[allow(dead_code)] // Windows has its own (`other.rs` uses this, as the next two)
+pub(super) const WINDOW_BACKEND: Option<wgpu::Backend> = None;
+
+#[allow(dead_code)]
 pub(super) const NATIVE_FRAMES: &str = "copied (no native frames on this platform)";
 
 use std::sync::Arc;
@@ -42,14 +47,21 @@ use psconnector::Frame;
 pub(crate) const UPSCALERS: &[crate::video::upscale::Entry] = &[];
 
 /// No native frames: this type has no values, so `Option<NativeFrames>` is always `None`.
+#[allow(dead_code)]
 pub(crate) enum NativeFrames {}
 
+#[allow(dead_code)]
 impl NativeFrames {
     pub(crate) fn new(_device: &wgpu::Device) -> Option<Self> {
         None
     }
 
-    pub(crate) fn textures(&mut self, _device: &wgpu::Device, _frame: &Arc<Frame>) -> Option<Vec<wgpu::Texture>> {
+    pub(crate) fn textures(
+        &mut self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _frame: &Arc<Frame>,
+    ) -> Option<Vec<wgpu::Texture>> {
         match *self {}
     }
 }

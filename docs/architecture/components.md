@@ -63,9 +63,9 @@ implementation made it.
 
 | Stage | Interface | Implementations |
 |---|---|---|
-| Decoder | `decode::Decoder`, registered as a `DecoderEntry` (`hw::DECODERS`, then the software ones) | VideoToolbox H.264 and H.265 with HDR10 (`hw/macos/decoders.rs`); openh264 (`video/software.rs`); later Media Foundation / D3D11 |
+| Decoder | `decode::Decoder`, registered as a `DecoderEntry` (`hw::DECODERS`, then the software ones) | VideoToolbox H.264 and H.265 with HDR10 (`hw/macos/decoders.rs`); openh264 (`video/software.rs`); Media Foundation H.264 and H.265 SDR on a D3D11 device (`hw/windows/decoders.rs`: pictures in shared textures) |
 | After decoding | `stage::FrameStage`, registered as a `StageEntry` (`hw::STAGES`), switched by `VideoControls` | AI upscaling: VideoToolbox super resolution (`hw/macos/ai.rs`; macOS 26: 720p SDR, H.264 or H.265, to 1080p, about 2.5 ms); none elsewhere |
-| Frame supply | `platform::video_surface::NativeFrames` (None: copy) | Metal zero-copy over IOSurfaces; copy into a buffer; later D3D11 shared textures |
+| Frame supply | `platform::video_surface::NativeFrames` (None: copy) | Metal zero-copy over IOSurfaces; the decoder's D3D11 textures opened on D3D12 (`platform/windows/shared_frames.rs`); copy into a buffer |
 | Picture pass | one shader for every format (picture.wgsl) | any format to the frame texture; the adjustment on SDR only |
 | Upscale | `upscale::Method`, registered as an `upscale::Entry` (FSR in `video/upscale`, the system's in `platform::gpu_upscale::UPSCALERS`); a `Mode` is one entry or `OFF` | FSR 1 (SDR); MetalFX spatial (`platform/macos/metalfx.rs`: SDR, and HDR10 in its HDR mode: 1080p to 5K 2.8 ms) |
 | Present | present.wgsl | into the window, HDR fitted under the display's headroom |
@@ -193,5 +193,8 @@ psconnector/src/video/hw/
   mod.rs        what a system registers for decoding (DECODERS, STAGES, NativeBuf: Picture) and the one
                 place that picks it
   macos/        decoders.rs, ai.rs (registered); vt.rs, hdr10.rs, super_resolution.rs (VideoToolbox)
+  windows/      decoders.rs (registered); transform.rs (one decoder on the GPU), picture.rs (its pictures
+                in shared textures: NativeBuf), gpu.rs (its D3D11 device), mf.rs (Media Foundation's functions, looked
+                up at run time)
   none.rs       nothing registered; NativeBuf has no values
 ```

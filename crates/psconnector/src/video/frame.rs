@@ -57,7 +57,8 @@ impl Frame {
     }
 
     /// The decoder's own buffer when the pixels were not copied out (macOS: an IOSurface-backed,
-    /// Metal-compatible CVPixelBufferRef; other systems: always `None`). It lives as long as this frame:
+    /// Metal-compatible CVPixelBufferRef; Windows: the shared handle of an NV12 texture; other systems: always
+    /// `None`). It lives as long as this frame:
     /// hold the frame while the GPU reads it.
     pub fn native_buffer(&self) -> Option<*mut std::ffi::c_void> {
         self.native.as_ref().map(hw::NativeBuf::handle)

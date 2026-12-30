@@ -5,11 +5,11 @@ to do, with what happens until then. Rules: [platform playbook](../playbooks/pla
 
 | Feature | macOS | Windows |
 |---|---|---|
-| Hardware video decoding | yes | **missing**: H.264 is decoded in software; H.265 is not offered |
+| Hardware video decoding | yes | yes |
 | AI upscaling while decoding | yes | **missing**: the window's upscalers only |
 | Priority for the decode thread | yes | **missing**: the system's default priority |
-| Frames drawn without a copy | yes | **missing**: frames are copied to the GPU |
-| HDR on the display | yes | **missing**: the picture is SDR |
+| Frames drawn without a copy | yes | yes |
+| HDR on the display | yes | **missing**: the picture is SDR, and HDR streams are not offered |
 | The system's own window upscaler | yes | **missing**: FSR only |
 | Even frames in full screen | yes | not needed: the wait is in how macOS shows Metal frames |
 | Measuring when frames reach the screen | yes | **missing**: measured up to the drawing |

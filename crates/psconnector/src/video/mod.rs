@@ -25,7 +25,7 @@ mod color;
 pub(crate) mod decode;
 mod fec;
 mod frame;
-// what this system registers for decoding (VideoToolbox on macOS, nothing elsewhere)
+// what this system registers for decoding (VideoToolbox on macOS, Media Foundation on Windows)
 mod hw;
 mod packet;
 mod path;

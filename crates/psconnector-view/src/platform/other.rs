@@ -6,8 +6,8 @@ use psconnector::Button;
 
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    NATIVE_FRAMES, NETWORK_PERMISSION, current_headroom, frame_drawn, hide_pointer_until_moved, potential_headroom,
-    prepare_display, set_fullscreen, set_text_input, take_present_times,
+    NATIVE_FRAMES, NETWORK_PERMISSION, WINDOW_BACKEND, current_headroom, frame_drawn, hide_pointer_until_moved,
+    potential_headroom, prepare_display, set_fullscreen, set_text_input, take_present_times,
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 

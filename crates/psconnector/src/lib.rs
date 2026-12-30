@@ -56,9 +56,10 @@ pub enum VideoCodec {
 impl VideoCodec {
     pub const ALL: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::H265, VideoCodec::H265Hdr];
 
-    /// Whether this system can decode it. H.264 always can be; H.265 needs a decoder of the system's.
+    /// Whether this system can decode it. H.264 always can be; H.265 and its HDR each need a decoder of the
+    /// system's.
     pub fn available(self) -> bool {
-        self == Self::H264 || video::decode::hevc_available()
+        video::decode::available(self)
     }
 
     /// Short name used on the command line and the command port.
@@ -166,7 +167,7 @@ impl Client {
         };
 
         if !opts.video_codec.available() {
-            return Err(Error::Unsupported("H.265 decoding is not available on this platform".into()));
+            return Err(Error::Unsupported(format!("{} cannot be decoded on this system", opts.video_codec.name())));
         }
         let started = session::start(host, &reg, opts.video_codec).await?;
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();

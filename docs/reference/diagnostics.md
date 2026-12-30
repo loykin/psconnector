@@ -32,6 +32,24 @@ Apple Silicon Mac, 1080p60, release build, PS5 home screen. CPU is the viewer pr
 | Sound behind the picture (audio buffer) | about 35 ms on average |
 | FSR upscaling, 1080p stream to 1440p / 4K (M2 Pro) | 1.0 / 2.1 ms of GPU time per frame |
 
+One 1080p H.264 picture decoded on Windows (Intel Arc of a Core Ultra 7 155H), in ms, from
+`cost_of_a_1080p_picture` (an ignored test). The software decoder was built without its assembly there (no
+`nasm`); a release has it.
+
+| | Still picture, mean / p95 | Moving, detailed picture, mean / p95 |
+|---|---|---|
+| Media Foundation (hardware), on the GPU | 3.7 / 3.8 | 3.8 / 4.7 |
+| The same, copied out as RGB (before) | 5.6 / 6.0 | 5.4 / 6.5 |
+| openh264 (software), RGB | 2.9 / 3.6 | 6.9 / 25.6 |
+
+The viewer on the same computer, 1080p60, PS5 home screen, a DualSense Edge on USB:
+
+| | CPU (100 % = one core) |
+|---|---|
+| H.264 / H.265, no copy | about 17 % / 13 % |
+| H.264 hardware, copied and converted by the CPU (`WGPU_BACKEND=vulkan`) | about 128 % |
+| H.264 software (`PSCONNECTOR_H264=software`) | about 123 % |
+
 Recovery tests:
 
 | Test | Result |
