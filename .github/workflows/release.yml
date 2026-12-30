@@ -22,22 +22,9 @@ jobs:
           fetch-depth: 0  # need full history to verify ancestry
 
       # vMAJOR.MINOR.PATCH is a release; a suffix (v0.0.1-dev, v0.2.0-rc.1) makes a pre-release.
-      # Only the numbers have to match the workspace version in Cargo.toml.
-      - name: Validate tag format and Cargo version
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF#refs/tags/}"
-          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Tag must be vMAJOR.MINOR.PATCH with an optional suffix (e.g., v0.1.0, v0.1.0-dev). Given: $TAG"
-            exit 1
-          fi
-          TAG_VERSION="${BASH_REMATCH[1]}"
-          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "${VERSION%%-*}" != "$TAG_VERSION" ]; then
-            echo "Tag $TAG does not match workspace version $VERSION in Cargo.toml"
-            exit 1
-          fi
+      # The tag is the version: Cargo.toml does not have to be changed before tagging.
+      - name: Set the version from the tag
+        run: scripts/set-version.sh "$GITHUB_REF_NAME"
 
       - name: Ensure tag is on master branch history
         shell: bash
@@ -90,6 +77,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+
+      - name: Set the version from the tag
+        shell: bash
+        run: scripts/set-version.sh "$GITHUB_REF_NAME"
 
       # openh264 uses nasm for its x86 assembly (falls back to plain C without it)
       - name: Install nasm

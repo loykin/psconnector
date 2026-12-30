@@ -3,6 +3,7 @@ members = ["crates/*"]
 exclude = ["third_party"]
 resolver = "2"
 
+# A release takes its version from the tag instead (scripts/set-version.sh).
 [workspace.package]
 version = "0.0.1"
 edition = "2024"

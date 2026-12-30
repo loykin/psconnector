@@ -172,5 +172,6 @@ done by working sessions, one per piece.
 ## Releases
 
 - `.github/workflows/release.yml` builds a release from a `vX.Y.Z` tag on master; `vX.Y.Z-rc.N` and similar
-  make a pre-release.
+  make a pre-release. The tag is the version: `scripts/set-version.sh` writes it into the build, so `Cargo.toml`
+  is not changed before tagging.
 - **Do** update the README's Install section: it names what the last build does not have yet.
