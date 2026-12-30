@@ -1,6 +1,8 @@
 //! The start screen: find consoles on the network, sign in to PSN, pair with a PS5 (PIN), wake it from rest
 //! mode, and connect. Everything slow runs on the tokio runtime and reports back through a channel.
 
+mod first_pairing;
+
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -77,6 +79,10 @@ pub struct Setup {
     resume: Option<(Option<String>, Option<String>)>,
     /// Id of the console being connected to, saved with its address once connected
     connecting_id: Option<String>,
+    /// No PS5 is paired with this computer: the screen goes through pairing one step at a time (`first_pairing`)
+    first_pairing: bool,
+    /// A search has ended, so finding nothing means something
+    searched: bool,
     error: Option<String>,
 }
 
@@ -98,6 +104,12 @@ async fn wake_up(addr: &str, host_id: &str) -> Result<(), String> {
 
 fn registered(host_id: Option<&str>) -> bool {
     host_id.is_some_and(|id| profile::load_any(None, id).is_ok())
+}
+
+/// Whether any console is paired with this computer.
+fn any_registered() -> bool {
+    let has_host = |path| profile::users(&path).iter().any(|u| !u.hosts.is_empty());
+    has_host(profile::default_path()) || (profile::read_pyremoteplay() && has_host(profile::pyremoteplay_path()))
 }
 
 /// The signed-in account: ours first, else one signed in earlier with pyremoteplay (`true`).
@@ -183,6 +195,8 @@ impl Setup {
             cancel: None,
             resume: None,
             connecting_id: None,
+            first_pairing: !any_registered(),
+            searched: false,
             error: None,
         }
     }
@@ -202,6 +216,9 @@ impl Setup {
             return;
         }
         self.watched = Instant::now();
+        if self.first_pairing && self.consoles.is_empty() && !self.searching {
+            self.search();
+        }
         for c in self.consoles.iter().filter(|c| !c.registered && !c.on) {
             let (tx, addr) = (self.tx.clone(), c.addr.clone());
             self.rt.spawn(async move {
@@ -370,6 +387,7 @@ impl Setup {
 
     fn refresh_pairing(&mut self) {
         self.account = first_account();
+        self.first_pairing = !any_registered();
         for c in &mut self.consoles {
             c.registered = registered(c.host_id.as_deref());
         }
@@ -419,6 +437,7 @@ impl Setup {
         match msg {
             Msg::Found(found) => {
                 self.searching = false;
+                self.searched = true;
                 for f in &found {
                     self.add_status(&f.addr.to_string(), &f.status, Some(f.name()));
                 }
@@ -440,13 +459,17 @@ impl Setup {
                 // a paired console in rest mode is being woken by connect()
                 if !reg {
                     self.busy = None;
-                    self.error = Some(if !on {
-                        format!(
+                    self.error = if self.first_pairing {
+                        // the steps on screen say what to do
+                        self.pair = on.then(|| (addr, String::new()));
+                        None
+                    } else if !on {
+                        Some(format!(
                             "{addr} is not paired with this computer yet. Turn the PS5 on (power button or its controller), then press Pair"
-                        )
+                        ))
                     } else {
-                        format!("{addr} is not paired with this computer yet: press Pair")
-                    });
+                        Some(format!("{addr} is not paired with this computer yet: press Pair"))
+                    };
                     if self.consoles.len() == 1 {
                         self.search(); // also look for others
                     }
@@ -578,6 +601,51 @@ impl Setup {
         self.quality
     }
 
+    /// Signing in: the buttons, or the steps in the web browser.
+    fn sign_in_form(&mut self, ui: &mut egui::Ui, idle: bool, action: &mut Option<Action>) {
+        if self.login.is_none() {
+            ui.horizontal(|ui| {
+                if theme::primary(ui, idle, "Sign in to PSN").clicked() {
+                    *action = Some(Box::new(|s: &mut Self| s.sign_in()));
+                }
+                if theme::ghost(ui, idle, "Use the browser")
+                    .on_hover_text("Sign in in your web browser and paste the address back")
+                    .clicked()
+                {
+                    *action = Some(Box::new(|s: &mut Self| s.sign_in_with_browser()));
+                }
+            });
+        }
+        if let Some(text) = &mut self.login {
+            ui.label("1. Sign in on Sony's page that opened in your browser. The password goes only to Sony.");
+            ui.horizontal(|ui| {
+                if theme::ghost(ui, true, "Copy the sign-in link").clicked() {
+                    ui.ctx().copy_text(psn::login_url());
+                }
+                ui.label(theme::caption(ui, "if no browser opened"));
+            });
+            ui.label("2. Paste the address of the page you land on (…/remoteplay/redirect?code=…):");
+            let mut submit = false;
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 160.0).max(160.0);
+                let r = ui.add(
+                    theme::field(text, theme::size::FORM)
+                        .desired_width(w)
+                        .hint_text("https://remoteplay.dl.playstation.net/remoteplay/redirect?code=..."),
+                );
+                submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                submit |= theme::primary(ui, idle && !text.trim().is_empty(), "OK").clicked();
+                if theme::ghost(ui, true, "Cancel").clicked() {
+                    *action = Some(Box::new(|s: &mut Self| s.login = None));
+                }
+            });
+            if submit && !text.trim().is_empty() {
+                let url = text.trim().to_string();
+                *action = Some(Box::new(move |s: &mut Self| s.finish_login(url)));
+            }
+        }
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, idle: bool, action: &mut Option<Action>) {
         let t = theme::tokens(ui);
         ui.add_space(40.0);
@@ -604,62 +672,23 @@ impl Setup {
         ui.add_space(16.0);
 
         // ---- account: a card only while it needs doing; once signed in it is a line at the bottom
-        if self.account.is_none() || self.login.is_some() {
+        if self.first_pairing {
+            self.first_pairing_steps(ui, idle, action);
+            ui.add_space(4.0);
+        } else if self.account.is_none() || self.login.is_some() {
             let desc = match &self.account {
                 Some((a, _)) => format!("Signed in as {}", a.online_id),
                 None => "Needed once, to pair this computer with a PS5.".to_string(),
             };
-            theme::card(ui, "PSN account", Some(&desc), |ui| {
-                if self.login.is_none() {
-                    ui.horizontal(|ui| {
-                        if theme::primary(ui, idle, "Sign in to PSN").clicked() {
-                            *action = Some(Box::new(|s: &mut Self| s.sign_in()));
-                        }
-                        if theme::ghost(ui, idle, "Use the browser")
-                            .on_hover_text("Sign in in your web browser and paste the address back")
-                            .clicked()
-                        {
-                            *action = Some(Box::new(|s: &mut Self| s.sign_in_with_browser()));
-                        }
-                    });
-                }
-                if let Some(text) = &mut self.login {
-                    ui.label("1. Sign in on Sony's page that opened in your browser. The password goes only to Sony.");
-                    ui.horizontal(|ui| {
-                        if theme::ghost(ui, true, "Copy the sign-in link").clicked() {
-                            ui.ctx().copy_text(psn::login_url());
-                        }
-                        ui.label(theme::caption(ui, "if no browser opened"));
-                    });
-                    ui.label("2. Paste the address of the page you land on (…/remoteplay/redirect?code=…):");
-                    let mut submit = false;
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 160.0).max(160.0);
-                        let r = ui.add(
-                            theme::field(text, theme::size::FORM)
-                                .desired_width(w)
-                                .hint_text("https://remoteplay.dl.playstation.net/remoteplay/redirect?code=..."),
-                        );
-                        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        submit |= theme::primary(ui, idle && !text.trim().is_empty(), "OK").clicked();
-                        if theme::ghost(ui, true, "Cancel").clicked() {
-                            *action = Some(Box::new(|s: &mut Self| s.login = None));
-                        }
-                    });
-                    if submit && !text.trim().is_empty() {
-                        let url = text.trim().to_string();
-                        *action = Some(Box::new(move |s: &mut Self| s.finish_login(url)));
-                    }
-                }
-            });
+            theme::card(ui, "PSN account", Some(&desc), |ui| self.sign_in_form(ui, idle, action));
             ui.add_space(12.0);
         }
 
         // ---- consoles: one card each
-        if self.consoles.is_empty() {
+        if !self.first_pairing && self.consoles.is_empty() {
             no_console(ui, self.searching);
         }
-        for c in &self.consoles {
+        for c in self.consoles.iter().filter(|_| !self.first_pairing) {
             egui::Frame::new()
                 .fill(t.surface)
                 .stroke(egui::Stroke::new(1.0, t.border))
@@ -772,7 +801,8 @@ impl Setup {
                 let addr = self.manual.trim().to_string();
                 *action = Some(Box::new(move |s: &mut Self| s.connect(addr)));
             }
-            if self.searching {
+            // while pairing for the first time it goes on searching by itself
+            if self.searching || (self.first_pairing && self.consoles.is_empty()) {
                 ui.spinner();
             } else if theme::ghost(ui, idle, "Search again").clicked() {
                 *action = Some(Box::new(|s: &mut Self| s.search()));
@@ -780,7 +810,7 @@ impl Setup {
         });
 
         // ---- pairing
-        if let Some((addr, pin)) = &mut self.pair {
+        if let Some((addr, pin)) = self.pair.as_mut().filter(|_| !self.first_pairing) {
             ui.add_space(12.0);
             theme::card(
                 ui,
@@ -788,24 +818,7 @@ impl Setup {
                 Some(
                     "On the PS5: Settings → System → Remote Play → Pair Device, then type the 8-digit number it shows.",
                 ),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            theme::field(pin, theme::size::FORM)
-                                .desired_width(120.0)
-                                .char_limit(8)
-                                .hint_text("12345678"),
-                        );
-                        pin.retain(|c| c.is_ascii_digit());
-                        let (a, p) = (addr.clone(), pin.clone());
-                        if theme::primary(ui, idle && p.len() == 8, "Pair").clicked() {
-                            *action = Some(Box::new(move |s: &mut Self| s.pair_with(a, p)));
-                        }
-                        if theme::ghost(ui, true, "Cancel").clicked() {
-                            *action = Some(Box::new(|s: &mut Self| s.pair = None));
-                        }
-                    });
-                },
+                |ui| pin_form(ui, idle, (addr, pin), true, action),
             );
         }
 
@@ -867,6 +880,29 @@ impl Setup {
     }
 }
 
+/// The number the PS5 shows, typed in: `pair` is the console's address and the number so far.
+fn pin_form(
+    ui: &mut egui::Ui,
+    idle: bool,
+    (addr, pin): (&str, &mut String),
+    can_cancel: bool,
+    action: &mut Option<Action>,
+) {
+    ui.horizontal(|ui| {
+        let r = ui.add(theme::field(pin, theme::size::FORM).desired_width(120.0).char_limit(8).hint_text("12345678"));
+        pin.retain(|c| c.is_ascii_digit());
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let can = idle && pin.len() == 8;
+        let (a, p) = (addr.to_string(), pin.clone());
+        if theme::primary(ui, can, "Pair").clicked() || (enter && can) {
+            *action = Some(Box::new(move |s: &mut Setup| s.pair_with(a, p)));
+        }
+        if can_cancel && theme::ghost(ui, true, "Cancel").clicked() {
+            *action = Some(Box::new(|s: &mut Setup| s.pair = None));
+        }
+    });
+}
+
 /// How often a console that has to be turned on is asked whether it is. Longer than one round of asking takes.
 const WATCH_EVERY: Duration = Duration::from_secs(5);
 
@@ -883,20 +919,28 @@ fn before_pairing(signed_in: bool, on: bool) -> Option<&'static str> {
 /// What stands in the list's place without a console. A system that blocks the local network does not tell the
 /// app, so a search that found nothing also says where that is allowed.
 fn no_console(ui: &mut egui::Ui, searching: bool) {
+    let check = "Check that it is on (or in rest mode with Remote Play enabled) and on this network, or type its address below.";
     theme::card(ui, if searching { "Searching…" } else { "No PS5 found" }, None, |ui| {
-        ui.label(theme::muted(
-            ui,
-            "Check that it is on (or in rest mode with Remote Play enabled) and on this network, or type its address below.",
-        ));
-        if let Some(permission) = network::PERMISSION.filter(|_| !searching) {
-            ui.add_space(4.0);
-            ui.label(theme::muted(ui, format!("If it is, {}, then search again.", permission.advice)));
-            ui.add_space(4.0);
-            if theme::secondary(ui, true, permission.button).clicked() {
-                open_page(permission.page);
-            }
+        if searching {
+            ui.label(theme::muted(ui, check));
+        } else {
+            no_console_advice(ui, check, ", then search again");
         }
     });
+}
+
+/// What to do when a search found nothing: `check`, and where the system allows the local network, followed by
+/// `then`.
+fn no_console_advice(ui: &mut egui::Ui, check: &str, then: &str) {
+    ui.label(theme::muted(ui, check));
+    if let Some(permission) = network::PERMISSION {
+        ui.add_space(4.0);
+        ui.label(theme::muted(ui, format!("If it is, {}{then}.", permission.advice)));
+        ui.add_space(4.0);
+        if theme::secondary(ui, true, permission.button).clicked() {
+            open_page(permission.page);
+        }
+    }
 }
 
 /// How an error from a lost session starts (`after_disconnect`).

@@ -16,7 +16,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
 | Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
 | Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide, Folders (and Picture first, which is live) | `ui/settings.rs` |
 | ⋯ menu | actions on the session, not settings: full screen, reload macros, disconnect, rest mode | `ui/viewer/bar.rs` |
-| Start screen | finding, pairing and connecting; Settings at the top right, the same panel as in the viewer | `ui/setup.rs` |
+| Start screen | finding, pairing and connecting; while no PS5 is paired, the steps of the first pairing (`theme::step`), each opening by itself once the one before is done; Settings at the top right, the same panel as in the viewer | `ui/setup.rs`, `ui/setup/` |
 
 - **Do** keep what the player chose for the next start: sound off, the macro and its options, the picture. What a
   macro or script sets through the command port is for that session. Open panels, full screen and a start time are

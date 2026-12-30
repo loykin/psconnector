@@ -37,9 +37,10 @@ xattr -dr com.apple.quarantine PsConnector.app psconnector-mcp
 ## Quick Start
 
 1. Start PsConnector (`psconnector-view.exe` on Windows). On macOS, allow local network access.
-2. Sign in to PSN.
-3. Turn the PS5 on (it cannot be paired in rest mode), pick it from the list or type its address, and choose
-   Pair. The 8-digit PIN is on the PS5 under Settings → System → Remote Play → Pair Device.
+   While no PS5 is paired, the start screen goes through steps 2 and 3 and connects by itself.
+2. Sign in to PSN, with the account used on the PS5.
+3. Turn the PS5 on (it cannot be paired in rest mode) and type the 8-digit number it shows under Settings →
+   System → Remote Play → Pair Device.
 4. Choose Connect. A PS5 in rest mode is woken up.
 
 Sign-in and pairing are saved, so later runs start at step 4.

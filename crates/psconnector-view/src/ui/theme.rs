@@ -608,6 +608,43 @@ pub fn card<R>(ui: &mut Ui, title: &str, description: Option<&str>, body: impl F
         .inner
 }
 
+/// Where a step of a guided setup stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Done,
+    Now,
+    Later,
+}
+
+/// One step of a guided setup: its number (a check once it is done) and title; `body` shows only while it is the
+/// one to do.
+pub fn step(ui: &mut Ui, number: usize, title: &str, state: Step, body: impl FnOnce(&mut Ui)) {
+    const MARK: f32 = 24.0;
+    let t = tokens(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(MARK, MARK), egui::Sense::hover());
+        let (fill, text, colour) = match state {
+            Step::Done => (t.success_soft, icon::CHECK.to_string(), t.success_text),
+            Step::Now => (t.accent, number.to_string(), Color32::WHITE),
+            Step::Later => (t.raised, number.to_string(), t.muted),
+        };
+        ui.painter().circle_filled(rect.center(), MARK / 2.0, fill);
+        let font = egui::FontId::proportional(size::BODY);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, font, colour);
+        ui.vertical(|ui| {
+            ui.add_space(3.0);
+            let title = RichText::new(title);
+            ui.label(if state == Step::Now { title.strong() } else { title.color(t.muted) });
+            if state == Step::Now {
+                ui.add_space(2.0);
+                body(ui);
+            }
+        });
+    });
+    ui.add_space(8.0);
+}
+
 #[cfg(test)]
 mod tests {
     /// Web pages use design/tokens.css; it must be the CSS generated from design/tokens.json.
