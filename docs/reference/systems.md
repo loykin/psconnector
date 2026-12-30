@@ -9,7 +9,7 @@ to do, with what happens until then. Rules: [platform playbook](../playbooks/pla
 | AI upscaling while decoding | yes | **missing**: the window's upscalers only |
 | Priority for the decode thread | yes | **missing**: the system's default priority |
 | Frames drawn without a copy | yes | yes |
-| HDR on the display | yes | **missing**: made, but not tried on a display with HDR turned on yet |
+| HDR on the display | yes | yes |
 | The system's own window upscaler | yes | **missing**: FSR only |
 | Even frames in full screen | yes | not needed: the wait is in how macOS shows Metal frames |
 | Measuring when frames reach the screen | yes | **missing**: measured up to the drawing |

@@ -94,7 +94,7 @@ Done:
    (`video/hw/windows`), the pictures in textures the window opens on D3D12
    (`platform/windows/shared_frames.rs`).
 10. HDR on Windows: 10-bit H.265 through the same decoder, and a window in linear 16-bit float
-    (`third_party/egui-wgpu`, `scrgb.rs`). Not tried yet on a display with HDR turned on.
+    (`third_party/egui-wgpu`, `scrgb.rs`).
 
 Next:
 
