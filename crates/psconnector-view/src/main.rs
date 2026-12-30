@@ -40,6 +40,9 @@
 //! Replies are one line: `ok` / `ok playing` / `ok idle` / `err REASON`.
 //! Only `frame` is followed by raw RGB bytes after its `ok WIDTH HEIGHT BYTES` line. Press Q in the window to quit.
 
+// Windows opens no console window for it (no effect on other systems)
+#![windows_subsystem = "windows"]
+
 mod app;
 mod cli;
 mod commands;
@@ -56,6 +59,7 @@ mod ui;
 mod video;
 
 fn main() -> anyhow::Result<()> {
+    platform::process::connect_output();
     match cli::parse(std::env::args().skip(1))? {
         cli::Mode::LoginWindow => ui::login_window::run(),
         cli::Mode::Gallery => ui::gallery::run(),

@@ -160,7 +160,7 @@ app never touches the protocol below it.
 |---|---|---|
 | Text recognition (macros, MCP) | lines of text in an image (`platform::text`) | macOS Vision; later Windows OCR |
 | Sign-in window | PSN sign-in in a web view (`platform::web_login`) | WebKit (macOS), WebView2 (Windows) |
-| Processes and signals | quit signals, macro processes, stop a macro (`platform::process`) | Unix (signals, `/bin/sh`), Windows (Ctrl+C, `cmd`, kill) |
+| Processes and signals | quit signals, macro processes, stop a macro, where the output goes (`platform::process`) | Unix (signals, `/bin/sh`), Windows (Ctrl+C, `cmd`, kill, the terminal or a log file) |
 | Files | trash, private files (keys) (`platform::files`) | Trash (macOS), Recycle Bin (Windows), plain delete elsewhere; Unix permissions |
 | Desktop | open a URL, UI font (`platform::desktop`) | per OS |
 | Command port | commands from the MCP server and scripts (`psconnector-protocol`) | `commands.rs` in the app |
@@ -178,7 +178,7 @@ psconnector-view/src/platform/
                 text, text_input, web_login, guide_view) and the one place that picks an implementation
   macos/        display.rs (EDR), drawables.rs, present_time.rs, metal.rs, metalfx.rs, vision.rs, web_login.rs,
                 guide_page.rs, text_input.rs (Korean and other input methods)
-  windows/      shell, signals, font, browser, sign-in window, guide page, Recycle Bin
+  windows/      shell, signals, output, font, browser, sign-in window, guide page, Recycle Bin
   features.rs   what each system has, needs not or lacks (docs/reference/systems.md is written from it)
   other.rs      other systems (Linux and other Unixes)
   unix.rs       shared by macOS and other Unixes: signals, sh, stopping a macro

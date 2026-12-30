@@ -47,6 +47,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     feature("Folder dialog", Yes, Yes),
     feature("Advice on the network permission", Yes, NotNeeded("there is no such permission")),
     feature("Deleted recordings and notes go to the trash", Yes, Yes),
+    feature("Log file when started without a terminal", Yes, Yes),
     feature("Stopping a macro lets it clean up", Yes, Missing("the macro is ended at once")),
     feature("Touchpad click on a pad without a driver", Yes, Missing("not tried: the button does nothing")),
 ];

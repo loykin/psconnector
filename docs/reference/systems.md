@@ -23,5 +23,6 @@ to do, with what happens until then. Rules: [platform playbook](../playbooks/pla
 | Folder dialog | yes | yes |
 | Advice on the network permission | yes | not needed: there is no such permission |
 | Deleted recordings and notes go to the trash | yes | yes |
+| Log file when started without a terminal | yes | yes |
 | Stopping a macro lets it clean up | yes | **missing**: the macro is ended at once |
 | Touchpad click on a pad without a driver | yes | **missing**: not tried: the button does nothing |

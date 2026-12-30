@@ -14,7 +14,9 @@ mod web_login;
 
 use psconnector::Button;
 
-pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
+pub(super) use super::unix::{
+    catch_interrupt, connect_output, interrupt, interrupted, shell_command, wait_for_quit_signal,
+};
 
 pub(super) use display::{current_headroom, hide_pointer_until_moved, potential_headroom};
 pub(super) use drawables::set_fullscreen;

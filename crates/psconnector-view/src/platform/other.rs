@@ -14,7 +14,9 @@ pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 pub(crate) use super::fallback::GuideView;
 pub(super) const GUIDE_VIEW: bool = false;
 
-pub(super) use super::unix::{catch_interrupt, interrupt, interrupted, shell_command, wait_for_quit_signal};
+pub(super) use super::unix::{
+    catch_interrupt, connect_output, interrupt, interrupted, shell_command, wait_for_quit_signal,
+};
 
 pub(super) const TRASH: Option<&str> = None;
 

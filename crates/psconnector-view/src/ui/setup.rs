@@ -2,7 +2,7 @@
 //! mode, and connect. Everything slow runs on the tokio runtime and reports back through a channel.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use psconnector::{Client, Options, VideoCodec, ddp, profile, psn, register};
@@ -34,6 +34,8 @@ enum Msg {
     Found(Vec<ddp::Found>),
     /// A console typed in by address answered (or not)
     Status(String, Result<ddp::Status, String>),
+    /// An unpaired console in rest mode was asked again (None: no answer)
+    Watched(String, Option<ddp::Status>),
     LoggedIn(Result<String, String>),
     /// The sign-in window finished: the redirect address, or why not
     SignInWindow(Result<String, String>),
@@ -58,6 +60,8 @@ pub struct Setup {
     rx: Receiver<Msg>,
     consoles: Vec<Console>,
     searching: bool,
+    /// When the consoles waiting to be turned on for pairing were last asked
+    watched: Instant,
     manual: String,
     /// Signed-in account, and whether it comes from pyremoteplay's file
     account: Option<(profile::User, bool)>,
@@ -169,6 +173,7 @@ impl Setup {
             rx,
             consoles: Vec::new(),
             searching: false,
+            watched: Instant::now(),
             manual: String::new(),
             account: first_account(),
             confirm: None,
@@ -189,6 +194,21 @@ impl Setup {
             let found = ddp::discover(Duration::from_secs(3)).await.unwrap_or_default();
             let _ = tx.send(Msg::Found(found));
         });
+    }
+
+    /// Asks unpaired consoles in rest mode again now and then, so Pair becomes available once one is turned on.
+    fn watch_unpaired(&mut self) {
+        if self.watched.elapsed() < WATCH_EVERY {
+            return;
+        }
+        self.watched = Instant::now();
+        for c in self.consoles.iter().filter(|c| !c.registered && !c.on) {
+            let (tx, addr) = (self.tx.clone(), c.addr.clone());
+            self.rt.spawn(async move {
+                let status = ddp::status(&addr).await.ok();
+                let _ = tx.send(Msg::Watched(addr, status));
+            });
+        }
     }
 
     fn add_status(&mut self, addr: &str, st: &ddp::Status, name: Option<&str>) {
@@ -432,6 +452,9 @@ impl Setup {
                     }
                 }
             }
+            Msg::Watched(addr, Some(st)) => self.add_status(&addr, &st, None),
+            // it does not answer while it starts
+            Msg::Watched(_, None) => {}
             Msg::Status(addr, Err(e)) => {
                 self.busy = None;
                 self.error = Some(format!("{addr}: {e}"));
@@ -497,6 +520,9 @@ impl Setup {
         }
         ui.ctx().request_repaint_after(Duration::from_millis(100));
         let idle = self.busy.is_none();
+        if idle {
+            self.watch_unpaired();
+        }
         let mut action: Option<Action> = None;
 
         if self.settings_open {
@@ -663,6 +689,11 @@ impl Setup {
                             });
                             let paired = if c.registered { "paired" } else { "not paired" };
                             ui.label(theme::caption(ui, format!("{} · {paired}", c.addr)));
+                            if !c.registered
+                                && let Some(first) = before_pairing(self.account.is_some(), c.on)
+                            {
+                                ui.label(theme::caption(ui, first));
+                            }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -690,9 +721,10 @@ impl Setup {
                             }
                             let addr = c.addr.clone();
                             if !c.registered {
-                                let can = idle && self.account.is_some() && c.on;
+                                let first = before_pairing(self.account.is_some(), c.on);
+                                let can = idle && first.is_none();
                                 if theme::primary(ui, can, "Pair")
-                                    .on_disabled_hover_text("Sign in to PSN first, and turn the PS5 on")
+                                    .on_disabled_hover_text(first.unwrap_or("Busy with another step"))
                                     .clicked()
                                 {
                                     *action = Some(Box::new(move |s: &mut Self| s.pair = Some((addr, String::new()))));
@@ -835,6 +867,19 @@ impl Setup {
     }
 }
 
+/// How often a console that has to be turned on is asked whether it is. Longer than one round of asking takes.
+const WATCH_EVERY: Duration = Duration::from_secs(5);
+
+/// What the player has to do before an unpaired console can be paired (None: nothing).
+fn before_pairing(signed_in: bool, on: bool) -> Option<&'static str> {
+    match (signed_in, on) {
+        (true, true) => None,
+        (true, false) => Some("Turn the PS5 on to pair. It cannot be paired in rest mode."),
+        (false, true) => Some("Sign in to PSN to pair."),
+        (false, false) => Some("Sign in to PSN and turn the PS5 on to pair."),
+    }
+}
+
 /// What stands in the list's place without a console. A system that blocks the local network does not tell the
 /// app, so a search that found nothing also says where that is allowed.
 fn no_console(ui: &mut egui::Ui, searching: bool) {
@@ -896,6 +941,29 @@ mod tests {
         let no_route = std::io::Error::from_raw_os_error(network::NO_ROUTE);
         let (title, _) = explain_error(&format!("{LOST}UDP receive failed repeatedly: {no_route}"));
         assert_eq!(title.as_deref(), Some("Cannot reach the PS5"));
+    }
+
+    #[test]
+    fn pairing_says_what_it_waits_for() {
+        assert_eq!(before_pairing(true, true), None);
+        assert!(before_pairing(true, false).unwrap().contains("Turn the PS5 on"));
+        assert!(before_pairing(false, true).unwrap().contains("Sign in"));
+    }
+
+    /// An unpaired console in rest mode that answers as on is one that can be paired.
+    #[test]
+    fn a_console_turned_on_is_noticed() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let stream = StreamPick { opts: Options::default(), quality: Quality::Hd720, bitrate_kbps: None };
+        let mut s = Setup::idle(rt.handle().clone(), stream);
+        let answer = |code| ddp::Status { code, fields: [("host-id".to_string(), "test-only".to_string())].into() };
+        s.add_status("192.0.2.1", &answer(620), None);
+        assert!(!s.consoles[0].on);
+        s.handle(Msg::Watched("192.0.2.1".into(), None));
+        assert!(!s.consoles[0].on);
+        s.handle(Msg::Watched("192.0.2.1".into(), Some(answer(200))));
+        assert!(s.consoles[0].on);
+        assert_eq!(s.consoles.len(), 1);
     }
 
     fn network_button() -> &'static str {

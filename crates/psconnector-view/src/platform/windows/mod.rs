@@ -2,6 +2,7 @@
 
 mod guide_page;
 mod guide_window;
+mod output;
 mod recycle_bin;
 
 use std::process::{Child, Command};
@@ -18,6 +19,7 @@ pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 pub(crate) use super::web_view::GuideView;
 pub(super) use guide_page::Page;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
+pub(super) use output::connect_output;
 pub(super) use recycle_bin::move_to_trash;
 pub(super) const GUIDE_VIEW: bool = true;
 
@@ -35,8 +37,10 @@ pub(super) fn interrupted() -> bool {
 
 pub(super) fn shell_command(line: &str) -> Command {
     use std::os::windows::process::CommandExt;
+    // the app has no console to share, and Windows would open a window for the macro's
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = Command::new("cmd");
-    cmd.arg("/C").raw_arg(line);
+    cmd.arg("/C").raw_arg(line).creation_flags(CREATE_NO_WINDOW);
     cmd
 }
 

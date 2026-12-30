@@ -5,6 +5,8 @@
 Every 10 seconds psconnector-view logs how many frames arrived, were decoded and were drawn, the time from
 decode to draw, audio buffer gaps and input timing. The macOS app built by `scripts/macos-app.sh` writes
 them to `~/Library/Logs/psconnector-view.log` and keeps the previous run's log beside it.
+On Windows they go to the terminal the app was started from; started from Explorer, it writes them to
+`%USERPROFILE%\.psconnector\psconnector-view.log` and keeps the previous run as `psconnector-view.prev.log`.
 
 Notable log lines:
 

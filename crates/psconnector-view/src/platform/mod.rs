@@ -32,6 +32,12 @@ use windows as imp;
 pub(crate) mod process {
     use std::process::{Child, Command};
 
+    /// Called first: gives the program's output a place where the system leaves it without one (the terminal it was
+    /// started from, else a log file in the settings folder).
+    pub(crate) fn connect_output() {
+        super::imp::connect_output()
+    }
+
     /// Waits for Ctrl+C (and SIGTERM where there is one).
     pub(crate) async fn wait_for_quit_signal() {
         super::imp::wait_for_quit_signal().await

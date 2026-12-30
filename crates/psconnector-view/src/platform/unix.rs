@@ -3,6 +3,10 @@
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub(super) fn connect_output() {
+    // a program keeps the output it was started with; the macOS app sends it to a file (scripts/macos-app.sh)
+}
+
 pub(super) async fn wait_for_quit_signal() {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     tokio::select! {
