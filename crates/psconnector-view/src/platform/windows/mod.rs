@@ -61,8 +61,10 @@ pub(super) fn open_url(url: &str) -> std::io::Result<()> {
 
 pub(super) fn share_hid_devices(_api: &mut hidapi::HidApi) {}
 
-pub(super) fn unnamed_button(_raw: u32) -> Option<Button> {
-    None
+pub(super) fn unnamed_button(raw: u32) -> Option<Button> {
+    // a button's place in the pad's report, from 0: the DualSense touchpad click is the 14th
+    const TOUCHPAD: u32 = 13;
+    (raw == TOUCHPAD).then_some(Button::Touchpad)
 }
 
 pub(super) fn run_web_login() -> ! {

@@ -25,4 +25,4 @@ to do, with what happens until then. Rules: [platform playbook](../playbooks/pla
 | Deleted recordings and notes go to the trash | yes | yes |
 | Log file when started without a terminal | yes | yes |
 | Stopping a macro lets it clean up | yes | **missing**: the macro is ended at once |
-| Touchpad click on a pad without a driver | yes | **missing**: not tried: the button does nothing |
+| Touchpad click on a pad without a driver | yes | **missing**: made, but not tried on a pad yet |

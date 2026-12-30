@@ -16,6 +16,8 @@ mod motion;
 mod report;
 mod touch;
 
+pub(super) use device::model;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};

@@ -269,7 +269,9 @@ fn open_pad_audio() -> Option<(cpal::Stream, Queue, String)> {
     let supported = device
         .supported_output_configs()
         .ok()?
-        .find(|c| c.channels() >= 4 && c.min_sample_rate() <= OUT_RATE && c.max_sample_rate() >= OUT_RATE)?
+        .filter(|c| c.channels() >= 4 && c.min_sample_rate() <= OUT_RATE && c.max_sample_rate() >= OUT_RATE)
+        // Windows lists every format it can convert from, 8-bit first
+        .min_by_key(|c| preference(c.sample_format()))?
         .with_sample_rate(OUT_RATE);
     let config = supported.config();
     let queue = Queue::default();
@@ -294,6 +296,16 @@ fn open_pad_audio() -> Option<(cpal::Stream, Queue, String)> {
         return None;
     }
     Some((stream, queue, name))
+}
+
+/// Which of a device's formats to play in: the lowest. The last is one `open_pad_audio` cannot fill.
+fn preference(format: SampleFormat) -> u8 {
+    match format {
+        SampleFormat::F32 => 0,
+        SampleFormat::I32 => 1,
+        SampleFormat::I16 => 2,
+        _ => 3,
+    }
 }
 
 /// Channels 3 and 4 get the haptics, the rest silence.
@@ -326,6 +338,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_format_the_pad_can_be_played_in_is_picked() {
+        // as Windows lists a DualSense Edge
+        use SampleFormat::{F32, F64, I16, I24, I32, I64, U8};
+        assert_eq!([U8, I16, I24, I32, I64, F32, F64].into_iter().min_by_key(|f| preference(*f)), Some(F32));
+        assert_eq!([U8, I16].into_iter().min_by_key(|f| preference(*f)), Some(I16));
+    }
 
     #[test]
     fn strength_is_per_side() {

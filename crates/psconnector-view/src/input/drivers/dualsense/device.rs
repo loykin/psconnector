@@ -13,8 +13,20 @@ use super::{Block, Link, OutputState, battery, buttons, motion, report, touch};
 
 const SONY: u16 = 0x054C;
 /// DualSense and DualSense Edge
-const PADS: [u16; 2] = [0x0CE6, EDGE];
+const PADS: [u16; 2] = [DUALSENSE, EDGE];
+const DUALSENSE: u16 = 0x0CE6;
 const EDGE: u16 = 0x0DF2;
+
+/// The name of the pad with these ids, if it is one of these. The system's own name can be any pad's (Windows
+/// says "HID-compliant game controller").
+pub(crate) fn model(vendor: u16, product: u16) -> Option<&'static str> {
+    match (vendor, product) {
+        (SONY, EDGE) => Some("DualSense Edge"),
+        (SONY, DUALSENSE) => Some("DualSense"),
+        _ => None,
+    }
+}
+
 /// Motion is sent at most this often (the pad reports up to 250 times a second; the orientation is still
 /// kept from every report).
 const MOTION_EVERY: Duration = Duration::from_millis(8);

@@ -82,6 +82,16 @@ fn unnamed(raw: u32) -> Option<Button> {
     crate::platform::hid::unnamed_button(raw)
 }
 
+/// What the window calls a pad: its model where a driver knows it, else the system's name for it.
+fn pad_name(vendor: Option<u16>, product: Option<u16>, system: &str) -> String {
+    // the battery is shown for a pad whose name says DualSense, so this must not depend on the system
+    match vendor.zip(product).and_then(|(v, p)| super::dualsense::model(v, p)) {
+        Some(model) => model.to_string(),
+        // to keep the bar short
+        None => system.trim_end_matches(" Wireless Controller").to_string(),
+    }
+}
+
 /// The stick slot (0/1 left x/y, 2/3 right x/y) and value, y pointing down as the PS5 expects, for a gilrs
 /// axis; None for an axis that is not a stick.
 fn stick_axis(axis: Axis, v: f32) -> Option<(usize, f32)> {
@@ -129,9 +139,7 @@ fn spawn(
         };
         // pads show up a moment after start (as Connected events), not right away
         let update_name = |g: &Gilrs| {
-            // "DualSense Edge Wireless Controller" → "DualSense Edge", to keep the bar short
-            let first =
-                g.gamepads().next().map(|(_, p)| p.os_name().trim_end_matches(" Wireless Controller").to_string());
+            let first = g.gamepads().next().map(|(_, p)| pad_name(p.vendor_id(), p.product_id(), p.os_name()));
             if let Some(n) = &first {
                 log::info!("game controller: {n}");
             }
@@ -229,6 +237,14 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dualsense_is_named_by_its_ids_not_by_the_system() {
+        assert_eq!(pad_name(Some(0x054C), Some(0x0DF2), "HID 준수 게임 컨트롤러"), "DualSense Edge");
+        assert_eq!(pad_name(Some(0x054C), Some(0x0CE6), "DualSense Wireless Controller"), "DualSense");
+        assert_eq!(pad_name(Some(0x045E), Some(0x0B12), "Xbox Wireless Controller"), "Xbox");
+        assert_eq!(pad_name(None, None, "Some pad"), "Some pad");
+    }
 
     #[test]
     fn idle_pad_sends_nothing_and_centering_is_sent_once() {
