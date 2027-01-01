@@ -107,7 +107,7 @@ pub(crate) mod tests {
         let ai = Provider::all().into_iter().find(|p| p.id() == id()).unwrap();
         let models = ai.open("Test").unwrap().models;
         let model = ai.chosen(&models).map(|at| models[at].id.as_str());
-        let answer = ai.ask(question, model, tools, &Stop::default());
+        let answer = ai.ask(question, model, tools, &Stop::default(), &|now| eprintln!("says: {now}"));
         cli::tests::settle();
         answer
     }

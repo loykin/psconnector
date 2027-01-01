@@ -58,6 +58,8 @@ pub(super) trait Program: Sync {
     /// The session and the answer in what it printed so far. None until it has said all of it: the player reads the
     /// answer then, without waiting for the program to end.
     fn answer(&self, printed: &str) -> Option<Answer>;
+    /// What it said last about what it is doing, in what it printed so far.
+    fn saying(&self, printed: &str) -> Option<String>;
     /// Why it ended with an error, from what it printed.
     fn failure(&self, printed: &str) -> Failure;
 
@@ -163,6 +165,7 @@ impl Ai for Cli {
         model: Option<&str>,
         tools: Option<&mut Tools>,
         stop: &Stop,
+        saying: &dyn Fn(&str),
     ) -> Result<Answer, Failure> {
         let disk = self.disk();
         if !disk.is_file() {
@@ -174,7 +177,7 @@ impl Ai for Cli {
             Some(kept) => kept.vm,
             None => self.online().publish(bridge::PORT).start().map_err(|e| not_opened(&e))?,
         };
-        match self.turn(&vm, question, model, tools, stop) {
+        match self.turn(&vm, question, model, tools, stop, saying) {
             Ok((answer, program)) => {
                 *one = Some(Kept::new(vm, program));
                 drop(one);
@@ -233,6 +236,7 @@ impl Cli {
         model: Option<&str>,
         tools: Option<&mut Tools>,
         stop: &Stop,
+        saying: &dyn Fn(&str),
     ) -> Result<(Answer, Process), Failure> {
         stop.check()?;
         let previous = question.session.as_deref().filter(|id| valid_id(id));
@@ -241,7 +245,15 @@ impl Cli {
         }
         let args = self.program.turn(model, previous, tools.is_some());
         let prompt = question.prompt(tools.as_deref().map(Tools::about).as_deref());
-        let answered = |printed: &str| self.program.answer(printed).is_some();
+        let mut said = None;
+        let answered = |printed: &str| {
+            let now = self.program.saying(printed);
+            if now != said {
+                now.iter().for_each(|now| saying(now));
+                said = now;
+            }
+            self.program.answer(printed).is_some()
+        };
         let said = run(self.command(vm, &args), vm, prompt.into_bytes(), tools, stop, answered);
         stop.check()?;
         let said = said.ok_or("Agent did not finish. Check the installation and try again.")?;
@@ -406,7 +418,7 @@ fn run(
     input: Vec<u8>,
     tools: Option<&mut Tools>,
     stop: &Stop,
-    answered: impl Fn(&str) -> bool,
+    mut answered: impl FnMut(&str) -> bool,
 ) -> Option<Said> {
     let line = bridge::Line::default();
     std::thread::scope(|scope| {

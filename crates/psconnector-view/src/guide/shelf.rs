@@ -174,6 +174,8 @@ struct Inner {
     aside: Option<Vec<u8>>,
     /// Ends the answer under way
     stop: Stop,
+    /// What the AI says it is doing for the answer under way; not kept
+    saying: String,
     /// Files not on the disk as they are here
     dirty: BTreeSet<String>,
     wipe: bool,
@@ -229,6 +231,7 @@ impl Shelf {
             earlier: BTreeMap::new(),
             aside: None,
             stop: Stop::default(),
+            saying: String::new(),
             dirty: BTreeSet::new(),
             wipe: false,
             writing: false,
@@ -503,6 +506,7 @@ impl Shelf {
             let old = t.turns.len().saturating_sub(TURNS_UNDONE);
             t.turns[..old].iter_mut().for_each(|t| t.changed.clear());
             i.stop = Stop::default();
+            i.saying.clear();
             Ok((n, i.stop.clone()))
         })
     }
@@ -517,6 +521,7 @@ impl Shelf {
             t.reply = Reply::Working;
             let (n, question) = (t.n, t.question.clone());
             i.stop = Stop::default();
+            i.saying.clear();
             Ok((n, question, i.stop.clone()))
         })
     }
@@ -592,6 +597,21 @@ impl Shelf {
             *file = File { text: t.changed.remove(at).before, modified: SystemTime::now() };
             Ok(())
         })
+    }
+
+    /// What the AI says it is doing for the answer that `stop` ends.
+    pub(crate) fn says(self: &Arc<Self>, stop: &Stop, now: &str) {
+        let _ = self.change([], |i| {
+            // a late word of an answer that was stopped has no place in the next one
+            if !stop.is_set() {
+                now.clone_into(&mut i.saying);
+            }
+            Ok(())
+        });
+    }
+
+    pub(crate) fn saying(&self) -> String {
+        self.lock().saying.clone()
     }
 
     /// The answer of `ai` to question `n` with its session and account, or why there is none. An answer to a chat that was

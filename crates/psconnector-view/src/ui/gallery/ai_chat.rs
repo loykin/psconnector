@@ -87,7 +87,12 @@ impl Screens {
             Screen {
                 turns: vec![
                     checklist(),
-                    turn("What is this boss weak to?", "Claude", vec![Step::Screen], Answer::Working),
+                    turn(
+                        "What is this boss weak to?",
+                        "Claude",
+                        vec![Step::Screen],
+                        Answer::Working("I see the boss. Let me check your notes for its name.".into()),
+                    ),
                 ],
                 ai: "Claude",
                 text: "And which gear?".into(),
@@ -199,7 +204,7 @@ fn panel(ui: &mut Ui, s: &mut Screen) {
     if s.tab == 1 {
         return notes(ui);
     }
-    let busy = s.turns.last().is_some_and(|t| matches!(t.state, Answer::Working));
+    let busy = s.turns.last().is_some_and(|t| matches!(t.state, Answer::Working(_)));
     egui::Panel::bottom("composer").resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(
         ui,
         |ui| {

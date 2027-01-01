@@ -224,7 +224,7 @@ impl Chat {
                 undo_settings: !said.settings.is_empty(),
                 undo: shelf.undoable(said.n),
                 state: match said.reply {
-                    Reply::Working => Answer::Working,
+                    Reply::Working => Answer::Working(shelf.saying()),
                     Reply::Done(text) => Answer::Done(text),
                     Reply::Failed(why) => Answer::Failed(why),
                     Reply::Stopped => Answer::Stopped,
@@ -236,7 +236,7 @@ impl Chat {
     }
 
     fn busy(&self) -> bool {
-        self.turns.iter().any(|(_, t)| matches!(t.state, Answer::Working))
+        self.turns.iter().any(|(_, t)| matches!(t.state, Answer::Working(_)))
     }
 
     /// The question moves from the input to the chat at once; the answer follows.
@@ -304,7 +304,8 @@ impl Chat {
         self.notice = None;
         self.pending = Some((provider, rx));
         std::thread::spawn(move || {
-            let ask = || provider.ask(&question, model.as_deref(), Some(&mut tools), &stop);
+            let ask =
+                || provider.ask(&question, model.as_deref(), Some(&mut tools), &stop, &|now| shelf.says(&stop, now));
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
                 .unwrap_or_else(|_| Err("The agent stopped unexpectedly.".into()));
             let (answer, failure) = match answer {
@@ -883,10 +884,14 @@ mod tests {
         assert!(h.query_by_label("안녕").is_some());
         assert!(h.query_by_label("is answering…").is_some());
         assert!(h.query_by_label_contains("Try again").is_none());
+        shelf.says(&stop, "화면을 확인할게요.");
+        h.run_steps(3);
+        assert!(h.query_by_label("화면을 확인할게요.").is_some());
         shelf.answered(n, "Codex", &stop, Err("You've hit your weekly limit".into()));
         h.run_steps(3);
         assert!(h.query_by_label("안녕").is_some());
         assert!(h.query_by_label_contains("Try again").is_some());
+        assert!(h.query_by_label("화면을 확인할게요.").is_none());
         h.state_mut().switch(claude());
         h.run_steps(3);
         assert!(h.query_by_label("안녕").is_some(), "the chat is the game's, not the AI's");
@@ -1232,6 +1237,7 @@ mod tests {
             model: Option<&str>,
             tools: Option<&mut Tools>,
             _stop: &Stop,
+            _saying: &dyn Fn(&str),
         ) -> Result<crate::agent::Answer, Failure> {
             match question.text.as_str() {
                 "limit" => return Err(Failure::Limit("Come back at 8.".into())),

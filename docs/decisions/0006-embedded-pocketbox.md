@@ -55,6 +55,9 @@ session and is told the latest of the game's chat, as an AI that others answered
 The viewer opens each agent disk once at a time, so a chat opened during another
 game's answer waits for it.
 
+While an AI works the chat shows what it says it is doing, in its own words, and does not keep that. It is asked to say
+so before it uses a tool.
+
 An answer is shown as soon as the CLI has said all of it; the CLI ends by itself meanwhile, and the disk is synced once
 it has. The guest stays on for the next question (`agent/cli/kept.rs`). It is closed after 5 minutes without one, once
 the other AI has answered, before an installation or an account change, and with PsConnector. It is also started anew when

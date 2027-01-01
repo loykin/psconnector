@@ -12,13 +12,15 @@ pub(crate) trait Ai: Sync {
     fn name(&self) -> &'static str;
     /// Looks once at what it is ready for. Blocks, as everything below does.
     fn open(&self, game: &str) -> Result<Opened, String>;
-    /// Answers with `model`, or its own choice without one. After `stop` it returns soon, with everything closed.
+    /// Answers with `model`, or its own choice without one. What the AI says it is doing meanwhile goes to `saying`,
+    /// each time in place of the last. After `stop` it returns soon, with everything closed.
     fn ask(
         &self,
         question: &Question,
         model: Option<&str>,
         tools: Option<&mut Tools>,
         stop: &Stop,
+        saying: &dyn Fn(&str),
     ) -> Result<Answer, Failure>;
     fn accounts(&self) -> Option<&dyn Accounts> {
         None

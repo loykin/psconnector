@@ -144,6 +144,15 @@ impl Program for Codex {
         Some(Answer { session: id, text: events().filter_map(said).next_back()? })
     }
 
+    fn saying(&self, printed: &str) -> Option<String> {
+        printed.lines().rev().find_map(|line| {
+            let v = serde_json::from_str::<Value>(line).ok()?;
+            let item = &v["item"];
+            let said = item["type"] == "agent_message" && item["phase"] == "commentary";
+            said.then(|| item["text"].as_str()).flatten().map(str::trim).filter(|t| !t.is_empty()).map(Into::into)
+        })
+    }
+
     fn failure(&self, printed: &str) -> Failure {
         sorted(
             &last_error(printed),
@@ -182,6 +191,19 @@ mod tests {
         let printed = printed + "{\"type\":\"turn.completed\"}\n";
         assert_eq!(Codex.answer(&printed), Some(Answer { session: "t1".into(), text: "two".into() }));
         assert_eq!(Codex.answer(&line("one")), None);
+    }
+
+    #[test]
+    fn what_it_does_is_said_until_it_answers() {
+        let line = |phase: &str, text: &str| {
+            let item = serde_json::json!({"type": "agent_message", "text": text, "phase": phase});
+            serde_json::json!({"type": "item.completed", "item": item}).to_string() + "\n"
+        };
+        let mut printed = line("commentary", "");
+        assert_eq!(Codex.saying(&printed), None);
+        printed += &line("commentary", "I'm looking at the screen.");
+        printed += &(line("commentary", "") + &line("final_answer", "North"));
+        assert_eq!(Codex.saying(&printed).as_deref(), Some("I'm looking at the screen."));
     }
 
     #[test]

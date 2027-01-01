@@ -34,7 +34,8 @@ pub(crate) struct Turn {
 }
 
 pub(crate) enum Answer {
-    Working,
+    /// What the AI says it is doing, empty until it does
+    Working(String),
     Done(String),
     /// Why there is none, in words the player can act on
     Failed(String),
@@ -155,7 +156,7 @@ pub(crate) fn conversation<'a>(
         ui.add_space(theme::size::GAP_SMALL);
         ui.horizontal(|ui| {
             theme::chat_speaker(ui, turn.by);
-            if matches!(turn.state, Answer::Working) {
+            if matches!(turn.state, Answer::Working(_)) {
                 ui.label(theme::caption(ui, "is answering…"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if can.stop && theme::toggle_button(ui, icon::STOP, "Stop", false).clicked() {
@@ -176,7 +177,11 @@ pub(crate) fn conversation<'a>(
             }
         }
         match &turn.state {
-            Answer::Working => {}
+            Answer::Working(now) if now.is_empty() => {}
+            Answer::Working(now) => {
+                ui.add_space(theme::size::GAP_SMALL);
+                ui.label(theme::caption(ui, now));
+            }
             Answer::Done(text) => {
                 ui.add_space(theme::size::GAP_SMALL);
                 // the document's text size stays inside the document
@@ -215,12 +220,12 @@ pub(crate) fn conversation<'a>(
             }
         }
         if turn.undo_settings
-            && !matches!(turn.state, Answer::Working)
+            && !matches!(turn.state, Answer::Working(_))
             && theme::toggle_button(ui, icon::UNDO, "Undo changes to settings", false).clicked()
         {
             action = Some(Action::UndoSettings(i));
         }
-        for name in turn.undo.iter().filter(|_| !matches!(turn.state, Answer::Working)) {
+        for name in turn.undo.iter().filter(|_| !matches!(turn.state, Answer::Working(_))) {
             if theme::toggle_button(ui, icon::UNDO, &format!("Undo changes to {name}"), false).clicked() {
                 action = Some(Action::Undo(i, name.clone()));
             }

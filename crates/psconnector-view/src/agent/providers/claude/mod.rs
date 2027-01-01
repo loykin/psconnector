@@ -73,7 +73,9 @@ impl Program for Claude {
             "claude",
             "-p",
             "--output-format",
-            "json",
+            // each message as it comes, and the result last
+            "stream-json",
+            "--verbose",
             "--tools",
             "",
             "--strict-mcp-config",
@@ -98,11 +100,17 @@ impl Program for Claude {
     }
 
     fn answer(&self, printed: &str) -> Option<Answer> {
-        let v: Value = serde_json::from_str(printed).ok()?;
-        if v["is_error"] != false || v["type"] != "result" {
-            return None;
-        }
+        let mut lines = printed.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let v = lines.find(|v| v["type"] == "result").filter(|v| v["is_error"] == false)?;
         Some(Answer { session: v["session_id"].as_str()?.to_owned(), text: v["result"].as_str()?.trim().to_owned() })
+    }
+
+    fn saying(&self, printed: &str) -> Option<String> {
+        printed.lines().rev().find_map(|line| {
+            let v = serde_json::from_str::<Value>(line).ok().filter(|v| v["type"] == "assistant")?;
+            let texts = v["message"]["content"].as_array()?.iter().filter_map(|part| part["text"].as_str());
+            texts.map(str::trim).rfind(|t| !t.is_empty()).map(Into::into)
+        })
     }
 
     fn failure(&self, printed: &str) -> Failure {
@@ -130,6 +138,11 @@ mod tests {
         };
         assert_eq!(Claude.answer(&result(false)), Some(Answer { session: "s1".into(), text: "North".into() }));
         assert_eq!(Claude.answer(&result(true)), None);
+        let say = |part: Value| json!({"type": "assistant", "message": {"content": [part]}}).to_string() + "\n";
+        let printed = say(json!({"type": "text", "text": "I'm looking."})) + &say(json!({"type": "tool_use"}));
+        assert_eq!(Claude.saying(&printed).as_deref(), Some("I'm looking."));
+        assert_eq!(Claude.answer(&printed), None);
+        assert!(Claude.answer(&(printed + &result(false))).is_some());
         assert_eq!(Claude.answer("Error"), None);
     }
 
