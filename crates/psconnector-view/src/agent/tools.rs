@@ -89,6 +89,20 @@ impl Tools {
         }
     }
 
+    /// What the AI is told of its tools with each question. Codex keeps the tools of an MCP server out of its models'
+    /// sight until they look for them, and a light one answers that it cannot see the screen instead of looking.
+    pub(crate) fn about(&self) -> String {
+        let screen = if self.frame.is_some() {
+            "You can see the player's PS5 screen: screenshot returns its current picture. Call it before you answer anything about what is on the screen, where the player is, or what to do next there. Never say that you cannot see the screen, and never ask the player for a picture, unless screenshot failed for this question; then say why. Each question has one call, so an earlier picture or answer does not stand for the screen now. Do not call it for questions that have nothing to do with the screen."
+        } else {
+            "You cannot see the PS5 screen for this question, because the player turned it off with the eye button below the chat's input. If the question needs it, say so."
+        };
+        format!(
+            "You have tools from the connected MCP server ps5, for this question too, whatever was said earlier in the chat: {}. If they are not among the tools you see, they are still there: find them with the tool you have for finding or running others.\n{screen}\nThe game's notes are the player's: read them when they help, and change them only when the player asks. When the player asks for a checklist or a note, use guide_doc_create with Markdown tasks; to add to, check off or correct a note they have, use guide_doc_append, guide_doc_check or guide_doc_edit. To change the app's own settings, such as a picture that is too dark, use settings and settings_set, only when the player asks. Only report a save on success.",
+            self.list().iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>().join(", ")
+        )
+    }
+
     fn call(&mut self, p: &Value) -> Result<Value> {
         ensure!((self.active)(), "The player stopped this, chose another game or ended the session.");
         let text = |key: &str| p["arguments"][key].as_str().with_context(|| format!("Missing {key}."));
@@ -345,6 +359,17 @@ pub(crate) mod tests {
         assert!(Docs::on(t.shelf.clone()).list().is_empty());
     }
 
+    /// Light models do not look for a tool they are not told of.
+    #[test]
+    fn the_ai_is_told_of_every_tool_and_of_a_screen_turned_off() {
+        let mut t = synthetic();
+        let told = t.about();
+        assert!(TOOLS.iter().all(|name| told.contains(name)) && told.contains("You can see"));
+        t.frame = None;
+        let told = t.about();
+        assert!(!told.contains("screenshot") && told.contains("eye button"));
+    }
+
     #[test]
     fn the_ai_works_on_the_players_own_notes() {
         let mut t = synthetic();
@@ -392,6 +417,15 @@ pub(crate) mod tests {
         let [Did::Screen, Did::Wrote(name)] = did.as_slice() else { panic!("{did:?}") };
         let body = Docs::on(tools.shelf.clone()).read(name).unwrap();
         assert!(crate::guide::notes::tasks(&body).count() >= 2);
+    }
+
+    /// Asked as a player asks, without a word of a tool.
+    #[test]
+    #[ignore = "signed-in agent disk required"]
+    fn a_question_about_the_screen_makes_it_look() {
+        let mut tools = synthetic();
+        crate::agent::tests::answer("지금 화면 뭔지 알어", None, Some(&mut tools));
+        assert_eq!(tools.shelf.talk().turns[0].did, [Did::Screen]);
     }
 
     #[test]

@@ -219,7 +219,8 @@ impl Cli {
             return Err(Failure::SignedOut);
         }
         let args = self.program.turn(model, previous, tools.is_some());
-        let out = run(self.command(vm, &args), vm, question.prompt().into_bytes(), tools, stop);
+        let prompt = question.prompt(tools.as_deref().map(Tools::about).as_deref());
+        let out = run(self.command(vm, &args), vm, prompt.into_bytes(), tools, stop);
         stop.check()?;
         let out = out.ok_or("Agent did not finish. Check the installation and try again.")?;
         if out.code != 0 {
