@@ -4922,6 +4922,7 @@ dependencies = [
  "psconnector-protocol",
  "rmcp",
  "serde",
+ "serde_json",
  "tokio",
  "winresource",
 ]

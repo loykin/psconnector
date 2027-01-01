@@ -31,6 +31,7 @@
 //! optional) `{"macro_stop":true}` (also cancels a schedule) `{"macro_status":true,"lines":10}` (reply `ok {JSON}`)
 //! `{"should_stop":true}` (reply `ok yes` once the time limit is up, else `ok no`)
 //! `{"quality":"low|720p|1080p"}` reconnect at that picture quality (`""` only reports it; reply `ok {JSON}`)
+//! `{"settings":true}` every setting and what it can be; `{"settings":{"picture.shadows":0.5}}` changes and keeps them
 //! Guide panel: `{"guide_context":true}` (reply `ok {JSON}`) `{"guide_open":"https://..."}` `{"guide_search":"words"}`
 //! `{"guide_bookmarks":true}` `{"guide_bookmark_add":"https://..."}` `{"guide_bookmark_remove":"..."}`
 //! `{"guide_docs":true}` `{"guide_doc_read":"name"}` `{"guide_doc_write":"name","text":"Markdown"}`
@@ -53,6 +54,7 @@ mod input;
 mod instance;
 mod macros;
 mod ocr;
+mod options;
 mod platform;
 mod quality;
 mod session;

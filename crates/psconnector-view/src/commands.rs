@@ -265,6 +265,15 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             }
             return text(format!("ok {}", sh.picture.lock().unwrap().to_json()));
         }
+        Command::Settings(changes) if changes.is_empty() => {
+            let all: Vec<_> = crate::options::all(sh).iter().map(|i| i.to_json()).collect();
+            return text(format!("ok {}", Value::from(all)));
+        }
+        Command::Settings(changes) => {
+            let changed = crate::options::set(sh, &changes).map_err(|e| anyhow!(e))?;
+            let reconnecting = changed.iter().any(|c| c.name.starts_with("stream."));
+            return text(format!("ok {}", serde_json::json!({"changed": changed, "reconnecting": reconnecting})));
+        }
         Command::ShouldStop => {
             let yes = sh.runner.lock().unwrap().should_stop();
             return text(if yes { "ok yes" } else { "ok no" });

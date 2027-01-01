@@ -23,6 +23,9 @@ Without `--allow-input`, the tools marked below are refused.
 | `console_status` | Whether the PS5 is on or asleep, and whether the viewer is connected | |
 | `osd` | Shows text in the viewer window | |
 | `quality` | Reports or changes the stream quality | |
+| `settings` | Every setting of the app, or one group, with its value and what it can be | |
+| `settings_set` | Changes settings and keeps them; reports what they were | for `folders.*` |
+| `picture_preset_save` / `picture_preset_delete` | Saves the picture in use as a preset; deletes one | |
 | `release_all` | Releases every button | |
 | `tap` / `taps` / `press` / `release` / `stick` | Controller input | ✔ |
 | `macro_list` / `macro_status` / `macro_stop` | The macros, the one running and its output; stop it | |
@@ -34,5 +37,9 @@ Without `--allow-input`, the tools marked below are refused.
 | `guide_open` / `guide_search` | Shows a page or a search in the guide panel | |
 | `guide_bookmarks` / `guide_bookmark_add` / `guide_bookmark_remove` | The game's bookmarks | |
 | `guide_docs` / `guide_doc_read` / `guide_doc_write` / `guide_doc_append` / `guide_doc_check` | The game's notes: list, read, write, add to, tick a checklist item | |
+
+The settings' groups are `picture`, `stream`, `display`, `controller`, `sound`, `guide`, `appearance` and `folders`.
+A setting that cannot be changed now says why, such as the picture adjustment while HDR is on. Changing one marked
+`reconnects` interrupts the picture for a few seconds.
 
 Screen coordinates are always in 1280x720 space, whatever the stream quality.

@@ -165,6 +165,9 @@ pub enum Command {
     PictureDelete(String),
     /// `{"picture":{...}}` / `{"picture":"preset"}` / `{"picture":""}`: reply `ok {current values}`
     Picture(PictureChange),
+    /// `{"settings":true}`: reply `ok [{"name","about","value",...}]`, every setting and what it can be.
+    /// `{"settings":{"picture.shadows":0.5}}` changes some and keeps them; reply `ok {"changed","reconnecting"}`
+    Settings(Map<String, Value>),
     /// `{"should_stop":true}`: reply `ok yes` once the macro's time limit is up, else `ok no`
     ShouldStop,
     /// `{"macro_stop":true}`: also cancels a schedule
@@ -350,6 +353,12 @@ impl Command {
                 _ => PictureChange::Report,
             }));
         }
+        match m.get("settings") {
+            Some(Value::Object(changes)) => return Ok(Self::Settings(changes.clone())),
+            Some(Value::Bool(true)) => return Ok(Self::Settings(Map::new())),
+            Some(_) => return bad("settings must be true or an object of names and values"),
+            None => {}
+        }
         if has("should_stop") {
             return Ok(Self::ShouldStop);
         }
@@ -459,6 +468,8 @@ impl Command {
                 PictureChange::Preset(name) => json!({"picture": name}),
                 PictureChange::Report => json!({"picture": ""}),
             },
+            Self::Settings(changes) if changes.is_empty() => json!({"settings": true}),
+            Self::Settings(changes) => json!({"settings": changes}),
             Self::ShouldStop => json!({"should_stop": true}),
             Self::MacroStop => json!({"macro_stop": true}),
             Self::MacroStatus { lines } => json!({"macro_status": true, "lines": lines}),
@@ -543,6 +554,8 @@ mod tests {
             Command::Picture(PictureChange::Values(json!({"shadows": 0.5}).as_object().unwrap().clone())),
             Command::Picture(PictureChange::Preset("Dark game".into())),
             Command::Picture(PictureChange::Report),
+            Command::Settings(Map::new()),
+            Command::Settings(json!({"picture.shadows": 0.5, "sound.muted": true}).as_object().unwrap().clone()),
             Command::ShouldStop,
             Command::MacroStop,
             Command::MacroStatus { lines: 25 },
@@ -619,6 +632,7 @@ mod tests {
         assert_eq!(err(json!({"ocr": [1, 2], "rel": true})), "ocr with rel needs [x0, y0, x1, y1] fractions");
         assert_eq!(err(json!({"video_codec": "vp9"})), "video_codec must be h264, h265 or h265-hdr");
         assert_eq!(err(json!({"macro_run": "x", "limit_min": "soon"})), "limit_min must be a number of minutes");
+        assert!(err(json!({"settings": "all"})).starts_with("settings must be"));
         assert_eq!(err(json!({"jump": true})), "unknown command");
         assert_eq!(Command::parse_line("{").unwrap_err().0, "not JSON");
     }

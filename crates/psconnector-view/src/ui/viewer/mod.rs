@@ -103,6 +103,7 @@ impl Viewer {
             &stream,
             gpu.as_ref(),
             crate::ui::settings::Pad { name: shared.pad.lock().unwrap().clone(), output: &*shared.pad_out },
+            Some(&shared.guide),
             Some(&mut picture),
         );
         self.settings_section = section;
@@ -143,6 +144,9 @@ impl FpsMeter {
 
 impl Viewer {
     pub(crate) fn new(shared: Arc<Shared>, gpu_video: Option<gpu::GpuVideo>, runner: Arc<Mutex<Runner>>) -> Self {
+        if let Some(gpu) = &gpu_video {
+            let _ = shared.gpu.set(gpu.clone());
+        }
         Self {
             shared,
             gpu_video,

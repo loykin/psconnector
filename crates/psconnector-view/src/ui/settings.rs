@@ -8,7 +8,9 @@
 //!   the common combinations in Quick setup on top.
 //! - Display: how this computer scales the picture to the window.
 //! - Controller: the connected pad's own settings.
-//! - Guide: the guide panel's search site and whether a known game opens its page (ADR 0004).
+//! - Guide: the guide panel's search site, whether a known game opens its page, and the other names of the game
+//!   chosen there (ADR 0004).
+//! - Appearance: light or dark, for the whole app.
 //! - Folders: where macros, recordings, games and notes are kept (`folders.rs`).
 //!
 //! What a section offers follows the stream's plan (`Stream::plan`).
@@ -16,10 +18,13 @@
 //! Measured button to changed frame on a PS5 (M2 Pro, wired): every SDR stream 161-176 ms whatever the
 //! resolution or codec, HDR 15-20 ms more, AI upscaling 3-5 ms more.
 
+use std::sync::Mutex;
+
 use eframe::egui;
 use psconnector::VideoCodec;
 
 use crate::folders::Folder;
+use crate::guide::Guide;
 use crate::input::PadOutput;
 use crate::platform::desktop;
 use crate::quality::Quality;
@@ -42,12 +47,20 @@ pub(crate) enum Section {
     Display,
     Controller,
     Guide,
+    Appearance,
     Folders,
 }
 
 impl Section {
-    const ALL: [Section; 6] =
-        [Section::Picture, Section::Stream, Section::Display, Section::Controller, Section::Guide, Section::Folders];
+    const ALL: [Section; 7] = [
+        Section::Picture,
+        Section::Stream,
+        Section::Display,
+        Section::Controller,
+        Section::Guide,
+        Section::Appearance,
+        Section::Folders,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -56,6 +69,7 @@ impl Section {
             Self::Controller => "Controller",
             Self::Picture => "Picture",
             Self::Guide => "Guide",
+            Self::Appearance => "Appearance",
             Self::Folders => "Folders",
         }
     }
@@ -137,13 +151,15 @@ pub(crate) struct StreamState {
 }
 
 /// The settings panel. Returns whether it was closed and a new stream when one was picked; display and
-/// controller changes are applied here. `picture` draws the Picture section, which only the viewer has.
+/// controller changes are applied here. `picture` draws the Picture section, which only the viewer has,
+/// as it has the `game` of the guide panel.
 pub(crate) fn panel(
     ui: &mut egui::Ui,
     section: &mut Section,
     stream: &StreamState,
     gpu: Option<&GpuVideo>,
     pad: Pad,
+    game: Option<&Mutex<Guide>>,
     mut picture: Option<&mut dyn FnMut(&mut egui::Ui)>,
 ) -> (bool, Option<Stream>) {
     if picture.is_none() && *section == Section::Picture {
@@ -175,7 +191,17 @@ pub(crate) fn panel(
                     }
                 },
                 Section::Controller => controller(ui, &pad),
-                Section::Guide => guide(ui),
+                Section::Guide => {
+                    guide(ui);
+                    ui.add_space(12.0);
+                    match game {
+                        Some(g) => other_names(ui, &mut g.lock().unwrap()),
+                        None => {
+                            ui.label(theme::caption(ui, "While streaming, a game's other names are here too."));
+                        }
+                    }
+                }
+                Section::Appearance => appearance(ui),
                 Section::Folders => folders(ui),
             });
         });
@@ -188,7 +214,7 @@ pub(crate) fn panel(
 }
 
 /// Turns AI upscaling off for a stream it does not work on (Light network turns it on again).
-fn fit_ai(gpu: &GpuVideo, stream: Stream) {
+pub(crate) fn fit_ai(gpu: &GpuVideo, stream: Stream) {
     let mut u = gpu.upscale();
     if u.ai && !stream.plan().decode.ai_upscale {
         u.ai = false;
@@ -260,6 +286,61 @@ fn guide(ui: &mut egui::Ui) {
             crate::guide::DEFAULT_SEARCH_SITE
         ),
     ));
+}
+
+/// The names that also find the game chosen in the guide panel.
+fn other_names(ui: &mut egui::Ui, g: &mut Guide) {
+    theme::section_label(ui, "Other names for this game");
+    let Some((game, names)) = g.profile().map(|p| (p.name.clone(), p.other_names.clone())) else {
+        ui.label(theme::caption(ui, "Choose a game in the guide panel first."));
+        return;
+    };
+    ui.label(theme::caption(ui, format!("Suggestions and presets with these names mean {game}.")));
+    for name in &names {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::icon_button(ui, theme::icon::CLOSE, "Remove this name").clicked() {
+                    g.remove_other_name(name);
+                }
+            });
+        });
+    }
+    let id = ui.scope_id().with(("other_name", &game));
+    let (mut name, mut error) = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        const ADD: f32 = 64.0;
+        let r = ui.add(
+            theme::field(&mut name, theme::size::CONTROL)
+                .hint_text("e.g. its name in another language")
+                .desired_width(ui.available_width() - ADD),
+        );
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = !name.trim().is_empty();
+        if (theme::secondary(ui, ready, "Add").clicked() || enter) && ready {
+            match g.add_other_name(&name) {
+                Ok(()) => {
+                    name.clear();
+                    error.clear();
+                }
+                Err(e) => error = e,
+            }
+        }
+    });
+    if !error.is_empty() {
+        ui.label(theme::caption(ui, &error));
+    }
+    ui.data_mut(|d| d.insert_temp(id, (name, error)));
+}
+
+fn appearance(ui: &mut egui::Ui) {
+    use egui::ThemePreference::{Dark, Light, System};
+    theme::section_label(ui, "Theme");
+    let mut look = ui.ctx().options(|o| o.theme_preference);
+    if theme::segmented(ui, &mut look, &[(System, "System"), (Light, "Light"), (Dark, "Dark")]) {
+        theme::choose_look(ui.ctx(), look);
+    }
+    ui.label(theme::caption(ui, "For the whole app. System follows this computer."));
 }
 
 /// Where the player's files are. A path can be typed or chosen; the change applies at once.
@@ -551,6 +632,49 @@ mod tests {
             h.run_steps(2);
             assert_eq!(h.state_mut().take(), Some(Quick::LightNetwork.stream()));
         }
+    }
+
+    /// The theme is the whole app's, and the game's other names are kept with the game.
+    #[test]
+    fn the_theme_and_a_games_other_names_are_set_here() {
+        let root = std::env::temp_dir().join(format!("psconnector-settings-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut guide = Guide::new(crate::guide::Profiles::at(root.clone()), false);
+        guide.set_game("Game A", crate::guide::Source::Player, 1.0);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(WIDTH, 420.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui_state(
+                |ui, g: &mut Guide| {
+                    appearance(ui);
+                    other_names(ui, g);
+                },
+                guide,
+            );
+        h.run_steps(3);
+        for (name, dark) in [("Dark", true), ("Light", false)] {
+            h.get_by_label(name).click();
+            h.run_steps(3);
+            assert_eq!(h.ctx.global_style().visuals.dark_mode, dark);
+        }
+        h.get_by_role(egui::accesskit::Role::TextInput).click();
+        h.run_steps(2);
+        h.get_by_role(egui::accesskit::Role::TextInput).type_text("Spiel A");
+        h.run_steps(2);
+        h.get_by_label("Add").click();
+        h.run_steps(3);
+        assert_eq!(h.state().profile().unwrap().other_names, ["Spiel A"]);
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT") {
+            h.render().unwrap().save(to).unwrap();
+        }
+        h.get_by_label(theme::icon::CLOSE).click();
+        h.run_steps(3);
+        assert!(h.state().profile().unwrap().other_names.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Every folder shows where it is, on the start screen too.

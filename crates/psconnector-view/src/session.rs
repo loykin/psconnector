@@ -48,6 +48,8 @@ pub(crate) struct Shared {
     pub(crate) stop_play: AtomicBool,
     /// The window's egui context, to wake it up from other threads
     pub(crate) ctx: std::sync::OnceLock<egui::Context>,
+    /// The window's picture on the GPU, once there is one: its scaling is a setting
+    pub(crate) gpu: std::sync::OnceLock<crate::video::gpu::GpuVideo>,
     /// Disconnect was pressed: go back to the start screen
     pub(crate) leave: AtomicBool,
     /// The session is over; its threads and tasks stop
@@ -330,6 +332,7 @@ pub(crate) fn start_session(
         muted: out.muted.clone(),
         playing: AtomicBool::new(false),
         stop_play: AtomicBool::new(false),
+        gpu: std::sync::OnceLock::new(),
         ctx: std::sync::OnceLock::new(),
         leave: AtomicBool::new(false),
         ended: AtomicBool::new(false),

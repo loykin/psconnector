@@ -38,6 +38,16 @@ An empty string only reports the current value.
 | `{"picture":{"shadows":0.5,"highlights":0.7}}` or `{"picture":"preset name"}`, for this session | `ok {values}` |
 | `{"picture_save":"game name"}` / `{"picture_delete":"game name"}` | `ok saved game name` |
 
+## Settings
+
+The app's settings by name, as in its settings panel. Unlike the commands above, these are kept for the next start.
+None is changed when one of them cannot be.
+
+| Command | Reply |
+|---|---|
+| `{"settings":true}` every setting, its value and what it can be | `ok [{"name","about","value","choices" or "min","max","unavailable","reconnects"}, ...]` |
+| `{"settings":{"picture.shadows":0.5,"appearance.theme":"dark"}}` | `ok {"changed":[{"name","before","after"}],"reconnecting":false}` |
+
 ## Console
 
 | Command | Reply |

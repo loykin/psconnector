@@ -34,6 +34,7 @@ const INSTRUCTIONS: &str = "Tools to see a PS5 Remote Play screen and control it
 - Sticks: which=left|right, x and y in -1.0..1.0 (up is negative). With duration, the stick is held that long and then centered.
 - Input is sent in order; psconnector-view encrypts and sends everything from one place. release_all releases everything at once.
 - Macros (the list in the psconnector-view bar) can be handled with macro_list / macro_run (with optional time limit, rest mode afterwards, start time) / macro_stop / macro_status.
+- Settings: settings lists every setting of psconnector-view with its value and what it can be; settings_set changes them and keeps them. Change only what the user asked for, and say what it was before.
 - Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_suggest_game suggests which game is played (the player confirms it; only the player chooses the game); guide_set_place records where the player is; guide_open / guide_search show a page there; the current game's bookmarks (guide_bookmarks, guide_bookmark_add, guide_bookmark_remove) and Markdown documents in its Notes tab (guide_docs, guide_doc_read, guide_doc_write, guide_doc_append, guide_doc_check; headings, lists, - [ ] checklists, links) are yours to read and add to.
 - psconnector-view must be running (it owns the PS5 connection).";
 
@@ -187,6 +188,24 @@ struct RunArgs {
 struct StatusArgs {
     /// Number of macro output lines to include. Default 10
     lines: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SettingsArgs {
+    /// Only this group: picture, stream, display, controller, sound, guide, appearance or folders. Omit for all
+    group: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SettingsSetArgs {
+    /// Names as settings lists them, with their new values, e.g. {"picture.shadows": 0.4, "appearance.theme": "dark"}
+    changes: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct PresetArgs {
+    /// The preset's name; one with a game's name comes with that game
+    name: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -420,6 +439,40 @@ impl Psconnector {
     }
 
     #[tool(
+        description = "Lists the settings of psconnector-view: picture adjustment and presets, stream quality and codec (HDR), scaling, controller, sound, guide, theme and folders, each with its value, what it can be and why it cannot be changed now, if so."
+    )]
+    async fn settings(&self, Parameters(a): Parameters<SettingsArgs>) -> Result<CallToolResult, McpError> {
+        let all = tri!(self.call(Command::Settings(Default::default())).await);
+        ok_text(tri!(only_group(&all, a.group.as_deref().unwrap_or_default())))
+    }
+
+    #[tool(
+        description = "Changes settings and keeps them for the next start; none is changed when one of them cannot be. Returns what was different before. Those marked reconnects interrupt the picture for a few seconds; folders need --allow-input."
+    )]
+    async fn settings_set(&self, Parameters(a): Parameters<SettingsSetArgs>) -> Result<CallToolResult, McpError> {
+        if a.changes.is_empty() {
+            return fail(anyhow!("no changes given"));
+        }
+        // a macros folder decides which programs macro_run starts
+        if a.changes.keys().any(|name| name.starts_with("folders.")) {
+            tri!(self.need_input());
+        }
+        ok_text(tri!(self.call(Command::Settings(a.changes)).await))
+    }
+
+    #[tool(
+        description = "Saves the picture in use as a preset, replacing the one with that name: only when the user asks."
+    )]
+    async fn picture_preset_save(&self, Parameters(a): Parameters<PresetArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::PictureSave(a.name)).await))
+    }
+
+    #[tool(description = "Deletes a saved picture preset for good: only when the user asks for that one.")]
+    async fn picture_preset_delete(&self, Parameters(a): Parameters<PresetArgs>) -> Result<CallToolResult, McpError> {
+        ok_text(tri!(self.call(Command::PictureDelete(a.name)).await))
+    }
+
+    #[tool(
         description = "What the guide panel knows: the game the player chose and the place (value, source, confidence, age in seconds), a pending game suggestion, the page shown, the game's recent pages, the number of notes and the games known."
     )]
     async fn guide_context(&self) -> Result<CallToolResult, McpError> {
@@ -552,6 +605,18 @@ impl ServerHandler for Psconnector {
     }
 }
 
+/// The settings of one group in what psconnector-view listed; all of them without one.
+fn only_group(all: &str, group: &str) -> Result<String> {
+    let all: Vec<serde_json::Value> = serde_json::from_str(all)?;
+    let group = group.trim().trim_end_matches('.').to_lowercase();
+    let of = |v: &serde_json::Value| v["name"].as_str().and_then(|n| n.split('.').next()).map(str::to_owned);
+    let found: Vec<_> = all.iter().filter(|v| group.is_empty() || of(v).as_deref() == Some(&group)).collect();
+    if found.is_empty() {
+        bail!("no settings called {group}");
+    }
+    Ok(serde_json::to_string(&found)?)
+}
+
 /// The console psconnector-view connected to last.
 fn default_host() -> Option<String> {
     settings::last_host()
@@ -587,4 +652,31 @@ async fn main() -> Result<()> {
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_can_be_read_by_group() {
+        let all = r#"[{"name":"picture.shadows"},{"name":"sound.muted"}]"#;
+        assert_eq!(only_group(all, "Sound").unwrap(), r#"[{"name":"sound.muted"}]"#);
+        assert!(only_group(all, "").unwrap().contains("shadows"));
+        assert!(only_group(all, "video").is_err());
+    }
+
+    /// Input stays locked however a folder is asked for.
+    #[tokio::test]
+    async fn a_folder_needs_the_input_permission() {
+        let server = Psconnector {
+            port: Arc::new(Port { port: 1, conn: Mutex::new(None) }),
+            allow_input: false,
+            host: None,
+            tool_router: Psconnector::tool_router(),
+        };
+        let changes = serde_json::json!({"folders.macros": "/tmp"}).as_object().unwrap().clone();
+        let r = server.settings_set(Parameters(SettingsSetArgs { changes })).await.unwrap();
+        assert!(format!("{r:?}").contains("--allow-input"));
+    }
 }

@@ -258,6 +258,26 @@ impl Guide {
         self.profiles.add_other_name(&game, other)
     }
 
+    /// Makes `names` the current game's other names; none changes when one is another game's.
+    pub(crate) fn set_other_names(&mut self, names: &[&str]) -> Result<(), String> {
+        let game = self.profile().ok_or("no game is chosen")?;
+        let (id, old) = (game.id.clone(), game.other_names.clone());
+        if let Some((n, g)) = names.iter().find_map(|n| Some((n, self.profiles.find(n).filter(|g| g.id != id)?))) {
+            return Err(format!("\"{n}\" is already {}", g.name));
+        }
+        for gone in old.iter().filter(|o| !names.contains(&o.as_str())) {
+            self.remove_other_name(gone);
+        }
+        names.iter().try_for_each(|n| self.add_other_name(n))
+    }
+
+    pub(crate) fn remove_other_name(&mut self, other: &str) {
+        if let Some(p) = self.profile_mut() {
+            p.other_names.retain(|n| n != other);
+            self.save_profile();
+        }
+    }
+
     /// The current game's profile.
     pub(crate) fn profile(&self) -> Option<&profiles::Profile> {
         self.profiles.find(self.context.game_name()?)
@@ -488,6 +508,10 @@ mod tests {
         assert_eq!(g.suggest_game("Astro Bot", 1.0), Ok(Suggest::Chosen("Like a Dragon: Infinite Wealth".into())));
         assert_eq!(g.profile().unwrap().plays.len(), 1, "choosing the game starts a play");
         assert!(g.add_other_name("LAD8").is_ok());
+        g.set_other_names(&["LAD8", "Yakuza 8"]).unwrap();
+        assert!(g.profile().unwrap().is_called("yakuza 8"));
+        g.set_other_names(&["LAD8"]).unwrap();
+        assert_eq!(g.profile().unwrap().other_names, ["LAD8"]);
         assert_eq!(g.profiles.find("lad8").map(|p| p.name.as_str()), Some("Like a Dragon: Infinite Wealth"));
         // the play began 90 s ago; its length is kept while it goes on and when the session ends, even if
         // the program exits without dropping the guide

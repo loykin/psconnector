@@ -108,7 +108,32 @@ pub fn apply(ctx: &egui::Context) {
             }
         });
     }
-    ctx.set_theme(egui::ThemePreference::System);
+    ctx.set_theme(look());
+}
+
+const LOOK_KEY: &str = "theme";
+
+/// Light, dark or as the system is: the player's choice for the whole app.
+pub fn look() -> egui::ThemePreference {
+    let chosen = if cfg!(test) { None } else { psconnector_protocol::settings::get(LOOK_KEY) };
+    match chosen.as_ref().and_then(|v| v.as_str()) {
+        Some("light") => egui::ThemePreference::Light,
+        Some("dark") => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    }
+}
+
+/// Every window follows at once, and the next start does too.
+pub fn choose_look(ctx: &egui::Context, look: egui::ThemePreference) {
+    ctx.set_theme(look);
+    if cfg!(test) {
+        return;
+    }
+    match look {
+        egui::ThemePreference::System => psconnector_protocol::settings::remove(LOOK_KEY),
+        egui::ThemePreference::Light => psconnector_protocol::settings::set(LOOK_KEY, "light".into()),
+        egui::ThemePreference::Dark => psconnector_protocol::settings::set(LOOK_KEY, "dark".into()),
+    }
 }
 
 // ---- text ----

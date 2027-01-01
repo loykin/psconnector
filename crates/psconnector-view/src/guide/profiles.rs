@@ -275,7 +275,7 @@ impl Profiles {
 
     /// Writes one game's file.
     pub(crate) fn save(&self, p: &Profile) {
-        if let Err(e) = write(&self.dir, &self.path(&p.id), &p.to_json()) {
+        if let Err(e) = write(&self.path(&p.id), &p.to_json()) {
             log::warn!("cannot save the guide profile {}: {e}", p.id);
         }
     }
@@ -296,9 +296,8 @@ impl Profiles {
     }
 }
 
-fn write(dir: &Path, path: &Path, v: &Value) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(path, format!("{v:#}\n"))
+fn write(path: &Path, v: &Value) -> std::io::Result<()> {
+    psconnector_protocol::settings::write(path, &format!("{v:#}\n"))
 }
 
 #[cfg(test)]
