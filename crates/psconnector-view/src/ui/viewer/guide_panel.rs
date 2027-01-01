@@ -10,11 +10,14 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+#[cfg(feature = "ai-chat")]
+mod chat;
+pub(crate) mod chat_view;
 mod notebook;
 use crate::guide::notes::{Typed, site, typed};
 use crate::guide::{Guide, Source, now_secs, web_address};
 use crate::platform::guide_view::{Event, GuideView, Nav};
-use crate::ui::theme::{self, icon};
+use crate::ui::theme::{self, TitleClick, icon};
 
 use super::Viewer;
 
@@ -35,10 +38,14 @@ enum Tab {
     #[default]
     Guide,
     Notes,
+    #[cfg(feature = "ai-chat")]
+    Chat,
 }
 
 /// The panel's own state, kept while the panel is closed.
 pub(crate) struct GuidePanel {
+    #[cfg(feature = "ai-chat")]
+    chat: chat::Chat,
     tab: Tab,
     /// The width the player chose (kept between runs), and whether the panel is expanded over it
     width: f32,
@@ -75,17 +82,21 @@ pub(crate) struct GuidePanel {
     /// The game being renamed and the name typed for it; the field takes the keyboard next frame
     renaming: Option<(String, String)>,
     focus_rename: bool,
-    other_name: String,
+    /// The game asked about before it is deleted
+    deleting: Option<String>,
+    /// The player wants the settings; the viewer opens them
+    pub(super) open_settings: bool,
     place: String,
     notebook: notebook::Notebook,
     compact: bool,
-    dark: Option<bool>,
     error: Option<String>,
 }
 
 impl Default for GuidePanel {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "ai-chat")]
+            chat: Default::default(),
             tab: Tab::default(),
             width: crate::guide::panel_width().unwrap_or(WIDTH),
             expanded: false,
@@ -111,11 +122,11 @@ impl Default for GuidePanel {
             new_game: String::new(),
             renaming: None,
             focus_rename: false,
-            other_name: String::new(),
+            deleting: None,
+            open_settings: false,
             place: String::new(),
             notebook: Default::default(),
             compact: false,
-            dark: None,
             error: None,
         }
     }
@@ -271,6 +282,10 @@ impl Viewer {
         };
         ctx.show_viewport_deferred(window_id(), builder, move |ui, _| {
             let mut p = panel.lock().unwrap();
+            #[cfg(feature = "ai-chat")]
+            {
+                p.chat.session = Arc::downgrade(&shared);
+            }
             let mut g = shared.guide.lock().unwrap();
             guide_window_ui(ui, &mut p, &mut g);
             crate::platform::text_input::follow(ui.ctx());
@@ -282,6 +297,10 @@ impl Viewer {
         let mut p = panel.lock().unwrap();
         let p = &mut *p;
         let shared = self.shared.clone();
+        #[cfg(feature = "ai-chat")]
+        {
+            p.chat.session = Arc::downgrade(&shared);
+        }
         let mut g = shared.guide.lock().unwrap();
         if attached(ui, p, &mut g) {
             self.guide_open = false;
@@ -306,8 +325,6 @@ fn attached(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) -> bool {
     let width = panel_width(wanted, min, window * share, room);
     let (mut expanded, mut detach) = (p.expanded, false);
     let mut compact = p.compact;
-    let previous = ui.style().clone();
-    panel_style(ui, p.dark);
     // the title and the body both change the panel, one after the other
     let state = std::cell::RefCell::new((p, g));
     let (closed, rect) = theme::left_panel_fixed(
@@ -342,7 +359,6 @@ fn attached(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) -> bool {
         },
     );
     let (p, _) = state.into_inner();
-    ui.set_style(previous);
     p.compact = compact;
     p.expanded = expanded;
     if detach {
@@ -391,7 +407,6 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         attach(p);
     }
-    panel_style(ui, p.dark);
     let t = theme::tokens(ui);
     let pad = theme::size::PANEL_PAD;
     let frame = egui::Frame::new().fill(t.surface).inner_margin(egui::Margin::same(pad));
@@ -461,15 +476,21 @@ fn guide_window_ui(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
 /// The panel's title: the game, with ← to all games, or "Guide" over the list of games.
 fn guide_title(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, reserve: f32) {
     let Some(game) = g.context.game_name().filter(|_| !p.choosing).map(str::to_string) else {
-        theme::level_title(ui, None, "Guide", reserve);
+        theme::level_title(ui, None, "Guide", false, reserve);
         return;
     };
     if p.renaming.as_ref().is_some_and(|(old, _)| *old == game) {
         let room = egui::vec2(ui.available_width() - reserve, theme::size::CONTROL);
         ui.allocate_ui(room, |ui| rename_row(ui, p, g, theme::size::CONTROL));
-    } else if theme::level_title(ui, Some("All games"), &game, reserve) {
-        p.choosing = true;
-        p.error = None;
+        return;
+    }
+    match theme::level_title(ui, Some("All games"), &game, true, reserve) {
+        Some(TitleClick::Back) => {
+            p.choosing = true;
+            p.error = None;
+        }
+        Some(TitleClick::Rename) => p.rename_game(&game),
+        None => {}
     }
 }
 
@@ -493,10 +514,17 @@ fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     }
 
     // ---- the game first: nothing else shows until it is chosen, except a page an AI client opened
+    #[cfg(feature = "ai-chat")]
+    {
+        p.chat.bind(g.shelf());
+        if let Some(profile) = g.profile() {
+            p.chat.title.clone_from(&profile.name);
+        }
+    }
     let no_game = g.context.game.is_none();
     if no_game || p.choosing {
         game_chooser(ui, p, g);
-        if p.choosing || p.tab == Tab::Notes || g.page.is_none() {
+        if p.choosing || p.tab != Tab::Guide || g.page.is_none() {
             return;
         }
     } else {
@@ -514,6 +542,15 @@ fn guide_body(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     let mut open_link = None;
     match p.tab {
+        #[cfg(feature = "ai-chat")]
+        Tab::Chat => {
+            p.chat.show(&mut inner, &mut open_link);
+            if let Some(name) = p.chat.take_open_note() {
+                g.unread_doc = Some(name);
+                p.tab = Tab::Notes;
+                inner.ctx().request_repaint();
+            }
+        }
         Tab::Guide => guide_tab(&mut inner, area, p, g, &mut open_link),
         Tab::Notes => {
             p.notebook.show(&mut inner, g, &mut open_link);
@@ -557,24 +594,27 @@ fn game_chooser(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     let recent: Vec<(String, u64)> =
         g.profiles.recent().into_iter().take(RECENT_GAMES).map(|p| (p.name.clone(), p.last_played())).collect();
     let mut picked = None;
-    theme::list_card(ui, |ui| {
+    theme::list(ui, |ui| {
         for (name, last) in &recent {
             if p.renaming.as_ref().is_some_and(|(old, _)| old == name) {
-                rename_row(ui, p, g, theme::size::ROW);
+                rename_row(ui, p, g, theme::size::ROW_DETAIL);
             } else {
                 let current = g.context.game_name() == Some(name.as_str());
                 let when = if *last > 0 { ago(now.saturating_sub(*last)) } else { String::new() };
-                let row = theme::list_row(ui, current, icon::GAMEPAD, name, &when, |ui| {
-                    icon_menu(ui, icon::MORE, "Rename or delete", |ui| {
-                        ui.set_min_width(180.0);
-                        game_actions(ui, p, g, name);
-                    });
+                let row =
+                    theme::Row { glyph: icon::GAMEPAD, name, detail: &when, selected: current, ..Default::default() };
+                let row = theme::list_row_two(ui, row, |ui| {
+                    if theme::icon_button(ui, icon::PENCIL, "Rename").clicked() {
+                        p.rename_game(name);
+                    }
+                    if theme::icon_button(ui, icon::TRASH, "Delete").clicked() {
+                        p.deleting = Some(name.clone());
+                    }
                 });
                 if row.clicked() {
                     picked = Some(name.clone());
                 }
             }
-            theme::row_line(ui);
         }
         if recent.is_empty() || p.other_game {
             match name_row(ui, &mut p.new_game, &mut p.focus_game, !recent.is_empty(), theme::size::ROW) {
@@ -585,7 +625,9 @@ fn game_chooser(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                 }
                 Edited::Open => {}
             }
-        } else if theme::choice_row(ui, false, icon::PLUS, "Other game…", "").clicked() {
+        } else if theme::choice_row(ui, theme::Row { glyph: icon::PLUS, name: "Other game…", ..Default::default() })
+            .clicked()
+        {
             p.other_game = true;
             p.focus_game = true;
         }
@@ -596,6 +638,7 @@ fn game_chooser(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     if let Some(e) = &p.error {
         ui.label(theme::caption(ui, e));
     }
+    delete_game(ui, p, g);
     if let Some(name) = picked {
         g.set_game(&name, Source::Player, 1.0);
         p.new_game.clear();
@@ -644,6 +687,15 @@ fn name_row(ui: &mut egui::Ui, name: &mut String, focus: &mut bool, can_leave: b
     .inner
 }
 
+impl GuidePanel {
+    /// Turns the game's name into a field, where it is.
+    fn rename_game(&mut self, game: &str) {
+        self.renaming = Some((game.to_string(), game.to_string()));
+        self.focus_rename = true;
+        self.error = None;
+    }
+}
+
 /// The game being renamed, edited in place.
 fn rename_row(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, height: f32) {
     let Some((old, mut name)) = p.renaming.take() else { return };
@@ -662,32 +714,26 @@ fn rename_row(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, height: f32)
     }
 }
 
-/// What can be done to a game, in its ⋯ menu: rename it, or delete it after a second step.
-fn game_actions(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, game: &str) {
-    if ui.button("Rename").clicked() {
-        p.renaming = Some((game.to_string(), game.to_string()));
-        p.focus_rename = true;
-        p.error = None;
-        ui.close();
-    }
-    ui.menu_button("Delete", |ui| {
-        ui.set_min_width(240.0);
-        ui.label(format!("Delete “{game}”?"));
-        ui.label(theme::caption(ui, "Its pages, bookmarks, notes and play time leave this computer."));
-        if theme::destructive(ui, true, "Delete").clicked() {
-            if g.context.game_name() == Some(game) {
-                p.notebook = Default::default();
-            }
-            g.forget_game(game);
-            ui.close();
+/// The question before a game is deleted.
+fn delete_game(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
+    let Some(game) = p.deleting.clone() else { return };
+    let about = "Its pages, bookmarks, notes and play time leave this computer.";
+    let Some(yes) = theme::confirm(ui.ctx(), &format!("Delete “{game}”?"), about, "Delete") else { return };
+    p.deleting = None;
+    if yes {
+        if g.context.game_name() == Some(game.as_str()) {
+            p.notebook = Default::default();
         }
-    });
+        g.forget_game(&game);
+    }
 }
 
 /// Under the game's name: its Guide and Notes tabs, the place as a chip when it is known, and a ⋯ menu for
 /// the rare actions.
 fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
-    let Some(game) = g.context.game_name().map(str::to_string) else { return };
+    if g.context.game.is_none() {
+        return;
+    }
     ui.horizontal(|ui| {
         tabs(ui, &mut p.tab, g.unread);
         if let Some(place) = g.context.place.clone() {
@@ -697,6 +743,10 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             icon_menu(ui, icon::MORE, "More", |ui| {
                 ui.set_min_width(220.0);
+                #[cfg(feature = "ai-chat")]
+                if p.tab == Tab::Chat {
+                    p.chat.menu(ui);
+                }
                 if p.tab == Tab::Guide
                     && let Some(view) = p.view.as_mut().filter(|_| !p.home && g.page.is_some())
                 {
@@ -706,38 +756,17 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                     }
                     ui.separator();
                 }
-                ui.menu_button("Set the place", |ui| place_editor(ui, p, g));
-                ui.menu_button("Another name for this game", |ui| {
-                    ui.set_min_width(240.0);
-                    let r = ui.add(
-                        theme::field(&mut p.other_name, theme::size::CONTROL)
-                            .hint_text("e.g. its name in another language")
-                            .desired_width(f32::INFINITY),
-                    );
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let name = p.other_name.trim().to_string();
-                    if (theme::primary(ui, !name.is_empty(), "Add").clicked() || enter) && !name.is_empty() {
-                        match g.add_other_name(&name) {
-                            Ok(()) => p.other_name.clear(),
-                            Err(e) => p.error = Some(e),
-                        }
-                        ui.close();
-                    }
-                });
-                ui.separator();
-                let dark = p.dark.unwrap_or(ui.visuals().dark_mode);
-                if ui.button(if dark { "Light panel" } else { "Dark panel" }).clicked() {
-                    p.dark = Some(!dark);
+                if ui.button("Settings…").clicked() {
+                    p.open_settings = true;
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     ui.close();
                 }
-                ui.separator();
-                game_actions(ui, p, g, &game);
             });
         });
     });
 }
 
-/// Sets the place by hand, or says it is not known any more.
+/// Corrects the place an AI reported, or says it is not known any more.
 fn place_editor(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
     ui.set_min_width(240.0);
     let r = ui.add(
@@ -891,6 +920,31 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
         });
         ui.add_space(theme::size::GAP_SMALL);
     }
+    #[cfg(feature = "ai-chat")]
+    let area = {
+        let mut rect = area;
+        if let (Some(view), Some(url), Some(_)) =
+            (&p.view, page.filter(|u| web_address(u).is_some()), g.context.game_name())
+        {
+            let height = theme::size::CONTROL;
+            if rect.bottom() - ui.cursor().min.y > height * 2.0 {
+                let button = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - height), rect.max);
+                if ui
+                    .new_child(egui::UiBuilder::new().max_rect(button))
+                    .add_sized(button.size(), egui::Button::new("Ask AI"))
+                    .clicked()
+                {
+                    p.chat.attach(url, view.excerpt());
+                    p.tab = Tab::Chat;
+                    p.page_rect = None;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                rect.max.y -= height + theme::size::GAP_SMALL;
+            }
+        }
+        rect
+    };
     let top = ui.cursor().min.y;
     p.page_rect = Some(egui::Rect::from_min_max(egui::pos2(area.min.x, top), area.max));
 }
@@ -922,14 +976,13 @@ fn recent_pages(ui: &mut egui::Ui, g: &mut Guide, open: &mut Option<(String, f32
     theme::section_label(ui, "Recently read");
     let now = now_secs();
     let mut forget = None;
-    theme::list_card(ui, |ui| {
-        for (i, page) in profile.memory.pages.iter().enumerate() {
-            if i > 0 {
-                theme::row_line(ui);
-            }
+    theme::list(ui, |ui| {
+        for page in profile.memory.pages.iter() {
             let title = if page.title.is_empty() { &page.url } else { &page.title };
-            let read = format!("{}% · {}", (page.scroll * 100.0).round(), ago(now.saturating_sub(page.when)));
-            let row = theme::list_row(ui, false, icon::PAGE, title, &read, |ui| {
+            let from = format!("{} · {}", site(&page.url), ago(now.saturating_sub(page.when)));
+            let read = format!("{}%", (page.scroll * 100.0).round());
+            let row = theme::Row { glyph: icon::PAGE, name: title, detail: &from, right: &read, selected: false };
+            let row = theme::list_row(ui, row, |ui| {
                 if theme::icon_button(ui, icon::CLOSE, "Remove from this list").clicked() {
                     forget = Some(page.url.clone());
                 }
@@ -952,13 +1005,10 @@ fn bookmarks_list(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &m
         ui.label(theme::caption(ui, format!("{} beside the address keeps the page shown here.", icon::STAR)));
         return;
     }
-    theme::list_card(ui, |ui| {
+    theme::list(ui, |ui| {
         for (i, b) in items.iter().enumerate() {
-            if i > 0 {
-                theme::row_line(ui);
-            }
             if let Some((at, name)) = p.rename.as_mut().filter(|(at, _)| *at == i) {
-                match name_row(ui, name, &mut p.focus_rename, true, theme::size::ROW) {
+                match name_row(ui, name, &mut p.focus_rename, true, theme::size::ROW_DETAIL) {
                     Edited::Open => continue,
                     Edited::Saved => {
                         let _ = g.edit_bookmarks(|bm| bm.rename(*at, name));
@@ -968,7 +1018,8 @@ fn bookmarks_list(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &m
                 p.rename = None;
                 continue;
             }
-            let row = theme::list_row(ui, false, icon::STAR, &b.title, "", |ui| {
+            let row = theme::Row { glyph: icon::STAR, name: &b.title, detail: site(&b.url), ..Default::default() };
+            let row = theme::list_row(ui, row, |ui| {
                 icon_menu(ui, icon::MORE, "Rename, move or remove", |ui| {
                     ui.set_min_width(180.0);
                     let mut change = None;
@@ -1007,12 +1058,16 @@ fn bookmarks_list(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &m
 
 fn tabs(ui: &mut egui::Ui, tab: &mut Tab, unread: bool) {
     let notes = if unread { "Notes ●" } else { "Notes" };
-    theme::segmented(ui, tab, &[(Tab::Guide, "Guide"), (Tab::Notes, notes)]);
-}
-fn panel_style(ui: &mut egui::Ui, dark: Option<bool>) {
-    if let Some(dark) = dark {
-        ui.set_style(ui.ctx().style_of(if dark { egui::Theme::Dark } else { egui::Theme::Light }));
-    }
+    theme::segmented(
+        ui,
+        tab,
+        &[
+            (Tab::Guide, "Guide"),
+            (Tab::Notes, notes),
+            #[cfg(feature = "ai-chat")]
+            (Tab::Chat, "AI Chat"),
+        ],
+    );
 }
 
 #[cfg(test)]
@@ -1045,7 +1100,7 @@ mod tests {
                 (GuidePanel { width: 420.0, ..Default::default() }, g),
             );
         h.run_steps(4);
-        // the panel's own close button first, then one per page: on one line, just inside the card's edge
+        // the panel's own close button first, then one per page: on one line, just inside the row's edge
         let edges: Vec<f32> = h.get_all_by_label(icon::CLOSE).map(|n| n.rect().max.x).collect();
         assert_eq!(edges.len(), 6);
         assert!(edges[1..].iter().all(|x| (x - edges[1]).abs() < 1.0 && *x <= edges[0]), "{edges:?}");
@@ -1097,19 +1152,50 @@ mod tests {
         h.run_steps(4);
         assert!(h.query_by_label("Search for guides").is_some());
 
-        // renamed in place, from the list
-        h.get_by_label(icon::ARROW_LEFT).click();
-        h.run_steps(4);
+        // its ⋯ menu has actions only, and the way to the settings
         h.get_by_label(icon::MORE).click();
         h.run_steps(4);
-        h.get_by_label("Rename").click();
+        for setting in ["Rename", "Delete", "Light panel", "Dark panel", "Set the place", "Another name for this game"]
+        {
+            assert!(h.query_by_label_contains(setting).is_none(), "{setting}");
+        }
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT") {
+            h.render().unwrap().save(to).unwrap();
+        }
+        h.get_by_label("Settings…").click();
         h.run_steps(4);
-        h.get_by_role(egui::accesskit::Role::TextInput).type_text(" 2");
+        assert!(std::mem::take(&mut h.state_mut().0.open_settings));
+
+        // renamed in place, by the pencil beside its name
+        h.get_by_label(icon::PENCIL).click();
+        h.run_steps(4);
+        h.key_press(egui::Key::End);
+        h.event(egui::Event::Text(" 2".into()));
         h.run_steps(4);
         h.get_by_label(icon::CHECK).click();
         h.run_steps(4);
         assert_eq!(h.state().1.context.game_name(), Some("Game A 2"));
         assert!(h.query_by_label_contains("Game A 2").is_some());
+
+        // in the list its actions are one click away, and deleting asks once
+        h.get_by_label(icon::ARROW_LEFT).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(icon::PENCIL).is_some());
+        h.get_by_label(icon::TRASH).click();
+        h.run_steps(4);
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT") {
+            h.render().unwrap().save(to.replace(".png", "-delete.png")).unwrap();
+        }
+        h.get_by_label("Cancel").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Cancel").is_none());
+        assert_eq!(h.state().1.profiles.recent().len(), 1);
+        h.get_by_label(icon::TRASH).click();
+        h.run_steps(4);
+        h.get_by_label("Delete").click();
+        h.run_steps(4);
+        assert!(h.state().1.profiles.recent().is_empty());
+        assert!(h.query_by_label("Cancel").is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -6,11 +6,17 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+ai-chat = ["dep:pocketbox", "dep:base64", "dep:iana-time-zone"]
+
 [dependencies]
+base64 = { workspace = true, optional = true }
+pocketbox = { git = "https://github.com/loykin/pocketbox.git", rev = "ed9356148a7fe4c91df509da631e56cab909ce8f", optional = true }
 psconnector.workspace = true
 psconnector-protocol.workspace = true
 anyhow.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
+iana-time-zone = { version = "0.1.65", optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 cpal = "0.18.2"
 eframe = "0.37.0"

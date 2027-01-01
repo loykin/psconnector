@@ -45,6 +45,8 @@
 // Windows opens no console window for it (no effect on other systems)
 #![windows_subsystem = "windows"]
 
+#[cfg(feature = "ai-chat")]
+mod agent;
 mod app;
 mod cli;
 mod commands;

@@ -73,6 +73,11 @@ pub(crate) mod files {
     /// What the system calls the place deleted things can be taken back from (None: it has none).
     pub(crate) const TRASH: Option<&str> = super::imp::TRASH;
 
+    /// What becomes of a deleted file, for the question before it.
+    pub(crate) fn deleted_goes() -> String {
+        TRASH.map_or_else(|| "This cannot be undone.".into(), |trash| format!("It goes to the {trash}."))
+    }
+
     /// Deletes a file or folder of the player's: into the trash, or for good on a system without one. When the
     /// trash does not take it, it stays where it is.
     pub(crate) fn delete(path: &Path) -> std::io::Result<()> {

@@ -143,12 +143,21 @@ pub(crate) fn id_for(name: &str) -> String {
 pub(crate) struct Profiles {
     dir: PathBuf,
     pub(crate) games: Vec<Profile>,
+    /// Whether documents are on the notes disk: the player's own games are, those of a test are files
+    #[cfg(feature = "ai-chat")]
+    on_disk: bool,
 }
 
 impl Profiles {
     /// The games folder (Settings → Folders).
     pub(crate) fn load() -> Self {
-        Self::at(crate::folders::Folder::Games.path())
+        #[allow(unused_mut)]
+        let mut games = Self::at(crate::folders::Folder::Games.path());
+        #[cfg(feature = "ai-chat")]
+        {
+            games.on_disk = crate::agent::notes::Disk::available();
+        }
+        games
     }
 
     /// Reads every profile in `dir` (none if it does not exist yet).
@@ -168,7 +177,12 @@ impl Profiles {
             })
             .collect();
         games.sort_by_key(|g| g.name.to_lowercase());
-        let profiles = Self { dir, games };
+        let profiles = Self {
+            dir,
+            games,
+            #[cfg(feature = "ai-chat")]
+            on_disk: false,
+        };
         profiles.move_legacy_notes();
         profiles
     }
@@ -179,7 +193,19 @@ impl Profiles {
 
     /// A game's documents.
     pub(crate) fn docs(&self, p: &Profile) -> Docs {
+        #[cfg(feature = "ai-chat")]
+        if let Some(shelf) = self.shelf(p) {
+            return Docs::on(shelf);
+        }
         Docs::at(self.dir.join(&p.id).join("notes"))
+    }
+
+    /// What a game has on the notes disk; its folder of notes from before is copied there once.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn shelf(&self, p: &Profile) -> Option<std::sync::Arc<super::shelf::Shelf>> {
+        use super::shelf::Shelf;
+        let before = self.dir.join(&p.id).join("notes");
+        self.on_disk.then(|| Shelf::open(crate::agent::notes::Disk::standard(), &p.id, &before))
     }
 
     /// Moves notes the first version kept in a profile into documents, once: each becomes a file named by
@@ -195,7 +221,7 @@ impl Profiles {
                 let mut p = p.clone();
                 p.legacy_notes.clear();
                 self.save(&p);
-                log::info!("guide: moved the notes of {} into {}", p.name, docs.dir().display());
+                log::info!("guide: moved the notes of {} into {}", p.name, docs.place().display());
             }
         }
     }
@@ -285,6 +311,10 @@ impl Profiles {
     pub(crate) fn forget(&mut self, name: &str) {
         if let Some(i) = self.games.iter().position(|g| g.is_called(name)) {
             let p = self.games.remove(i);
+            #[cfg(feature = "ai-chat")]
+            if let Some(shelf) = self.shelf(&p) {
+                shelf.forget();
+            }
             let _ = std::fs::remove_file(self.path(&p.id));
             let folder = self.dir.join(&p.id);
             if folder.exists()
@@ -360,7 +390,7 @@ mod tests {
         let mut ps = Profiles::at(dir.clone());
         ps.named("Astro Bto").bookmarks.add("https://guide.test/map", "Map");
         ps.named("Elden Ring");
-        let docs = ps.docs(ps.find("Astro Bto").unwrap()).dir().to_path_buf();
+        let docs = ps.docs(ps.find("Astro Bto").unwrap()).place();
         assert!(ps.rename("Astro Bto", "elden ring").is_err(), "another game's name");
         assert!(ps.rename("Astro Bto", " ").is_err());
         ps.rename("Astro Bto", " Astro Bot ").unwrap();
@@ -368,7 +398,7 @@ mod tests {
         assert!(again.find("Astro Bto").is_none());
         let p = again.find("Astro Bot").unwrap();
         assert_eq!(p.bookmarks.items.len(), 1);
-        assert_eq!(again.docs(p).dir(), docs, "the notes stay where they are");
+        assert_eq!(again.docs(p).place(), docs, "the notes stay where they are");
         assert_eq!(again.games.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -289,3 +289,99 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
     theme::add_number_font(&mut fonts);
     ctx.set_fonts(fonts);
 }
+
+#[cfg(all(test, feature = "ai-chat"))]
+#[test]
+#[ignore = "Connects to the paired PS5 and sends one frame to a signed-in Codex account. Creates a note."]
+fn live_screen_to_disk() -> Result<()> {
+    use crate::guide::{Source, context::Fact, notes::tasks};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::time::{Duration, Instant};
+    let game = std::env::var("PSCONNECTOR_TEST_GAME")?;
+    let host = settings::last_host().ok_or_else(|| anyhow!("No saved console"))?;
+    let launch = Launch {
+        port: 0,
+        autorun: None,
+        run_opts: Default::default(),
+        run_at: None,
+        use_pad: false,
+        use_audio: false,
+        start_muted: true,
+        quality: Quality::Hd720,
+        bitrate_kbps: None,
+        video_controls: Default::default(),
+    };
+    let rt = tokio::runtime::Runtime::new()?;
+    let out = outputs(&launch, &Arc::default());
+    let status = rt.block_on(psconnector::ddp::status(&host))?;
+    if !status.is_on() {
+        anyhow::ensure!(std::env::var("PSCONNECTOR_TEST_WAKE").as_deref() == Ok("1"), "PS5 is not awake");
+        let id = status.host_id().ok_or_else(|| anyhow!("Unknown console"))?;
+        rt.block_on(setup::wake_up(&host, id)).map_err(|e| anyhow!(e))?;
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    let client = rt.block_on(psconnector::Client::connect(&host, launch.options(launch.quality)))?;
+    let (shared, runner) = start_session(rt.handle(), &launch, &out, host, client)?;
+    struct Close<'a>(&'a tokio::runtime::Runtime, &'a Arc<Shared>);
+    impl Drop for Close<'_> {
+        fn drop(&mut self) {
+            end_session(self.0.handle(), self.1);
+            self.0.block_on(session::closes_done(Duration::from_secs(10)));
+        }
+    }
+    let _close = Close(&rt, &shared);
+    {
+        let mut g = shared.guide.lock().unwrap();
+        g.context.set_game(Fact::new(&game, Source::Player, 1., Instant::now()));
+        g.profile().ok_or_else(|| anyhow!("Choose an existing game"))?;
+    }
+    let shelf = shared.guide.lock().unwrap().shelf().ok_or_else(|| anyhow!("No guest"))?;
+    shelf.wait().map_err(|e| anyhow!(e))?;
+    let docs = crate::guide::docs::Docs::on(shelf);
+    let before = docs.list();
+    let mut view = Viewer::new(shared.clone(), None, runner);
+    view.guide_open = true;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 800.))
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            setup_fonts(ctx);
+            theme::apply(ctx);
+        })
+        .build_ui_state(|ui, v: &mut Viewer| v.guide_panel(ui), view);
+    h.run_steps(4);
+    h.get_by_label("AI Chat").click();
+    h.run_steps(3);
+    for _ in 0..100 {
+        if h.query_by_label_contains("Opening chat").is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        h.run_steps(2);
+    }
+    let role = egui::accesskit::Role::MultilineTextInput;
+    h.get_by_role(role).click();
+    h.run_steps(2);
+    h.get_by_role(role).type_text("현재 PS5 화면을 확인하고, 화면에 보이는 글자와 위치를 기준으로 지금 할 수 있는 일 3개를 한국어 Markdown 체크리스트로 만들어 노트에 저장해 줘. 첫 줄은 제목으로 써 줘. 개인정보는 제외하고 조작하지 마.");
+    h.run_steps(3);
+    h.get_by_label("Send").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("is answering…").is_some());
+    let start = Instant::now();
+    while h.query_by_label("is answering…").is_some() && start.elapsed() < Duration::from_secs(160) {
+        std::thread::sleep(Duration::from_millis(150));
+        h.run_steps(2);
+    }
+    assert!(h.query_by_label_contains("Looked at the PS5 screen").is_some());
+    let after = docs.list();
+    assert_eq!(after.len(), before.len() + 1);
+    let saved = after.iter().find(|n| !before.contains(n)).unwrap();
+    let count = tasks(&docs.read(saved).map_err(|e| anyhow!(e))?).count();
+    assert_eq!(count, 3);
+    h.get_by_label("Notes").click();
+    h.run_steps(3);
+    assert!(h.get_all_by_label_contains(saved).next().is_some());
+    crate::guide::shelf::flush(Duration::from_secs(15));
+    eprintln!("{saved} saved, {count} tasks");
+    Ok(())
+}

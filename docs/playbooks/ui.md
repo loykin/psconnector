@@ -13,13 +13,13 @@ Every control has one home, chosen by **how often it is used and whether its eff
 | Bar, left | what is used while playing: the Guide toggle (first, above the panel it opens) and the macro widget | `ui/viewer/bar.rs` |
 | Bar, right | the stream's state (pad and its battery, size, frame rate), then the tools, in this order: sound, Settings (gear), ⋯ | `ui/viewer/bar.rs` |
 | Picture section (first in Settings, while streaming) | adjustments made while watching the game: game presets, colour range, brightness and colour sliders; what the player sets there is kept for the next session; a game picked in the guide brings the preset with its name, else Original | `ui/viewer/picture_panel.rs` |
-| Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)) | `ui/viewer/guide_panel.rs` |
+| Guide panel (left of the video) | the game guide used while playing: game and place, the Guide / Notes tabs: a small browser with a start page, and a notebook ([ADR 0004](../decisions/0004-guide-panel.md)); with `ai-chat`, an AI Chat tab ([ADR 0006](../decisions/0006-embedded-pocketbox.md)) | `ui/viewer/guide_panel.rs` |
 | Settings panel | choices made once and kept between runs, in sections: Stream, Display, Controller, Guide (with the other names of the chosen game), Appearance, Folders (and Picture first, which is live) | `ui/settings.rs` |
 | ⋯ menu | actions on the session, not settings: full screen, reload macros, disconnect, rest mode | `ui/viewer/bar.rs` |
 | Start screen | finding, pairing and connecting; while no PS5 is paired, the steps of the first pairing (`theme::step`), each opening by itself once the one before is done; Settings at the top right, the same panel as in the viewer | `ui/setup.rs`, `ui/setup/` |
 
 - **Do** keep what the player chose for the next start: sound off, the macro and its options, the picture. What a
-  macro or script sets through the command port is for that session, except with `settings`, which works as the panel does. A new setting gets its line in `options.rs`, from which the command port and the MCP server take it. Open panels, full screen and a start time are
+  macro or script sets through the command port is for that session, except with `settings`, which works as the panel does. A new setting gets its line in `options.rs`, from which the command port, the MCP server and AI Chat take it. Open panels, full screen and a start time are
   not kept.
 - **Do** put a new kept-between-runs choice in a Settings section; add a section only for a new purpose
   (a section per node in [components](../architecture/components.md)), not per control.
@@ -48,21 +48,22 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
   | Step | Shows | Goes on by | Goes back by |
   |---|---|---|---|
-  | Choose the game | the games on a card, Other game… | a click on a game | (the top) |
+  | Choose the game | the list of games, Other game… | a click on a game | (the top) |
   | The game's start page | the input, Recently read, Bookmarks | a click on a page, a search | ← to all games |
   | A page | the browser's buttons and the page | links, the input | ⌂ to the start page |
-  | Notes | the search, New note, the notes on a card | a click on a note | ← to all games |
+  | Notes | the search, New note, the list of notes | a click on a note | ← to all games |
   | A note | the note, Edit | Edit | ← to all notes |
 
 - **Do** put what contains above what it contains: the game, then its Guide and Notes tabs, then the tab's
   content. Nothing of a game shows over the list of games. Each level starts with `level_title`: ← goes up
   one level, then the name of where the player is. (On a page, ← and → are the browser's; ⌂ goes up.)
-- **Do** make the same thing look and work the same in every step. A list is `list_row`s on a `list_card`; a
-  click opens a row. A row with one action has its icon at the end, one with more has ⋯. A name is edited in
+- **Do** make the same thing look and work the same in every step. A list is `list_row`s in a `list`; a
+  click opens a row. A row with one or two actions has their icons at the end, one with more has ⋯. A name is edited in
   place (`name_row`: Enter or the check saves, Escape or × leaves). "Remove" takes an entry off a list at
-  once; "Delete" loses the player's data (a game, a note) and has a second step. ⋯ always opens a menu.
+  once; "Delete" loses the player's data (a game, a note) and asks once, in a dialog over the window (`theme::confirm`); never a menu in a menu. A title the player named has a pencil beside it. ⋯ always opens a menu.
 - **Do** show a fact only when it is known: the place is a small chip beside the game, and no row at all
-  while it is unknown. Rare actions (reload the page, set the place, another name, rename and delete) go in a ⋯ menu.
+  while it is unknown. Rare actions (reload the page, new chat, delete a note) go in a ⋯ menu,
+  which ends with Settings….
 - **Do** let the player size the guide by dragging its edge, and keep the width; never let it break a
   page's phone layout (375 CSS pixels) or hide the video (`guide_panel::panel_width`). "Expand"
   widens it for reading (about 60% of the window) without changing the width kept.
@@ -70,8 +71,7 @@ Every control has one home, chosen by **how often it is used and whether its eff
   (with the game's name added), a star (lit for a page kept) that keeps or drops the page shown, a list button for the
   bookmarks, and a start page (the input, recently read pages, bookmarks) instead of an empty page.
 - **Do** keep the game's name in the panel header, its tabs under it. Compact notes use 320 points including padding. Switching
-  back to the browser restores its minimum width. The panel follows the app theme until the player
-  chooses a light or dark panel in the game menu for this session.
+  back to the browser restores its minimum width. The panel has the app's theme, chosen in Settings, Appearance.
 - **Do** put New note beside search and focus the body immediately. Keep Write and Preview together.
   Let the player check tasks while reading. Put formatting and changes to the wording in Edit.
   Keep the draft when leaving the editor and check for changes on disk before replacing a note.
@@ -90,12 +90,26 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** draw documents with egui using the same Markdown parser for task numbering and rendering.
   Only HTTP and HTTPS links open, in the Guide tab. Keep image loaders off. Documents are the
   player's files (`games/<id>/notes/*.md`): read and written by name inside the game's folder only, read
-  again when they change outside, and deleted into the system's trash where there is one.
+  again when they change outside, and deleted into the system's trash where there is one. With `ai-chat` they are
+  on the notes disk ([ADR 0006](../decisions/0006-embedded-pocketbox.md)), under the same names and rules.
 - **Do** keep anything per game in its profile, never in code; the game is the key that keeps one game's
   pages, notes and play time apart from another's.
 - **Don't** let anything but the player set the game: the player picks it in the panel (asked for up front
   while there is none) or by a preset. An AI only suggests, as a question ("Playing name?" Yes / No, shown while no
   game is chosen; a name answered No not again this session). A name matching a game's name or other names is that game.
+- **Do** keep one chat input, in AI Chat. The Guide tab only has Ask AI, which takes the page there. Say above
+  the chat which game it belongs to and whether it is new or saved.
+- **Do** keep one conversation and one list of notes per game, whichever AI answered or wrote. Never split them by
+  AI or by where they are stored. Name a note by its title everywhere.
+- **Do** move a sent question into the chat and empty the input at once. A failed one stays in the chat with the
+  reason (a usage limit in the AI's own words, which say when it ends) and Try again. Stop beside an answer under way works at once,
+  whatever still has to end behind it.
+- **Do** keep accounts in the AI menu below the chat's input: switch and sign out. An account in use is given up
+  only when the new one works, and the chat stays through all of it. Update is there too. An AI that is not
+  installed offers Install in place of the input, with what it does shown until it is done and Cancel beside it.
+- **Do** offer Undo below an answer that changed a note of the player's.
+- **Do** let the AI decide when to look at the PS5 screen, and say in the chat when it took a frame. The eye button
+  turns that off, and it stays off when the game or the AI changes.
 - **Do** keep a fact's source for the place: the player's wins over an AI's, and a place an AI reports
   replaces the player's only after five minutes (`guide::context::PLACE_HOLD`).
 
@@ -115,12 +129,14 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 - **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `section_label`, `caption`,
   `toggle_button` and `icon_toggle` for what opens a panel (lit while it is open),
-  `icon_button`, `icon_menu`, `list_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
+  `icon_button`, `icon_menu`, `icon_primary`, `chip`, `chat_question`, `chat_speaker`, `chat_step`, `chat_scroll`, `chat_composer`, `chip_removable`, `list`, `item_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
   tokens). Its tokens come from `design/tokens.json`; the web pages use the same
   file (checked by the `web_tokens_are_generated_from_the_same_file` test).
 - **Don't** draw a one-off widget or colour; add the variant to `theme.rs`.
 - **Don't** put a border around a row to click: an outlined box reads as a text field. Put
-  `choice_row`s on one `list_card`: rows on the bare panel look adrift.
+  `list_row`s in one `list`. Don't draw lines between them: a hovered or chosen row fills with round corners,
+  as every other control does, and a straight line beside it doesn't fit. Don't box the list either: inside a card its rows
+  stop lining up with the search field and labels around it, and it looks separate from the panel.
 - **Do** use the icons in `theme::icon` (Phosphor), never a text character such as ← or ★ (another weight and
   height), and name each icon button with a tooltip.
 

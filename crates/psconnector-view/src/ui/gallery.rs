@@ -2,6 +2,8 @@
 //! widget, on one screen, without a PS5 (`psconnector-view --gallery`). The snapshot test below renders the
 //! same screen to `design/screens/` so a change in the look shows up as an image diff.
 
+mod ai_chat;
+
 use std::time::Duration;
 
 use eframe::egui;
@@ -24,6 +26,16 @@ pub(crate) struct Gallery {
     picture_open: bool,
     slider: f32,
     note: String,
+    draft: String,
+    /// Which page shows: the components, or AI Chat in each of its states
+    page: Page,
+    chat: ai_chat::Screens,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Page {
+    Components,
+    AiChat,
 }
 
 impl Gallery {
@@ -50,6 +62,9 @@ impl Gallery {
             after: After::Nothing,
             picture_open: true,
             slider: 0.0,
+            draft: String::new(),
+            page: Page::Components,
+            chat: ai_chat::Screens::new(),
             note: "- [x] Upgrade the sword\n- [ ] Buy potions".into(),
         }
     }
@@ -61,6 +76,8 @@ impl Gallery {
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::size::CONTROL);
                 ui.label(egui::RichText::new("Component gallery").strong().size(theme::size::TITLE));
+                theme::vsep(ui);
+                theme::segmented(ui, &mut self.page, &[(Page::Components, "Components"), (Page::AiChat, "AI Chat")]);
                 theme::vsep(ui);
                 let mut pref = ui.ctx().options(|o| o.theme_preference);
                 let before = pref;
@@ -79,12 +96,16 @@ impl Gallery {
                 ui.label(theme::caption(ui, "design/tokens.json · ui/theme.rs"));
             });
         });
+        if self.page == Page::AiChat {
+            self.chat.ui(ui);
+            return;
+        }
         theme::left_panel_fixed(
             ui,
             "gallery_left_panel",
             280.0,
             |ui| {
-                theme::level_title(ui, Some("All games"), "Example game", 108.0);
+                theme::level_title(ui, Some("All games"), "Example game", true, 108.0);
             },
             |ui| {
                 ui.spacing_mut().item_spacing.x = theme::size::GAP_SMALL;
@@ -98,16 +119,28 @@ impl Gallery {
                     });
                 });
                 theme::section_label(ui, "Choices");
-                theme::list_card(ui, |ui| {
-                    theme::list_row(ui, false, icon::GAMEPAD, "Another game", "2 h ago", |ui| {
-                        theme::icon_button(ui, icon::MORE, "Rename or delete");
+                theme::list(ui, |ui| {
+                    let row = theme::Row {
+                        glyph: icon::GAMEPAD,
+                        name: "Another game",
+                        detail: "2 h ago",
+                        ..Default::default()
+                    };
+                    theme::list_row_two(ui, row, |ui| {
+                        theme::icon_button(ui, icon::PENCIL, "Rename");
+                        theme::icon_button(ui, icon::TRASH, "Delete");
                     });
-                    theme::row_line(ui);
-                    theme::list_row(ui, true, icon::PAGE, "Example page", "40%", |ui| {
+                    let row = theme::Row {
+                        glyph: icon::PAGE,
+                        name: "Example page",
+                        detail: "example.org · 2 h ago",
+                        right: "40%",
+                        selected: true,
+                    };
+                    theme::list_row(ui, row, |ui| {
                         theme::icon_button(ui, icon::CLOSE, "Remove");
                     });
-                    theme::row_line(ui);
-                    theme::choice_row(ui, false, icon::PLUS, "Other…", "");
+                    theme::choice_row(ui, theme::Row { glyph: icon::PLUS, name: "Other…", ..Default::default() });
                 });
                 theme::section_label(ui, "Sections");
                 let width = ui.available_width();
@@ -116,6 +149,28 @@ impl Gallery {
                 theme::section_label(ui, "Note");
                 theme::progress(ui, 1, 2);
                 ui.add(theme::text_area(&mut self.note, 80.0));
+                theme::section_label(ui, "Chat");
+                theme::chat_question(ui, "Where next?");
+                theme::chat_speaker(ui, "Codex");
+                ui.label("Take the north gate.");
+                ui.horizontal(|ui| {
+                    theme::chip(ui, icon::FLAG, "Where next?");
+                    theme::chip(ui, icon::TASKS, "Make a checklist");
+                });
+                theme::chat_composer(ui, |ui| {
+                    ui.add(theme::chat_input(&mut self.draft, "Ask about the game"));
+                    ui.horizontal(|ui| {
+                        theme::chip_menu(ui, &format!("Codex  {}", icon::CARET_DOWN), |ui| {
+                            theme::menu_choice(ui, true, "Codex");
+                            theme::menu_choice(ui, false, "Claude");
+                        });
+                        theme::icon_toggle(ui, icon::EYE, "PS5 screen access", true);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            theme::icon_primary(ui, true, icon::ARROW_UP, "Send");
+                            theme::icon_primary(ui, false, icon::ARROW_UP, "Send");
+                        });
+                    });
+                });
                 theme::section_label(ui, "Scrolls in the gutter");
                 theme::panel_scroll(ui, "gallery_scroll", Some(120.0), |ui| {
                     for i in 1..=6 {
@@ -357,23 +412,28 @@ mod tests {
 
     use super::*;
 
-    fn harness(dark: bool) -> Harness<'static, Gallery> {
+    fn harness(dark: bool, page: Page) -> Harness<'static, Gallery> {
+        let size = match page {
+            Page::Components => egui::vec2(1380.0, 1480.0),
+            Page::AiChat => ai_chat::SIZE,
+        };
         Harness::builder()
-            .with_size(egui::vec2(1380.0, 1480.0))
+            .with_size(size)
             .with_accessibility_check(false)
             .with_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light })
             .with_context_setup(|ctx| {
                 crate::app::setup_fonts(ctx);
                 theme::apply(ctx);
             })
-            .build_ui_state(|ui, g: &mut Gallery| g.ui(ui), Gallery::new())
+            .build_ui_state(|ui, g: &mut Gallery| g.ui(ui), Gallery { page, ..Gallery::new() })
     }
 
     /// Every component and state lays out without a PS5 or a GPU, in both themes.
     #[test]
     fn gallery_lays_out() {
         for dark in [false, true] {
-            harness(dark).run();
+            harness(dark, Page::Components).run();
+            harness(dark, Page::AiChat).run();
         }
     }
 
@@ -381,9 +441,9 @@ mod tests {
     /// so it is not part of the normal run:
     /// `cargo test -p psconnector-view gallery -- --ignored` compares,
     /// `UPDATE_SNAPSHOTS=1 cargo test -p psconnector-view gallery -- --ignored` saves new images.
-    fn snapshot(dark: bool, name: &str) {
+    fn snapshot(dark: bool, page: Page, name: &str) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/screens");
-        let mut h = harness(dark);
+        let mut h = harness(dark, page);
         h.run();
         h.snapshot_options(name, &SnapshotOptions::new().output_path(dir));
     }
@@ -391,12 +451,24 @@ mod tests {
     #[test]
     #[ignore = "renders with the GPU; run with --ignored"]
     fn gallery_snapshot_light() {
-        snapshot(false, "gallery-light");
+        snapshot(false, Page::Components, "gallery-light");
     }
 
     #[test]
     #[ignore = "renders with the GPU; run with --ignored"]
     fn gallery_snapshot_dark() {
-        snapshot(true, "gallery-dark");
+        snapshot(true, Page::Components, "gallery-dark");
+    }
+
+    #[test]
+    #[ignore = "renders with the GPU; run with --ignored"]
+    fn gallery_ai_chat_light() {
+        snapshot(false, Page::AiChat, "ai-chat-light");
+    }
+
+    #[test]
+    #[ignore = "renders with the GPU; run with --ignored"]
+    fn gallery_ai_chat_dark() {
+        snapshot(true, Page::AiChat, "ai-chat-dark");
     }
 }

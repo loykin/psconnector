@@ -36,6 +36,13 @@ A new component goes into the gallery (`crates/psconnector-view/src/ui/gallery.r
 
 `tokens.json` is a Tokens Studio file: point the plugin's sync at this repository's `design/tokens.json` (single file, token sets `core`, `dark`, `light`; themes Dark and Light). A designer edits colours and sizes in Figma and pushes them as a change to this file; the build turns them into the viewer's constants and `tokens.css`, and the gallery images show the result. Component shapes are code (`ui::theme`), drawn from a design and reviewed through the gallery.
 
+The gallery's **AI Chat** page shows the guide panel's chat in each of its states, drawn by the panel's own views
+(`ui/viewer/guide_panel/chat_view.rs`) with example data. Judge and change the design there first:
+
+| Light | Dark |
+|---|---|
+| ![AI Chat, light](screens/ai-chat-light.png) | ![AI Chat, dark](screens/ai-chat-dark.png) |
+
 After editing `tokens.json`:
 
 ```bash
@@ -117,13 +124,22 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
 | `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
 | `level_title` | where the user is, with ← to the level above (the game, a note) |
-| `list_card` | the rows of a list on one card, a `row_line` between them (the guide's games) |
+| `list` | the rows of a list, straight on the panel and as wide as the fields around them, with no lines between them (games, pages, bookmarks, notes) |
+| `item_card` | one `choice_row` on its own among text (a note the AI wrote, in the chat) |
 | `list_row` | a `choice_row` with one icon button at its end: its only action, or ⋯ when there are more |
-| `choice_row` | a row of a `list_card` that a click chooses: icon, name, a caption at its right end. No border of its own: an outlined box is a `field` |
+| `choice_row` | a row (`Row`) that a click chooses: icon, name, a quieter second line (when, where from), a count at its right end. All of it fills when hovered. No border of its own: an outlined box is a `field` |
 | `chip_menu` | a known fact as a pill; a click opens a menu to change it (the guide's place) |
 | `field` | single-line text input, as tall as the buttons beside it, text centred vertically. Filled with `raised`, so it stands out from the bar, panel or card (`surface`) it is on |
 | `text_area` | text input of several lines (the note editor) |
 | `progress` | how much of a list is done: a thin bar and "2 / 5" |
+| `chat_question` | the player's question in a chat: a bubble on `accent_soft` at the right edge, as wide as its text, read from the left |
+| `chat_speaker` | the name of the AI whose answer follows, with its icon in `accent_text` |
+| `chat_composer` | the chat's input (`chat_input`) and its row of actions on one `raised` surface |
+| `chat_scroll` | a `panel_scroll` that follows the newest answer until the player scrolls up |
+| `chat_step` | what the AI did on the way to its answer (looked at the screen, read a note), as a quiet line |
+| `chip_removable` | something attached to an input, with × at its end (the guide page) |
+| `chip` | a suggested question as a pill; a click fills the input |
+| `icon_primary` | the main action as a round `form`-sized icon (send) |
 | `badge` | small state label (On / Rest); `Tone::Success` adds a dot |
 | `status_dot` | 7px state dot |
 | `banner` | a problem the user can act on (danger_soft box, warning icon, title, text) |

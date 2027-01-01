@@ -108,13 +108,12 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
   panel shows only the games, with no search input or page under them (except a page an AI client opened).
 - **Choosing the game:** while no game is chosen (or after a click on ← before the game's name), the
   panel shows the games played most recently on one card, newest first, one click each, with Rename and
-  Delete in each game's ⋯ menu; typing a
+  Delete as icons at the end of each game's row; typing a
   name is behind "Other game…" (shown at once when there is no game yet). An AI's suggestion is a
   question above them, "Playing <name>?" with Yes and No: Yes makes it the player's choice, No dismisses
   it for this session.
 - **The game line:** the game's name, the place as a small chip only when a place is known (hovering
-  shows how long ago it was seen; a click changes or clears it), and a ⋯ menu: reload the page, set the
-  place, another name for the game, rename or delete the game. Nothing is shown for an unknown place.
+  shows how long ago it was seen; a click changes or clears it), and a ⋯ menu: reload the page and Settings…. A pencil beside the game's name renames it in place. Another name for the game is in Settings, Guide. Nothing is shown for an unknown place.
 - **Two tabs, Guide and Notes.**
 - **Guide tab is a small browser per game:** back, forward, home, one input, a star and a list button
   (reload is in the ⋯ menu, to leave the input room), like a phone's browser. The input opens what looks like a web address (http or https; a bare
@@ -142,7 +141,7 @@ came from (player, preset, AI). Those stay in `guide_context` for tools.
   by egui (headings, lists, links, checklists). A checklist is edited in place: a checkbox ticks an item,
   a click on an item's text edits it, × removes it, and "+ Add item" under the checklist adds one; each
   change is written back to the file. Editing the whole document as Markdown is an advanced mode in the
-  document's ⋯ menu, beside Rename, Delete (to the system's trash where there is one) and opening the
+  document's ⋯ menu, beside Delete (to the system's trash where there is one) and opening the
   folder to add files with any editor; a file changed outside is read again. Documents never run
   anything: only http and https addresses become links, and they open in the Guide tab. The notes kept in
   the profile by the first version are moved into files once.

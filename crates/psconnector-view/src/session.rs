@@ -481,6 +481,7 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
                         sh.pad_out.reset();
                         rt.block_on(sh.client().close());
                         rt.block_on(closes_done(Duration::from_secs(10)));
+                        keep_notes();
                         println!("closed");
                         std::process::exit(0);
                     }
@@ -539,6 +540,16 @@ pub(crate) async fn end_at_exit(session: &Mutex<Option<Arc<Shared>>>) {
     }
     // a session ended with Disconnect just before quitting is still being ended
     closes_done(Duration::from_secs(10)).await;
+    keep_notes();
+}
+
+/// The last changes to the notes and the chat go to their disk before the program ends.
+fn keep_notes() {
+    #[cfg(feature = "ai-chat")]
+    {
+        crate::agent::quit(Duration::from_secs(10));
+        crate::guide::shelf::flush(Duration::from_secs(10));
+    }
 }
 
 /// Ctrl+C / SIGTERM: the window closes on its next frame (`wake` makes sure there is one). A window that is
@@ -565,6 +576,7 @@ pub(crate) fn watch_quit_signal(
             end_for_exit(&shared).await;
         }
         closes_done(Duration::from_secs(10)).await;
+        keep_notes();
         std::process::exit(0);
     });
 }

@@ -290,21 +290,19 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             return text(format!("ok {url}"));
         }
         Command::GuideDocs => {
-            let names = sh.guide.lock().unwrap().docs().map_err(|e| anyhow!(e))?.list();
+            let names = docs(sh).await?.list();
             return text(format!("ok {}", serde_json::to_string(&names)?));
         }
         Command::GuideDocRead(name) => {
-            let body = sh.guide.lock().unwrap().docs().map_err(|e| anyhow!(e))?.read(&name).map_err(|e| anyhow!(e))?;
+            let body = docs(sh).await?.read(&name).map_err(|e| anyhow!(e))?;
             return text(format!("ok {}", serde_json::json!({"name": name, "text": body})));
         }
-        Command::GuideDocWrite { name, text: body } => return write_doc(sh, &name, &body, false),
-        Command::GuideDocAppend { name, text: body } => return write_doc(sh, &name, &body, true),
+        Command::GuideDocWrite { name, text: body } => return write_doc(sh, &name, &body, false).await,
+        Command::GuideDocAppend { name, text: body } => return write_doc(sh, &name, &body, true).await,
         Command::GuideDocCheck { name, item, checked } => {
-            let mut g = sh.guide.lock().unwrap();
-            let on = g.docs().map_err(|e| anyhow!(e))?.tick(&name, item, checked).map_err(|e| anyhow!(e))?;
-            g.written_by_ai(&name);
-            drop(g);
-            repaint(sh);
+            let docs = docs(sh).await?;
+            let on = docs.tick(&name, item, checked).map_err(|e| anyhow!(e))?;
+            written(sh, &docs, &name);
             return text(if on { "ok checked" } else { "ok unchecked" });
         }
         Command::GuideBookmarks => {
@@ -343,15 +341,30 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
     text("ok")
 }
 
-/// `guide_doc_write` / `guide_doc_append`: a document of the current game, by an AI.
-fn write_doc(sh: &Shared, name: &str, body: &str, append: bool) -> Result<Reply> {
+/// The current game's documents, once they are read. The guide is not held meanwhile: the window draws it.
+async fn docs(sh: &Shared) -> Result<crate::guide::docs::Docs> {
+    let docs = sh.guide.lock().unwrap().docs().map_err(|e| anyhow!(e))?;
+    let waiting = docs.clone();
+    tokio::task::spawn_blocking(move || waiting.wait()).await?.map_err(|e| anyhow!(e))?;
+    Ok(docs)
+}
+
+/// Marks a document an AI wrote, unless the player chose another game meanwhile.
+fn written(sh: &Shared, docs: &crate::guide::docs::Docs, name: &str) {
     let mut g = sh.guide.lock().unwrap();
-    let docs = g.docs().map_err(|e| anyhow!(e))?;
-    let name = crate::guide::docs::doc_name(name).map_err(|e| anyhow!(e))?;
-    if append { docs.append(&name, body) } else { docs.write(&name, body) }.map_err(|e| anyhow!(e))?;
-    g.written_by_ai(&name);
+    if g.docs().is_ok_and(|now| now.place() == docs.place()) {
+        g.written_by_ai(name);
+    }
     drop(g);
     repaint(sh);
+}
+
+/// `guide_doc_write` / `guide_doc_append`: a document of the current game, by an AI.
+async fn write_doc(sh: &Shared, name: &str, body: &str, append: bool) -> Result<Reply> {
+    let docs = docs(sh).await?;
+    let name = crate::guide::docs::doc_name(name).map_err(|e| anyhow!(e))?;
+    if append { docs.append(&name, body) } else { docs.write(&name, body) }.map_err(|e| anyhow!(e))?;
+    written(sh, &docs, &name);
     text(format!("ok {} {name}", if append { "appended to" } else { "wrote" }))
 }
 

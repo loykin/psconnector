@@ -234,6 +234,64 @@ pub fn text_area(text: &mut String, height: f32) -> egui::TextEdit<'_> {
     egui::TextEdit::multiline(text).desired_width(f32::INFINITY).min_size(egui::vec2(0.0, height))
 }
 
+/// The player's question: a bubble at the right edge, as wide as its text needs, which reads from the left.
+pub fn chat_question(ui: &mut Ui, text: &str) {
+    let t = tokens(ui);
+    let pad = size::GAP;
+    let room = ui.available_width() * 0.85 - 2.0 * pad;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text_size = ui.painter().layout(text.to_owned(), font, t.text, room).size().ceil() + egui::vec2(1.0, 0.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        egui::Frame::new().fill(t.accent_soft).inner_margin(pad as i8).corner_radius(size::PANEL_RADIUS).show(
+            ui,
+            |ui| {
+                ui.allocate_ui_with_layout(text_size, egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            },
+        );
+    });
+}
+
+/// Something the AI did on the way to its answer (looked at the screen, read a note), as a quiet line.
+pub fn chat_step(ui: &mut Ui, glyph: &str, text: &str) {
+    ui.label(caption(ui, format!("{glyph}  {text}")));
+}
+
+/// Who answers below, in the accent colour.
+pub fn chat_speaker(ui: &mut Ui, name: &str) {
+    let t = tokens(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
+        ui.label(RichText::new(icon::SPARKLE).size(size::ICON).color(t.accent_text));
+        ui.strong(name);
+    });
+}
+
+/// Keeps the input and its action row on one raised surface.
+pub fn chat_composer(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let t = tokens(ui);
+    egui::Frame::new()
+        .fill(t.raised)
+        .stroke(Stroke::new(1., t.border))
+        .inner_margin(size::GAP as i8)
+        .corner_radius(size::PANEL_RADIUS)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui);
+        });
+}
+
+/// The enclosing composer supplies the outline. Enter is handled by the caller after IME composition.
+pub fn chat_input<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    text_area(text, size::FORM + size::GAP)
+        .frame(egui::Frame::NONE)
+        .hint_text(hint.to_owned())
+        .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+        .desired_rows(2)
+        .char_limit(4000)
+}
+
 // ---- buttons ----
 
 fn sized(b: egui::Button<'_>, height: f32) -> egui::Button<'_> {
@@ -262,6 +320,26 @@ pub fn destructive(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.add_enabled(enabled, sized(b, size::FORM))
 }
 
+/// Asks before something is deleted, over the whole window: one question, `action` or Cancel. Escape and a click
+/// beside it cancel. Some(true) is a yes; None while it is open.
+pub fn confirm(ctx: &egui::Context, question: &str, about: &str, action: &str) -> Option<bool> {
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(size::PANEL_PAD);
+    let modal = egui::Modal::new(egui::Id::unique("confirm")).frame(frame).show(ctx, |ui| {
+        ui.set_width(300.0);
+        ui.add(egui::Label::new(RichText::new(question).size(size::TITLE).strong()).wrap());
+        ui.add_space(size::GAP_SMALL);
+        ui.label(caption(ui, about));
+        ui.add_space(size::GAP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let yes = destructive(ui, true, action).clicked();
+            let no = ghost(ui, true, "Cancel").clicked();
+            if yes { Some(true) } else { no.then_some(false) }
+        })
+        .inner
+    });
+    modal.inner.or_else(|| modal.should_close().then_some(false))
+}
+
 /// Draws with no padding around a button's text, so an icon button is as wide as it is tall and rows of them
 /// can be laid out from `size::CONTROL`.
 fn unpadded<R>(ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
@@ -282,6 +360,24 @@ fn icon_only(t: &Tokens, glyph: &str, on: bool) -> egui::Button<'static> {
 /// A square icon-only button; the tooltip names it.
 pub fn icon_button(ui: &mut Ui, glyph: &str, tooltip: &str) -> Response {
     icon_toggle(ui, glyph, tooltip, false)
+}
+
+/// The main action as a round icon (send); `name` is its tooltip and its name for assistive tools.
+pub fn icon_primary(ui: &mut Ui, enabled: bool, glyph: &str, name: &str) -> Response {
+    let t = tokens(ui);
+    let b = egui::Button::new(RichText::new(glyph).size(size::ICON).color(Color32::WHITE))
+        .fill(t.accent)
+        .stroke(Stroke::NONE)
+        .min_size(egui::vec2(size::FORM, size::FORM))
+        .corner_radius(size::FORM / 2.0);
+    let r = unpadded(ui, |ui| ui.add_enabled(enabled, b));
+    named(r, name).on_hover_text(name)
+}
+
+/// Gives an icon-only control the name assistive tools and tests read, instead of its glyph.
+pub fn named(r: Response, name: &str) -> Response {
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), name));
+    r
 }
 
 /// An icon-only button highlighted while what it opens is open (like `toggle_button`).
@@ -312,6 +408,35 @@ fn menu(
     egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, body).0
 }
 
+/// A suggestion as a small pill that a click takes (a question to start from).
+pub fn chip(ui: &mut Ui, glyph: &str, text: &str) -> Response {
+    let t = tokens(ui);
+    let b = egui::Button::new(RichText::new(format!("{glyph}  {text}")).size(size::CAPTION).color(t.text))
+        .fill(t.raised)
+        .stroke(Stroke::new(1.0, t.border))
+        .min_size(egui::vec2(0.0, size::CONTROL))
+        .corner_radius(size::CONTROL / 2.0);
+    named(ui.add(b), text)
+}
+
+/// Something attached to an input, as a pill with × at its end. True when × is clicked.
+pub fn chip_removable(ui: &mut Ui, glyph: &str, text: &str, remove: &str) -> bool {
+    let t = tokens(ui);
+    egui::Frame::new()
+        .fill(t.hover)
+        .corner_radius(size::CONTROL / 2.0)
+        .inner_margin(Margin { left: size::GAP as i8, ..Margin::ZERO })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
+                ui.label(RichText::new(format!("{glyph}  {text}")).size(size::CAPTION).color(t.text));
+                named(icon_button(ui, icon::CLOSE, remove), remove).clicked()
+            })
+            .inner
+        })
+        .inner
+}
+
 /// A known fact as a small pill (the guide's place); a click opens a menu to change it, which a click outside
 /// closes.
 pub fn chip_menu(ui: &mut Ui, text: &str, body: impl FnOnce(&mut Ui)) -> Response {
@@ -323,74 +448,140 @@ pub fn chip_menu(ui: &mut Ui, text: &str, body: impl FnOnce(&mut Ui)) -> Respons
     menu(ui, b, egui::PopupCloseBehavior::CloseOnClickOutside, body)
 }
 
-/// The rows of a list on one card: the card holds them together, so a row needs no border of its own (an
-/// outlined box is a text field). Put [`row_line`] between rows.
-pub fn list_card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+/// Between two rows, so a hovered one does not touch the chosen one beside it
+const ROW_SPACE: f32 = 2.0;
+
+/// The rows of a list, straight on the panel: they start and end where the fields and labels around them do.
+/// Space keeps rows apart, not a line: a line's square ends would not fit the round fill of a hovered row.
+pub fn list<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = ROW_SPACE;
+        body(ui)
+    })
+    .inner
+}
+
+/// One [`choice_row`] on its own among text (a note the AI wrote, in a chat): the card says it opens.
+pub fn item_card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     let t = tokens(ui);
     egui::Frame::new()
         .fill(t.raised)
         .stroke(Stroke::new(1.0, t.border))
         .corner_radius(CornerRadius::same(size::PANEL_RADIUS))
-        .inner_margin(Margin::same(size::GAP_SMALL as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
             body(ui)
         })
         .inner
 }
 
-/// The line between two rows of a [`list_card`].
-pub fn row_line(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, tokens(ui).border));
+/// What a row of a [`list`] says.
+#[derive(Clone, Copy, Default)]
+pub struct Row<'a> {
+    pub glyph: &'a str,
+    pub name: &'a str,
+    /// A second, quieter line: when, or where from. Empty for a row of one line.
+    pub detail: &'a str,
+    /// A short count at the right end
+    pub right: &'a str,
+    pub selected: bool,
 }
 
-/// A row of a [`list_card`] that a click chooses: what it is (`glyph`), its name and a caption at the right
-/// end. It fills when hovered.
-pub fn choice_row(ui: &mut Ui, selected: bool, glyph: &str, text: &str, right: &str) -> Response {
+/// A row that a click chooses. All of it fills when hovered.
+pub fn choice_row(ui: &mut Ui, row: Row<'_>) -> Response {
+    row_with(ui, row, 0.0, |_| {})
+}
+
+/// A [`choice_row`] with one icon button at its end: the row's only action, or a ⋯ menu when there are more
+/// than two.
+pub fn list_row(ui: &mut Ui, row: Row<'_>, action: impl FnOnce(&mut Ui)) -> Response {
+    row_with(ui, row, size::CONTROL + size::GAP_SMALL, action)
+}
+
+/// A [`choice_row`] with its two actions as icon buttons at its end, each one click away.
+pub fn list_row_two(ui: &mut Ui, row: Row<'_>, actions: impl FnOnce(&mut Ui)) -> Response {
+    row_with(ui, row, 2.0 * (size::CONTROL + size::GAP_SMALL), actions)
+}
+
+fn row_with(ui: &mut Ui, row: Row<'_>, reserve: f32, action: impl FnOnce(&mut Ui)) -> Response {
     let t = tokens(ui);
-    let color = if selected { t.accent_text } else { t.text };
-    let mut b = egui::Button::new(RichText::new(format!("{glyph}  {text}")).size(size::TITLE).color(color))
-        .right_text(caption(ui, right))
-        .truncate()
-        .frame_when_inactive(selected)
-        .min_size(egui::vec2(ui.available_width(), size::ROW))
-        .corner_radius(CornerRadius::same(size::RADIUS));
-    if selected {
-        b = b.fill(t.accent_soft).stroke(Stroke::NONE);
+    let height = if row.detail.is_empty() { size::ROW } else { size::ROW_DETAIL };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let label = [row.name, row.detail, row.right].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), row.selected, &label));
+    let fill = if row.selected {
+        t.accent_soft
+    } else if ui.rect_contains_pointer(rect) || response.has_focus() {
+        t.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, size::RADIUS, fill);
+    let line = |text: RichText, width: f32| {
+        egui::WidgetText::from(text).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            width.max(0.0),
+            egui::TextStyle::Body,
+        )
+    };
+    let color = if row.selected { t.accent_text } else { t.text };
+    let inner = rect.shrink2(egui::vec2(size::GAP, 0.0));
+    let glyph = line(RichText::new(row.glyph).size(size::ICON).color(color), inner.width());
+    let left = inner.min.x + size::ICON + size::GAP;
+    let mut end = rect.max.x - reserve - size::GAP;
+    let right = line(caption(ui, row.right), inner.width());
+    let right_x = end - right.size().x;
+    if !row.right.is_empty() {
+        end = right_x - size::GAP;
     }
-    ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let name = line(RichText::new(row.name).size(size::TITLE).color(color), end - left);
+    let detail = line(caption(ui, row.detail), end - left);
+    let centred = |g: &egui::Galley| rect.center().y - g.size().y / 2.0;
+    let paint = |x: f32, y: f32, g: std::sync::Arc<egui::Galley>| ui.painter().galley(egui::pos2(x, y), g, t.text);
+    paint(inner.min.x, centred(&glyph), glyph);
+    paint(right_x, centred(&right), right);
+    if row.detail.is_empty() {
+        paint(left, centred(&name), name);
+    } else {
+        let gap = 2.0;
+        let top = rect.center().y - (name.size().y + gap + detail.size().y) / 2.0;
+        let below = top + name.size().y + gap;
+        paint(left, top, name);
+        paint(left, below, detail);
+    }
+    if reserve > 0.0 {
+        let place = egui::Rect::from_min_max(egui::pos2(rect.max.x - reserve, rect.min.y), rect.max);
+        let mut end = ui
+            .new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        end.spacing_mut().item_spacing.x = size::GAP_SMALL;
+        action(&mut end);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A [`choice_row`] with one icon button at its end: the row's only action, or a ⋯ menu when there are more.
-pub fn list_row(
-    ui: &mut Ui,
-    selected: bool,
-    glyph: &str,
-    text: &str,
-    right: &str,
-    action: impl FnOnce(&mut Ui),
-) -> Response {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
-        let width = ui.available_width() - size::CONTROL - size::GAP_SMALL;
-        let row = ui.allocate_ui(egui::vec2(width, size::ROW), |ui| choice_row(ui, selected, glyph, text, right)).inner;
-        action(ui);
-        row
-    })
-    .inner
+/// What was clicked in a [`level_title`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleClick {
+    Back,
+    Rename,
 }
 
-/// The title of where the user is, with a ← before it (named by its tooltip) when there is a level above.
-/// `reserve` is the width kept for what follows on the row. True when ← is clicked.
-pub fn level_title(ui: &mut Ui, back: Option<&str>, title: &str, reserve: f32) -> bool {
+/// The title of where the user is, with a ← before it (named by its tooltip) when there is a level above, and a
+/// pencil right after a name the user gave (`renames`), to change it in place. `reserve` is the width kept for
+/// what follows on the row.
+pub fn level_title(ui: &mut Ui, back: Option<&str>, title: &str, renames: bool, reserve: f32) -> Option<TitleClick> {
     let room = egui::vec2((ui.available_width() - reserve).max(size::CONTROL), size::CONTROL);
     ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
-        let clicked = back.is_some_and(|tip| icon_button(ui, icon::ARROW_LEFT, tip).clicked());
-        ui.add(egui::Label::new(RichText::new(title).size(size::TITLE).strong()).truncate());
-        clicked
+        let back = back.is_some_and(|tip| icon_button(ui, icon::ARROW_LEFT, tip).clicked());
+        let pencil = if renames { size::CONTROL + size::GAP_SMALL } else { 0.0 };
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - pencil).max(0.0));
+            ui.add(egui::Label::new(RichText::new(title).size(size::TITLE).strong()).truncate());
+        });
+        let rename = renames && icon_button(ui, icon::PENCIL, "Rename").clicked();
+        if back { Some(TitleClick::Back) } else { rename.then_some(TitleClick::Rename) }
     })
     .inner
 }
@@ -610,6 +801,21 @@ pub fn panel_scroll(
     max_height: Option<f32>,
     body: impl FnOnce(&mut Ui),
 ) {
+    gutter_scroll(ui, id, max_height, false, body)
+}
+
+/// A [`panel_scroll`] that stays at its end as the content grows, until the player scrolls up (a chat).
+pub fn chat_scroll(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, body: impl FnOnce(&mut Ui)) {
+    gutter_scroll(ui, id, None, true, body)
+}
+
+fn gutter_scroll(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    max_height: Option<f32>,
+    follow: bool,
+    body: impl FnOnce(&mut Ui),
+) {
     let gutter = size::SCROLL_BAR + size::SCROLL_GAP;
     let space = ui.available_rect_before_wrap();
     let wide = egui::Rect::from_min_max(space.min, space.max + egui::vec2(gutter, 0.0));
@@ -618,6 +824,7 @@ pub fn panel_scroll(
         .id_salt(id)
         .max_height(max_height.unwrap_or(f32::INFINITY))
         .auto_shrink([false, max_height.is_some()])
+        .stick_to_bottom(follow)
         .show(&mut child, |ui| {
             egui::Frame::new().inner_margin(Margin { right: gutter as i8, ..Margin::ZERO }).show(ui, |ui| {
                 ui.set_width(ui.available_width());

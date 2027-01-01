@@ -87,7 +87,7 @@ pub struct Setup {
 }
 
 /// Sends the wake-up packet and waits until the console reports that it is on.
-async fn wake_up(addr: &str, host_id: &str) -> Result<(), String> {
+pub(crate) async fn wake_up(addr: &str, host_id: &str) -> Result<(), String> {
     let reg = profile::load_any(None, host_id).map_err(|e| e.to_string())?;
     ddp::wakeup(addr, &reg.regist_key).await.map_err(|e| e.to_string())?;
     for i in 0..45 {

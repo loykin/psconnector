@@ -78,6 +78,12 @@ impl GuideView {
         None
     }
 
+    /// A fresh channel per click lets the panel drop a late answer on navigation or cancellation.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn excerpt(&self) -> Option<std::sync::mpsc::Receiver<String>> {
+        match *self {}
+    }
+
     pub(crate) fn load(&mut self, _url: &str, _scroll: f32) {
         match *self {}
     }

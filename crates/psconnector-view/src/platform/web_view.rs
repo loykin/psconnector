@@ -173,6 +173,19 @@ impl GuideView {
         }
     }
 
+    /// A fresh channel per click lets the panel drop a late answer on navigation or cancellation.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn excerpt(&self) -> Option<std::sync::mpsc::Receiver<String>> {
+        assert_main();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.view
+            .evaluate_script_with_callback(include_str!("guide_excerpt.js"), move |json| {
+                let _ = tx.send(json);
+            })
+            .ok()?;
+        Some(rx)
+    }
+
     /// Loads a page; `scroll` (0..1) is where to go once it has loaded.
     pub(crate) fn load(&mut self, url: &str, scroll: f32) {
         assert_main();

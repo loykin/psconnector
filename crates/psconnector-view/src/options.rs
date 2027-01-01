@@ -43,7 +43,7 @@ pub(crate) struct Item {
     pub(crate) reconnects: bool,
     /// The AI in the panel may change it. It reads web pages, so it gets nothing that says where files or
     /// searches come from.
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
     pub(crate) chat: bool,
 }
 
@@ -341,7 +341,7 @@ fn different(before: &[Item], after: &[Item]) -> Vec<Change> {
     changed.collect()
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
 /// Gives `changes` the values they had, those that are still as they were left.
 pub(crate) fn undo(sh: &Arc<Shared>, changes: &[Change]) -> Result<(), String> {
     let now = all(sh);

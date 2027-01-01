@@ -2,7 +2,7 @@
 //! the video takes what is left between them.
 
 pub(crate) mod bar;
-mod guide_panel;
+pub(crate) mod guide_panel;
 pub(crate) mod picture_panel;
 
 use std::sync::atomic::Ordering;
@@ -173,6 +173,11 @@ impl Viewer {
 
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.follow_folders();
+        // from the guide's ⋯ menu, also when the guide has a window of its own
+        if std::mem::take(&mut self.guide.lock().unwrap().open_settings) {
+            self.side = Side::Settings;
+            self.settings_section = crate::ui::settings::Section::Guide;
+        }
         let ctx = ui.ctx().clone();
         let quit = QUIT.load(Ordering::SeqCst);
         let typing = ctx.egui_wants_keyboard_input();
@@ -196,7 +201,9 @@ impl Viewer {
                 i.key_pressed(egui::Key::F11)
                     || (i.key_pressed(egui::Key::F) && i.modifiers.mac_cmd && i.modifiers.ctrl)
             });
-        let leave = fullscreen && !typing && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        // Escape answers an open question first
+        let asked = ctx.memory(|m| m.top_modal_layer().is_some());
+        let leave = fullscreen && !typing && !asked && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if toggle || leave {
             set_fullscreen(&ctx, !fullscreen);
         }

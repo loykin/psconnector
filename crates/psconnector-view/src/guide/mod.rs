@@ -9,6 +9,8 @@ pub(crate) mod docs;
 pub(crate) mod memory;
 pub(crate) mod notes;
 pub(crate) mod profiles;
+#[cfg(feature = "ai-chat")]
+pub(crate) mod shelf;
 
 use std::collections::HashSet;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -439,6 +441,12 @@ impl Guide {
     pub(crate) fn docs(&self) -> Result<docs::Docs, String> {
         let p = self.profile().ok_or("no game is chosen in the guide panel")?;
         Ok(self.profiles.docs(p))
+    }
+
+    /// What the current game has on the notes disk, its chat with it.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn shelf(&self) -> Option<std::sync::Arc<shelf::Shelf>> {
+        self.profiles.shelf(self.profile()?)
     }
 
     /// An AI wrote a document: the Notes tab is marked, and shows it when opened.

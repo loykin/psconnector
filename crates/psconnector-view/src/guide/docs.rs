@@ -1,9 +1,15 @@
 //! A game's Markdown documents: plain `.md` files in its folder (`games/<id>/notes/`), which the player can
-//! also open and fill with any editor. Read and written by name only, inside that folder. Checklist items
+//! also open and fill with any editor, or with AI Chat on the notes disk. Read and written by name only. Checklist items
 //! (`- [ ]` / `- [x]`) can be ticked by their number among the document's items.
 
 use std::path::{Path, PathBuf};
+#[cfg(feature = "ai-chat")]
+use std::sync::Arc;
+use std::sync::MutexGuard;
 use std::time::SystemTime;
+
+#[cfg(feature = "ai-chat")]
+use super::shelf::{Shelf, State};
 
 /// A document's name as a file name: what was given, without `.md`, if it is a plain name.
 pub(crate) fn doc_name(name: &str) -> Result<String, String> {
@@ -19,6 +25,24 @@ pub(crate) fn doc_name(name: &str) -> Result<String, String> {
         return Err(format!("not a plain document name: {name}"));
     }
     Ok(name.to_string())
+}
+
+fn file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.md"))
+}
+
+/// A document with text added at its end, as a paragraph of its own.
+pub(crate) fn appended(text: &str, more: &str) -> String {
+    let mut all = text.to_owned();
+    if !all.is_empty() && !all.ends_with('\n') {
+        all.push('\n');
+    }
+    if !all.is_empty() {
+        all.push('\n');
+    }
+    all.push_str(more.trim_end());
+    all.push('\n');
+    all
 }
 
 /// Replace only the marker, preserving the original Markdown and line endings.
@@ -59,7 +83,7 @@ impl Draft {
             return Ok(name.clone());
         }
         let name = if self.title.trim().is_empty() {
-            docs.free_name(&self.first_line().chars().take(60).collect::<String>())
+            docs.free_name(&plain_name(self.first_line()))
         } else {
             doc_name(&self.title)?
         };
@@ -68,27 +92,125 @@ impl Draft {
     }
 }
 
-/// One game's documents.
+/// A file name for a text: its first line, without what a file name cannot have.
+pub(crate) fn plain_name(text: &str) -> String {
+    let line = text.trim_start().lines().next().unwrap_or_default();
+    let clean: String =
+        line.chars().map(|c| if "/\\:*?\"<>|#`".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let words = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = words.trim_start_matches(['.', '-', ' ']).chars().take(60).collect();
+    doc_name(&short).unwrap_or_else(|_| "Note".into())
+}
+
+/// One game's documents: files in a folder, or on the notes disk with the game's chat ([`Shelf`]).
+#[derive(Clone)]
 pub(crate) struct Docs {
-    dir: PathBuf,
+    at: At,
+}
+
+#[derive(Clone)]
+enum At {
+    Folder(PathBuf),
+    #[cfg(feature = "ai-chat")]
+    Shelf(Arc<Shelf>),
+}
+
+/// Whether the documents can be used yet.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Ready {
+    Yes,
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    Opening,
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    No(String),
 }
 
 impl Docs {
     pub(crate) fn at(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { at: At::Folder(dir) }
     }
 
-    pub(crate) fn dir(&self) -> &Path {
-        &self.dir
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn on(shelf: Arc<Shelf>) -> Self {
+        Self { at: At::Shelf(shelf) }
     }
 
-    fn path(&self, name: &str) -> Result<PathBuf, String> {
-        Ok(self.dir.join(format!("{}.md", doc_name(name)?)))
+    /// What tells one game's documents from another's.
+    pub(crate) fn place(&self) -> PathBuf {
+        match &self.at {
+            At::Folder(dir) => dir.clone(),
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => Path::new("disk").join(s.game()),
+        }
+    }
+
+    /// The folder the player can open, when they are plain files.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        match &self.at {
+            At::Folder(dir) => Some(dir),
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(_) => None,
+        }
+    }
+
+    pub(crate) fn ready(&self) -> Ready {
+        match &self.at {
+            At::Folder(_) => Ready::Yes,
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => match s.state() {
+                State::Ready => Ready::Yes,
+                State::Opening => Ready::Opening,
+                State::Failed(e) => Ready::No(e),
+            },
+        }
+    }
+
+    /// Blocks until they are read. Not for the window's thread.
+    pub(crate) fn wait(&self) -> Result<(), String> {
+        match &self.at {
+            At::Folder(_) => Ok(()),
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.wait(),
+        }
+    }
+
+    /// Why the last changes are not saved.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        match &self.at {
+            At::Folder(_) => None,
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.unsaved(),
+        }
+    }
+
+    /// Opens or saves again after it did not work.
+    pub(crate) fn retry(&self) {
+        match &self.at {
+            At::Folder(_) => {}
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.retry(),
+        }
+    }
+
+    /// Held over a change made of a read and a write: the player, the AI in the panel and one outside may
+    /// change the same note.
+    fn edit(&self) -> Option<MutexGuard<'_, ()>> {
+        match &self.at {
+            At::Folder(_) => None,
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => Some(s.edit.lock().unwrap_or_else(|e| e.into_inner())),
+        }
     }
 
     /// The documents' names, by name.
+    #[cfg_attr(not(feature = "ai-chat"), allow(clippy::infallible_destructuring_match))]
     pub(crate) fn list(&self) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(&self.dir)
+        let dir = match &self.at {
+            At::Folder(dir) => dir,
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => return s.list(),
+        };
+        let mut names: Vec<String> = std::fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
@@ -104,42 +226,59 @@ impl Docs {
     }
 
     pub(crate) fn read(&self, name: &str) -> Result<String, String> {
-        std::fs::read_to_string(self.path(name)?).map_err(|e| format!("cannot read {name}: {e}"))
+        let name = doc_name(name)?;
+        match &self.at {
+            At::Folder(dir) => {
+                std::fs::read_to_string(file(dir, &name)).map_err(|e| format!("cannot read {name}: {e}"))
+            }
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.read(&name),
+        }
     }
 
-    /// When the file last changed (to see changes made outside).
+    /// When it last changed (to see changes made outside).
     pub(crate) fn modified(&self, name: &str) -> Option<SystemTime> {
-        std::fs::metadata(self.path(name).ok()?).and_then(|m| m.modified()).ok()
+        let name = doc_name(name).ok()?;
+        match &self.at {
+            At::Folder(dir) => std::fs::metadata(file(dir, &name)).and_then(|m| m.modified()).ok(),
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.modified(&name),
+        }
     }
 
     /// Creates or replaces a document.
     pub(crate) fn write(&self, name: &str, text: &str) -> Result<(), String> {
-        let path = self.path(name)?;
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| format!("cannot write {name}: {e}"))
+        let name = doc_name(name)?;
+        match &self.at {
+            At::Folder(dir) => {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                std::fs::write(file(dir, &name), text).map_err(|e| format!("cannot write {name}: {e}"))
+            }
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.write(&name, text),
+        }
     }
 
     /// Adds text at the end of a document (made if there is none), on a line of its own.
     pub(crate) fn append(&self, name: &str, text: &str) -> Result<(), String> {
-        let mut all = self.read(name).unwrap_or_default();
-        if !all.is_empty() && !all.ends_with('\n') {
-            all.push('\n');
-        }
-        if !all.is_empty() {
-            all.push('\n');
-        }
-        all.push_str(text.trim_end());
-        all.push('\n');
-        self.write(name, &all)
+        let _edit = self.edit();
+        self.write(name, &appended(&self.read(name).unwrap_or_default(), text))
     }
 
     pub(crate) fn rename(&self, from: &str, to: &str) -> Result<String, String> {
         let to = doc_name(to)?;
-        let (a, b) = (self.path(from)?, self.path(&to)?);
-        if b.exists() && !to.eq_ignore_ascii_case(&doc_name(from)?) {
-            return Err(format!("there is a document called {to} already"));
+        let from = doc_name(from)?;
+        match &self.at {
+            At::Folder(dir) => {
+                let (a, b) = (file(dir, &from), file(dir, &to));
+                if b.exists() && !to.eq_ignore_ascii_case(&from) {
+                    return Err(format!("there is a document called {to} already"));
+                }
+                std::fs::rename(a, b).map_err(|e| format!("cannot rename {from}: {e}"))?;
+            }
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.rename(&from, &to)?,
         }
-        std::fs::rename(a, b).map_err(|e| format!("cannot rename {from}: {e}"))?;
         Ok(to)
     }
 
@@ -148,13 +287,36 @@ impl Docs {
         self.delete_with(name, crate::platform::files::delete)
     }
 
+    #[cfg(all(test, feature = "ai-chat"))]
+    pub(crate) fn delete_for_test(&self, name: &str) {
+        self.delete_with(name, |p| std::fs::remove_file(p)).unwrap();
+    }
+
     fn delete_with(&self, name: &str, delete: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), String> {
-        let path = self.path(name)?;
-        delete(&path).map_err(|e| format!("cannot delete {name}: {e}"))
+        let name = doc_name(name)?;
+        let failed = |e: std::io::Error| format!("cannot delete {name}: {e}");
+        match &self.at {
+            At::Folder(dir) => delete(&file(dir, &name)).map_err(failed),
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => {
+                // the trash takes files: it gets one with the note, from where the player can take it back
+                let dir = std::env::temp_dir().join(format!("psconnector-{}", std::process::id()));
+                let copy = file(&dir, &name);
+                let text = s.read(&name)?;
+                let trash = || {
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(&copy, text)?;
+                    delete(&copy)
+                };
+                trash().map_err(failed)?;
+                s.remove(&name)
+            }
+        }
     }
 
     /// Ticks, clears or turns a checklist item; returns its new state.
     pub(crate) fn tick(&self, name: &str, item: usize, set: Option<bool>) -> Result<bool, String> {
+        let _edit = self.edit();
         let text = self.read(name)?;
         let (text, state) = tick(&text, item, set).ok_or_else(|| format!("{name} has no checklist item {item}"))?;
         self.write(name, &text)?;
@@ -162,38 +324,84 @@ impl Docs {
     }
 
     pub(crate) fn replace_unchanged(&self, name: &str, before: &str, after: &str) -> Result<(), String> {
+        let _edit = self.edit();
         if self.read(name)? != before {
             return Err("The note changed outside the editor. Save a copy to keep both versions.".into());
         }
         self.write(name, after)
     }
 
-    fn create(&self, name: &str, text: &str) -> Result<(), String> {
-        use std::io::Write;
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+    pub(crate) fn create(&self, name: &str, text: &str) -> Result<(), String> {
+        let _edit = self.edit();
         if self.list().iter().any(|n| n.eq_ignore_ascii_case(name)) {
             return Err(format!("A note named {name} already exists."));
         }
-        let path = self.path(name)?;
-        let mut file = std::fs::File::create_new(&path).map_err(|e| format!("Cannot create {name}: {e}"))?;
-        file.write_all(text.as_bytes()).map_err(|e| format!("Cannot write {name}: {e}"))
-    }
-
-    pub(crate) fn notebook(&self) -> Result<NotebookState, String> {
-        match std::fs::read(self.dir.join(".notebook.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NotebookState::default()),
-            Err(e) => Err(e.to_string()),
+        match &self.at {
+            At::Folder(dir) => {
+                use std::io::Write;
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                let mut file = std::fs::File::create_new(file(dir, &doc_name(name)?))
+                    .map_err(|e| format!("Cannot create {name}: {e}"))?;
+                file.write_all(text.as_bytes()).map_err(|e| format!("Cannot write {name}: {e}"))
+            }
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.write(&doc_name(name)?, text),
         }
     }
 
+    pub(crate) fn notebook(&self) -> Result<NotebookState, String> {
+        let bytes = match &self.at {
+            At::Folder(dir) => match std::fs::read(dir.join(".notebook.json")) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.to_string()),
+            },
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => s.notebook()?,
+        };
+        bytes.map_or_else(|| Ok(NotebookState::default()), |b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    }
+
+    #[cfg_attr(not(feature = "ai-chat"), allow(clippy::infallible_destructuring_match))]
     pub(crate) fn store_notebook(&self, state: &NotebookState) -> Result<(), String> {
         let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let tmp = self.dir.join(".notebook.tmp");
+        let dir = match &self.at {
+            At::Folder(dir) => dir,
+            #[cfg(feature = "ai-chat")]
+            At::Shelf(s) => return s.store_notebook(bytes),
+        };
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let tmp = dir.join(".notebook.tmp");
         std::fs::write(&tmp, bytes)
-            .and_then(|()| std::fs::rename(tmp, self.dir.join(".notebook.json")))
+            .and_then(|()| std::fs::rename(tmp, dir.join(".notebook.json")))
             .map_err(|e| format!("Could not save the draft and pins: {e}"))
+    }
+
+    /// Copies the Markdown files in `from` in as new notes; how many. One that is here already is left out.
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))] // files in a folder need no import
+    pub(crate) fn import(&self, from: &Path) -> Result<usize, String> {
+        let others = Docs::at(from.to_owned());
+        let mut n = 0;
+        for name in others.list() {
+            let text = others.read(&name)?;
+            if self.read(&name).is_ok_and(|have| have == text) {
+                continue;
+            }
+            self.create(&self.free_name(&name), &text)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Writes notes (`only` one, or all) as files into `to`, over none that is there; how many.
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn export(&self, to: &Path, only: Option<&str>) -> Result<usize, String> {
+        let there = Docs::at(to.to_owned());
+        let names = only.map_or_else(|| self.list(), |n| vec![n.to_owned()]);
+        for name in &names {
+            there.create(&there.free_name(name), &self.read(name)?)?;
+        }
+        Ok(names.len())
     }
 
     /// A name not taken yet, from `base`.
@@ -221,6 +429,30 @@ mod tests {
         for bad in ["", ".md", "../x", "a/b", "a\\b", ".hidden", "c:x"] {
             assert!(doc_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_note_is_named_by_its_first_line() {
+        assert_eq!(plain_name("## **Boss**: how?\ntext"), "Boss how");
+        assert_eq!(plain_name("- [ ] 열쇠"), "[ ] 열쇠");
+        assert_eq!(plain_name("..."), "Note");
+        assert_eq!(plain_name(""), "Note");
+    }
+
+    #[test]
+    fn notes_come_in_and_go_out_as_files() {
+        let root = std::env::temp_dir().join(format!("psconnector-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (docs, other) = (Docs::at(root.join("a")), Docs::at(root.join("b")));
+        docs.write("Route", "north").unwrap();
+        other.write("Route", "south").unwrap();
+        other.write("Boss", "fire").unwrap();
+        assert_eq!(docs.import(&root.join("b")), Ok(2));
+        assert_eq!(docs.list(), ["Boss", "Route", "Route 2"]);
+        assert_eq!(docs.read("Route 2").unwrap(), "south");
+        assert_eq!(docs.export(&root.join("b"), Some("Boss")), Ok(1));
+        assert_eq!(other.read("Boss 2").unwrap(), "fire");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
