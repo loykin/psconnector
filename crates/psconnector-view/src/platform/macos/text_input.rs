@@ -15,8 +15,11 @@
 //!   ignores inserted text while it has no marked text.
 //! - winit forgets a syllable in progress when a field loses the keyboard, but the input method does not, and
 //!   put it into the next field. It is told to drop it.
-//! - Enter on a syllable in progress ends it, and winit keeps the key to itself: right for Japanese and Chinese,
-//!   where it picks a candidate, but in Korean the same key also is the Enter. The view gets it again.
+//! - A key that is no letter (? or a digit) ends the syllable: the input method inserts it, clears the marked text
+//!   and inserts the key's own text. winit drops that, as nothing is marked any more, and the key with it. So the
+//!   text is marked first, and winit takes it as the end of another composition.
+//! - Enter on a syllable in progress ends it, and winit can keep the key to itself: right for Japanese and Chinese,
+//!   where it picks a candidate, but in Korean the same key also is the Enter. The view gets it again then.
 //!
 //! With no field focused the context is off, as in Chromium: macOS has no place in the window for the input
 //! source's label.
@@ -27,10 +30,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
+use objc2_foundation::NSRange;
 
 type KeyDown = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+type InsertText = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange);
+type SetMarkedText = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange, NSRange);
+type DoCommand = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Sel);
 
-static ORIGINAL: OnceLock<Imp> = OnceLock::new();
+/// winit's own methods
+static KEY_DOWN: OnceLock<Imp> = OnceLock::new();
+static INSERT_TEXT: OnceLock<Imp> = OnceLock::new();
+static SET_MARKED_TEXT: OnceLock<Imp> = OnceLock::new();
+static DO_COMMAND: OnceLock<Imp> = OnceLock::new();
+/// The key handled now came while a syllable was in progress
+static ENDING: AtomicBool = AtomicBool::new(false);
+/// Text was inserted and nothing marked since: winit takes no command of this key then
+static INSERTED: AtomicBool = AtomicBool::new(false);
+/// winit did not take the command of this key
+static COMMAND_LOST: AtomicBool = AtomicBool::new(false);
 /// A text field of the app has the keyboard
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// A syllable was in progress after the last key
@@ -169,10 +186,49 @@ unsafe fn is_korean_enter(view: *mut AnyObject, event: *mut AnyObject) -> bool {
     }
 }
 
+unsafe extern "C-unwind" fn insert_text(view: *mut AnyObject, cmd: Sel, text: *mut AnyObject, at: NSRange) {
+    // SAFETY: an input method calls this with a string or an attributed one; the originals have these signatures
+    unsafe {
+        let original: InsertText = std::mem::transmute(*INSERT_TEXT.get().expect("installed"));
+        let marked: bool = msg_send![view, hasMarkedText];
+        if !marked && ENDING.load(Ordering::Relaxed) {
+            let mark: SetMarkedText = std::mem::transmute(*SET_MARKED_TEXT.get().expect("installed"));
+            let length: usize = msg_send![text, length];
+            mark(view, sel!(setMarkedText:selectedRange:replacementRange:), text, NSRange::new(length, 0), at);
+        }
+        original(view, cmd, text, at);
+    }
+    INSERTED.store(true, Ordering::Relaxed);
+}
+
+unsafe extern "C-unwind" fn set_marked_text(
+    view: *mut AnyObject,
+    cmd: Sel,
+    text: *mut AnyObject,
+    selected: NSRange,
+    at: NSRange,
+) {
+    INSERTED.store(false, Ordering::Relaxed);
+    // SAFETY: as above
+    unsafe {
+        let original: SetMarkedText = std::mem::transmute(*SET_MARKED_TEXT.get().expect("installed"));
+        original(view, cmd, text, selected, at);
+    }
+}
+
+unsafe extern "C-unwind" fn do_command(view: *mut AnyObject, cmd: Sel, command: Sel) {
+    COMMAND_LOST.fetch_or(INSERTED.load(Ordering::Relaxed), Ordering::Relaxed);
+    // SAFETY: as above
+    unsafe {
+        let original: DoCommand = std::mem::transmute(*DO_COMMAND.get().expect("installed"));
+        original(view, cmd, command);
+    }
+}
+
 unsafe extern "C-unwind" fn key_down(view: *mut AnyObject, cmd: Sel, event: *mut AnyObject) {
     // SAFETY: AppKit calls this with the view and its event; the original has this signature
     unsafe {
-        let original: KeyDown = std::mem::transmute(*ORIGINAL.get().expect("installed"));
+        let original: KeyDown = std::mem::transmute(*KEY_DOWN.get().expect("installed"));
         // the guide's page passes on keys it has no use for: the keyboard, and the input method, stay with it
         if !WANTED.load(Ordering::Relaxed) || focused_view() != view {
             return original(view, cmd, event);
@@ -187,9 +243,13 @@ unsafe extern "C-unwind" fn key_down(view: *mut AnyObject, cmd: Sel, event: *mut
         }
         let started = !marked && !READY.load(Ordering::Relaxed) && start_syllable(view, event);
         if !started {
+            ENDING.store(marked, Ordering::Relaxed);
+            INSERTED.store(false, Ordering::Relaxed);
+            COMMAND_LOST.store(false, Ordering::Relaxed);
             original(view, cmd, event);
-            let ended: bool = msg_send![view, hasMarkedText];
-            if marked && !ended && is_korean_enter(view, event) {
+            ENDING.store(false, Ordering::Relaxed);
+            let goes_on: bool = msg_send![view, hasMarkedText];
+            if marked && !goes_on && COMMAND_LOST.load(Ordering::Relaxed) && is_korean_enter(view, event) {
                 original(view, cmd, event);
             }
         }
@@ -199,15 +259,65 @@ unsafe extern "C-unwind" fn key_down(view: *mut AnyObject, cmd: Sel, event: *mut
     }
 }
 
-/// Wraps winit's `keyDown:` (once; the class is there from the first window on).
+/// Wraps winit's methods (once; the class is there from the first window on).
 fn install() {
-    if ORIGINAL.get().is_some() {
+    if KEY_DOWN.get().is_some() {
         return;
     }
-    let Some(method) = AnyClass::get(c"WinitView").and_then(|c| c.instance_method(sel!(keyDown:))) else { return };
-    // the original first: the replacement may run as soon as it is in place
-    let _ = ORIGINAL.set(method.implementation());
-    let hook: KeyDown = key_down;
-    // SAFETY: the replacement has the method's signature and calls the original
-    unsafe { method.set_implementation(std::mem::transmute::<KeyDown, Imp>(hook)) };
+    let Some(class) = AnyClass::get(c"WinitView") else { return };
+    let (key, insert, mark, command): (KeyDown, InsertText, SetMarkedText, DoCommand) =
+        (key_down, insert_text, set_marked_text, do_command);
+    // SAFETY: each replacement has its method's signature and calls the original
+    let wrapped = unsafe {
+        [
+            (
+                sel!(setMarkedText:selectedRange:replacementRange:),
+                &SET_MARKED_TEXT,
+                std::mem::transmute::<SetMarkedText, Imp>(mark),
+            ),
+            (sel!(insertText:replacementRange:), &INSERT_TEXT, std::mem::transmute::<InsertText, Imp>(insert)),
+            (sel!(doCommandBySelector:), &DO_COMMAND, std::mem::transmute::<DoCommand, Imp>(command)),
+            (sel!(keyDown:), &KEY_DOWN, std::mem::transmute::<KeyDown, Imp>(key)),
+        ]
+    };
+    for (name, original, replacement) in wrapped {
+        let Some(method) = class.instance_method(name) else { return };
+        // the original first: the replacement may run as soon as it is in place
+        let _ = original.set(method.implementation());
+        // SAFETY: as above
+        unsafe { method.set_implementation(replacement) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// What the window gets for 야 and then ?, in one frame: recorded with the Korean input method.
+    #[test]
+    fn a_field_takes_a_syllable_and_the_mark_that_ended_it() {
+        use eframe::egui::{self, Event, ImeEvent};
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h = Harness::builder().with_accessibility_check(false).build_ui_state(
+            |ui, text: &mut String| {
+                // the fonts are there from the next pass on
+                if ui.ctx().cumulative_pass_nr() == 0 {
+                    return crate::app::setup_fonts(ui.ctx());
+                }
+                ui.text_edit_singleline(text);
+            },
+            String::new(),
+        );
+        h.run_steps(2);
+        h.get_by_role(egui::accesskit::Role::TextInput).click();
+        h.run_steps(2);
+        let marked = |text: &str| {
+            let active_range_chars = (!text.is_empty()).then_some(1..1);
+            Event::Ime(ImeEvent::Preedit { text: text.into(), active_range_chars })
+        };
+        let inserted = |text: &str| Event::Ime(ImeEvent::Commit(text.into()));
+        h.input_mut().events.push(marked("야"));
+        h.step();
+        h.input_mut().events.extend([marked(""), inserted("야"), marked(""), marked("?"), marked(""), inserted("?")]);
+        h.run_steps(2);
+        assert_eq!(h.state(), "야?");
+    }
 }
