@@ -113,7 +113,9 @@ if [ -n "$bin" ]; then
     fi
     # The viewer is the process that uses the network, and macOS keeps the local network permission by the name it
     # is signed with. Signed without one it gets a new name with every build, and is blocked again.
-    codesign --force --sign - --identifier local.psconnector.view "$app/Contents/MacOS/psconnector-view"
+    # The entitlement lets AI Chat's guests run on the processor itself.
+    codesign --force --sign - --identifier local.psconnector.view \
+        --entitlements "$repo/scripts/psconnector.entitlements" "$app/Contents/MacOS/psconnector-view"
     codesign --force --sign - "$app"
 fi
 

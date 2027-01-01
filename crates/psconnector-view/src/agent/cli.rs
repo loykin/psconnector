@@ -2,12 +2,15 @@
 //! reaches its service and nothing else. What differs between them is a [`Program`]; [`Cli`] makes it an [`Ai`].
 pub(super) mod bridge;
 mod install;
+mod kept;
 mod login;
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use kept::Kept;
+use pocketbox::machine::Process;
 use pocketbox::{Machine, Output};
 
 use super::ai::{Access, Account, Accounts, Ai, Answer, Failure, History, Installs, Model, Opened};
@@ -52,7 +55,8 @@ pub(super) trait Program: Sync {
     /// The command that answers the question on its standard input: in `session` or a new one, with no tools
     /// but [`TOOLS`](super::tools::TOOLS), and those only `with_tools`.
     fn turn(&self, model: Option<&str>, session: Option<&str>, with_tools: bool) -> Vec<String>;
-    /// The session and the answer in what it printed.
+    /// The session and the answer in what it printed so far. None until it has said all of it: the player reads the
+    /// answer then, without waiting for the program to end.
     fn answer(&self, printed: &str) -> Option<Answer>;
     /// Why it ended with an error, from what it printed.
     fn failure(&self, printed: &str) -> Failure;
@@ -112,7 +116,8 @@ const USUAL: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 /// An AI that is a program in a guest.
 pub(super) struct Cli {
     program: &'static dyn Program,
-    one: Mutex<()>,
+    /// Held by who uses the disk, with the machine that is still on from the last answer
+    one: Mutex<Option<Kept>>,
 }
 
 impl Ai for Cli {
@@ -126,22 +131,28 @@ impl Ai for Cli {
 
     fn open(&self, game: &str) -> Result<Opened, String> {
         let nothing = || Opened { access: Access::NotInstalled, models: Vec::new(), history: History::default() };
-        let _one = self.lock();
+        let mut one = self.lock();
         let disk = self.disk();
         if !disk.try_exists().map_err(|e| format!("Cannot open the agent disk: {e}"))? {
             return Ok(nothing());
         }
-        // its service tells which models the account has
-        let vm = self.online().start().map_err(|e| not_opened(&e))?;
-        let result = (|| {
-            if !self.installed(&vm)? {
+        let look = |vm: &Machine| {
+            if !self.installed(vm)? {
                 return Ok(nothing());
             }
-            let history = history(&vm, game)?;
-            let access = self.account(&vm)?.map_or(Access::SignedOut, Access::Ready);
-            let models = if access == Access::SignedOut { Vec::new() } else { self.models(&vm) };
+            let history = history(vm, game)?;
+            let access = self.account(vm)?.map_or(Access::SignedOut, Access::Ready);
+            let models = if access == Access::SignedOut { Vec::new() } else { self.models(vm) };
             Ok(Opened { access, models, history })
-        })();
+        };
+        if let Some(kept) = one.take().and_then(Kept::again) {
+            let result = look(&kept.vm);
+            *one = Some(kept);
+            return result.map_err(|e: &str| e.to_owned());
+        }
+        // its service tells which models the account has
+        let vm = self.online().start().map_err(|e| not_opened(&e))?;
+        let result = look(&vm);
         vm.stop().map_err(|_| "Cannot close the agent disk.")?;
         result.map_err(|e: &str| e.to_owned())
     }
@@ -157,14 +168,24 @@ impl Ai for Cli {
         if !disk.is_file() {
             return Err(format!("{} is not installed.", self.name()).into());
         }
-        let _one = self.lock();
+        let mut one = self.lock();
         stop.check()?;
-        let start = self.online();
-        let start = if tools.is_some() { start.publish(bridge::PORT) } else { start };
-        let vm = start.start().map_err(|e| not_opened(&e))?;
-        let result = self.turn(&vm, question, model, tools, stop);
-        vm.stop().map_err(|_| "Pocketbox could not close cleanly.")?;
-        result
+        let vm = match one.take().and_then(Kept::again) {
+            Some(kept) => kept.vm,
+            None => self.online().publish(bridge::PORT).start().map_err(|e| not_opened(&e))?,
+        };
+        match self.turn(&vm, question, model, tools, stop) {
+            Ok((answer, program)) => {
+                *one = Some(Kept::new(vm, program));
+                drop(one);
+                kept::look_after();
+                Ok(answer)
+            }
+            Err(why) => {
+                vm.stop().map_err(|_| "Pocketbox could not close cleanly.")?;
+                Err(why)
+            }
+        }
     }
 
     fn accounts(&self) -> Option<&dyn Accounts> {
@@ -176,7 +197,7 @@ impl Ai for Cli {
     }
 
     fn is_idle(&self) -> bool {
-        !matches!(self.one.try_lock(), Err(TryLockError::WouldBlock))
+        kept::now(&self.one).is_some_and(|one| one.is_none())
     }
 }
 
@@ -202,7 +223,7 @@ impl Installs for Cli {
 
 impl Cli {
     pub(super) const fn new(program: &'static dyn Program) -> Self {
-        Self { program, one: Mutex::new(()) }
+        Self { program, one: Mutex::new(None) }
     }
 
     fn turn(
@@ -212,7 +233,7 @@ impl Cli {
         model: Option<&str>,
         tools: Option<&mut Tools>,
         stop: &Stop,
-    ) -> Result<Answer, Failure> {
+    ) -> Result<(Answer, Process), Failure> {
         stop.check()?;
         let previous = question.session.as_deref().filter(|id| valid_id(id));
         if !self.authenticated(vm)? {
@@ -220,18 +241,19 @@ impl Cli {
         }
         let args = self.program.turn(model, previous, tools.is_some());
         let prompt = question.prompt(tools.as_deref().map(Tools::about).as_deref());
-        let out = run(self.command(vm, &args), vm, prompt.into_bytes(), tools, stop);
+        let answered = |printed: &str| self.program.answer(printed).is_some();
+        let said = run(self.command(vm, &args), vm, prompt.into_bytes(), tools, stop, answered);
         stop.check()?;
-        let out = out.ok_or("Agent did not finish. Check the installation and try again.")?;
-        if out.code != 0 {
-            return Err(self.program.failure(&out.text()));
+        let said = said.ok_or("Agent did not finish. Check the installation and try again.")?;
+        if said.failed {
+            return Err(self.program.failure(&said.printed));
         }
-        let answer = self.program.answer(&out.text()).filter(|a| valid_id(&a.session) && !a.text.is_empty());
+        let answer = self.program.answer(&said.printed).filter(|a| valid_id(&a.session) && !a.text.is_empty());
         let answer = answer.ok_or("No completed answer or session ID.")?;
         if previous.is_some_and(|p| p != answer.session) {
             return Err("The agent opened a different chat.".into());
         }
-        Ok(answer)
+        Ok((answer, said.process))
     }
 
     /// Not worth an error: without a list the program answers with its own choice.
@@ -267,8 +289,17 @@ impl Cli {
     }
 
     /// One VM at a time per disk: a chat opened during another game's answer waits for it instead of failing.
-    fn lock(&self) -> MutexGuard<'_, ()> {
+    fn lock(&self) -> MutexGuard<'_, Option<Kept>> {
         self.one.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The same, with no machine on, for who starts another on the disk.
+    fn lock_free(&self) -> MutexGuard<'_, Option<Kept>> {
+        let mut one = self.lock();
+        if let Some(kept) = one.take() {
+            kept.close();
+        }
+        one
     }
 
     /// The player's disk, or the one a test names, as in `PSCONNECTOR_CODEX_DISK`. A test that names none has none:
@@ -357,40 +388,62 @@ fn not_opened(e: &pocketbox::Error) -> String {
     "Cannot start the agent disk. Try again.".into()
 }
 
-/// Runs the AI's program with its tools until it ends. None if it did not in time or was stopped; then the
-/// machine is stopped too, so that nothing goes on in it or waits for it.
+/// What a program printed until it had answered, or until it ended.
+struct Said {
+    printed: String,
+    /// It ended with an error
+    failed: bool,
+    /// It may still be putting its session away
+    process: Process,
+}
+
+/// Runs the AI's program with its tools until it has `answered` with what it printed, asked each time there is more, or
+/// ends. None if it did neither
+/// in time or was stopped; then the machine is stopped too, so that nothing goes on in it or waits for it.
 fn run(
     command: pocketbox::machine::Command<'_>,
     vm: &Machine,
     input: Vec<u8>,
     tools: Option<&mut Tools>,
     stop: &Stop,
-) -> Option<pocketbox::Output> {
+    answered: impl Fn(&str) -> bool,
+) -> Option<Said> {
+    let line = bridge::Line::default();
     std::thread::scope(|scope| {
-        let relay = tools.map(|t| scope.spawn(|| bridge::serve(t, vm)));
-        let out = command.input(input).spawn().ok().and_then(|process| {
+        let relay = tools.map(|t| scope.spawn(|| bridge::serve(t, vm, &line)));
+        let said = command.input(input).spawn().ok().and_then(|process| {
             let start = Instant::now();
+            let mut before = 0;
             while !stop.is_set() && start.elapsed() < Duration::from_secs(120) {
                 match process.wait_timeout(Duration::from_millis(100)) {
                     Ok(None) => {}
-                    ended => return ended.ok().flatten(),
+                    ended => {
+                        let out = ended.ok().flatten()?;
+                        return Some(Said { printed: out.text(), failed: out.code != 0, process });
+                    }
                 }
+                let printed = process.text();
+                if printed.len() != before && answered(&printed) {
+                    return Some(Said { printed, failed: false, process });
+                }
+                before = printed.len();
             }
             // time to put its session away
             process.stop(Duration::from_secs(1));
             let _ = process.wait_timeout(Duration::from_secs(2));
             None
         });
-        if out.is_none() {
+        if said.is_none() {
             let _ = vm.stop();
         }
+        line.end();
         if let Some(h) = relay
             && !matches!(h.join(), Ok(Ok(())))
-            && out.is_some()
+            && said.is_some()
         {
             log::warn!("The agent MCP connection ended with an error.");
         }
-        out
+        said
     })
 }
 
@@ -442,6 +495,18 @@ pub(super) mod tests {
         providers::PROGRAMS.into_iter().find(|c| c.id() == crate::agent::tests::id()).unwrap()
     }
 
+    /// The disk has all of the last answer: a test may end right after it.
+    pub(in crate::agent) fn settle() {
+        if let Some(kept) = cli().lock().as_mut() {
+            assert!(kept.settle());
+        }
+    }
+
+    /// Turns the machine off.
+    pub(in crate::agent) fn shut() {
+        drop(cli().lock_free());
+    }
+
     #[test]
     fn a_program_gets_and_reaches_no_more_than_it_needs() {
         for c in providers::PROGRAMS {
@@ -480,14 +545,16 @@ pub(super) mod tests {
             });
             // never listens for its tools, and does not want to end
             let stubborn = ["sh", "-c", "trap '' TERM; while :; do sleep 1; done"];
-            assert!(run(vm.command(stubborn), &vm, Vec::new(), Some(&mut tools), &stop).is_none());
+            assert!(run(vm.command(stubborn), &vm, Vec::new(), Some(&mut tools), &stop, |_| false).is_none());
             at.join().unwrap().elapsed()
         });
         let _ = vm.stop();
         assert!(took < Duration::from_secs(8), "{took:?}");
         let vm = open().start().unwrap();
-        let out = run(vm.command(["echo", "hello"]), &vm, Vec::new(), None, &Stop::default()).unwrap();
-        assert_eq!(out.text().trim(), "hello");
+        let echo = vm.command(["sh", "-c", "echo hello; sleep 30"]);
+        let said = run(echo, &vm, Vec::new(), None, &Stop::default(), |p| p.ends_with('\n')).unwrap();
+        assert_eq!(said.printed.trim(), "hello");
+        assert!(said.process.wait_timeout(Duration::ZERO).unwrap().is_none(), "its answer did not wait for its end");
         vm.stop().unwrap();
         std::fs::remove_file(path).unwrap();
         eprintln!("stopped in {took:?}");

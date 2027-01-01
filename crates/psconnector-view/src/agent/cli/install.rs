@@ -22,7 +22,7 @@ fn machine(cli: &Cli, disk: &Path) -> pocketbox::machine::Start {
 }
 
 pub(super) fn install(cli: &Cli, doing: Doing<'_>, stop: &Stop) -> Result<(String, bool), String> {
-    let _one = cli.lock();
+    let _one = cli.lock_free();
     stop.check()?;
     let disk = cli.disk();
     if disk.try_exists().map_err(|e| e.to_string())? {

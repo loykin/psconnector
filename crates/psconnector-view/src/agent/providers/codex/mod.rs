@@ -113,6 +113,9 @@ impl Program for Codex {
             "disabled",
             "--disable",
             "shell_tool",
+            // it would fetch the account's plugins, from a host the guest does not reach, and wait for that at its end
+            "-c",
+            "features.plugins=false",
         ]
         .map(Into::into)
         .into();
@@ -131,6 +134,7 @@ impl Program for Codex {
 
     fn answer(&self, printed: &str) -> Option<Answer> {
         let events = || printed.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        events().find(|v| v["type"] == "turn.completed")?;
         let id = events().find(|v| v["type"] == "thread.started")?["thread_id"].as_str()?.to_owned();
         let said = |v: Value| {
             let message = v["type"] == "item.completed" && v["item"]["type"] == "agent_message";
@@ -174,6 +178,8 @@ mod tests {
             |text: &str| format!(r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"{text}"}}}}"#);
         let printed =
             format!("noise\n{{\"type\":\"thread.started\",\"thread_id\":\"t1\"}}\n{}\n{}\n", line("one"), line("two"));
+        assert_eq!(Codex.answer(&printed), None, "it may go on");
+        let printed = printed + "{\"type\":\"turn.completed\"}\n";
         assert_eq!(Codex.answer(&printed), Some(Answer { session: "t1".into(), text: "two".into() }));
         assert_eq!(Codex.answer(&line("one")), None);
     }

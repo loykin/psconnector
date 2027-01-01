@@ -107,7 +107,9 @@ pub(crate) mod tests {
         let ai = Provider::all().into_iter().find(|p| p.id() == id()).unwrap();
         let models = ai.open("Test").unwrap().models;
         let model = ai.chosen(&models).map(|at| models[at].id.as_str());
-        ai.ask(question, model, tools, &Stop::default())
+        let answer = ai.ask(question, model, tools, &Stop::default());
+        cli::tests::settle();
+        answer
     }
 
     /// One question in a new chat, with no game of the player's.
@@ -126,13 +128,16 @@ pub(crate) mod tests {
             text: text.into(),
             ..Default::default()
         };
-        let one = ask(&question(None, "Remember the codeword CopperLake92. Reply OK."), None).unwrap().session;
+        let one =
+            ask(&question(None, "My favourite fruit in this game is the blue melon. Reply OK."), None).unwrap().session;
+        cli::tests::shut();
         let two = ask(&question(None, "Reply only with the selected game name."), None).unwrap();
         assert!(two.text.contains("Copper Garden"));
         assert_ne!(one, two.session);
-        let ask_word = question(Some(&one), "What was my codeword? Reply with only the codeword.");
-        let same = ask(&ask_word, None).unwrap();
-        assert!(same.text.contains("CopperLake92"));
+        // a word that sounds like a password makes some models hold back
+        let fruit = question(Some(&one), "Which fruit did I say is my favourite? Reply with it only.");
+        let same = ask(&fruit, None).unwrap();
+        assert!(same.text.to_lowercase().contains("blue melon"), "{}", same.text);
         assert_eq!(same.session, one);
     }
 

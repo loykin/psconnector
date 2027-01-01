@@ -11,6 +11,5 @@ static CODEX: Cli = Cli::new(&codex::Codex);
 static CLAUDE: Cli = Cli::new(&claude::Claude);
 
 pub(super) static ALL: [Provider; 2] = [Provider::new(&CODEX), Provider::new(&CLAUDE)];
-/// Those that are programs, for what is tested of each
-#[cfg(test)]
+/// Those that are programs in a guest
 pub(super) static PROGRAMS: [&Cli; 2] = [&CODEX, &CLAUDE];

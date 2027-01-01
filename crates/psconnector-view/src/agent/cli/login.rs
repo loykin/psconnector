@@ -13,7 +13,7 @@ use crate::agent::login::State;
 
 /// Signs in with what a sign-in needs, or out without it.
 pub(super) fn change(cli: &Cli, sign_in: Option<(&Sender<State>, &Receiver<String>)>) -> (Result<(), String>, Account) {
-    let _one = cli.lock();
+    let _one = cli.lock_free();
     let vm = match cli.online().start() {
         Ok(vm) => vm,
         Err(e) => return (Err(not_opened(&e)), Err(not_opened(&e))),
@@ -163,7 +163,7 @@ mod tests {
     fn signing_out_leaves_no_account() {
         let provider = cli();
         {
-            let _one = provider.lock();
+            let _one = provider.lock_free();
             let vm = provider.online().start().unwrap();
             let now = provider.account(&vm).unwrap();
             vm.stop().unwrap();

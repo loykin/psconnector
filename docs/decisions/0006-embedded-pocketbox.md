@@ -54,6 +54,18 @@ before stays until it worked, also when it is cancelled. Each sign-in leaves a m
 session and is told the latest of the game's chat, as an AI that others answered before. Signing out keeps the chat and notes.
 The viewer opens each agent disk once at a time, so a chat opened during another
 game's answer waits for it.
+
+An answer is shown as soon as the CLI has said all of it; the CLI ends by itself meanwhile, and the disk is synced once
+it has. The guest stays on for the next question (`agent/cli/kept.rs`). It is closed after 5 minutes without one, once
+the other AI has answered, before an installation or an account change, and with PsConnector. It is also started anew when
+it does not answer, when its clock differs by a minute from the computer's, as after a sleep, and after a question that
+failed or was stopped. A guest that is on takes 0.5 to 1.1 GB and under 1 % of a core (measured). Codex runs without
+its plugins: it looked for them on a host the guest does not reach, and its end waited up to 5 s for that.
+
+On a Mac the guests run on the processor itself if the program is signed with the entitlement in
+`scripts/psconnector.entitlements`, as `scripts/macos-app.sh` does. Otherwise Pocketbox translates their code: a
+question about the screen took 13 to 16 s then, and 9 to 12 s with it (measured).
+
 Choose the AI and its model below the input, each in its own menu. The model menu has every model the AI offers, by its
 own name: Codex lists those of the account each time its disk is opened, Claude Code has no list and takes the names
 of the newest of each kind. The choice is kept in the settings for each AI. A player who never chose starts with a light one, as
@@ -83,7 +95,7 @@ their questions and answers with the next question, at most the last 10 and 12,0
 A question that failed stays in the chat, also after a restart, and can be asked again or of the other AI.
 Stop ends an answer: the chat shows it as stopped at once, a late reply is dropped and the AI's tools refuse. The CLI
 gets a second to end, then its guest is closed. Notes it wrote before that stay. Closing PsConnector stops answers,
-sign-ins and installations the same way and waits up to 10 s for their disks.
+sign-ins and installations the same way, closes a guest that is still on, and waits up to 10 s for their disks.
 An AI's change to a note the player had can be undone below the answer, for the last 10 questions and as long as
 the note is still as the AI left it.
 A chat this version cannot read is kept beside the new one as `chat-unread.json`.
