@@ -15,6 +15,8 @@
 //!   ignores inserted text while it has no marked text.
 //! - winit forgets a syllable in progress when a field loses the keyboard, but the input method does not, and
 //!   put it into the next field. It is told to drop it.
+//! - Enter on a syllable in progress ends it, and winit keeps the key to itself: right for Japanese and Chinese,
+//!   where it picks a candidate, but in Korean the same key also is the Enter. The view gets it again.
 //!
 //! With no field focused the context is off, as in Chromium: macOS has no place in the window for the input
 //! source's label.
@@ -147,6 +149,26 @@ unsafe fn start_syllable(view: *mut AnyObject, event: *mut AnyObject) -> bool {
     }
 }
 
+/// Return or the keypad's Enter, typed with a Korean input method.
+unsafe fn is_korean_enter(view: *mut AnyObject, event: *mut AnyObject) -> bool {
+    if event.is_null() {
+        return false;
+    }
+    unsafe {
+        let key: u16 = msg_send![event, keyCode];
+        let context: *mut AnyObject = msg_send![view, inputContext];
+        if !matches!(key, 36 | 76) || context.is_null() {
+            return false;
+        }
+        let source: *mut AnyObject = msg_send![context, selectedKeyboardInputSource];
+        if source.is_null() {
+            return false;
+        }
+        let name: *const std::ffi::c_char = msg_send![source, UTF8String];
+        !name.is_null() && std::ffi::CStr::from_ptr(name).to_string_lossy().contains("Korean")
+    }
+}
+
 unsafe extern "C-unwind" fn key_down(view: *mut AnyObject, cmd: Sel, event: *mut AnyObject) {
     // SAFETY: AppKit calls this with the view and its event; the original has this signature
     unsafe {
@@ -166,6 +188,10 @@ unsafe extern "C-unwind" fn key_down(view: *mut AnyObject, cmd: Sel, event: *mut
         let started = !marked && !READY.load(Ordering::Relaxed) && start_syllable(view, event);
         if !started {
             original(view, cmd, event);
+            let ended: bool = msg_send![view, hasMarkedText];
+            if marked && !ended && is_korean_enter(view, event) {
+                original(view, cmd, event);
+            }
         }
         let marked: bool = msg_send![view, hasMarkedText];
         COMPOSING.store(marked, Ordering::Relaxed);
