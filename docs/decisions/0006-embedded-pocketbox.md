@@ -177,6 +177,12 @@ with empty caches and networking disabled. Pin the guest artifacts and checksums
 including the Rust library revision and the compatible Wasmtime build. Include the matching notices
 and source artifacts following Pocketbox's release instructions. Keep binary images out of Git.
 
+The precompiled kernel opens only with the very Wasmtime release that wrote it. With another one, also a later patch of
+the same version, the viewer starts all the same but compiles the kernel first, without a word and for up to a minute
+(seen from 48.0.10 to 48.0.12). So whenever `wasmtime` changes in `Cargo.lock`, write the files anew with a
+`pocketbox` built with that release. Fixes to the compiler reach the kernel only that way too. To check it, start a guest
+with `POCKETBOX_CACHE_DIR` naming an empty folder: nothing may be written there.
+
 ### Contract with Pocketbox
 
 | Capability | Current Rust interface | Responsibility |
