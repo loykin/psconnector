@@ -23,6 +23,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -192,9 +193,24 @@ impl Take {
 #[derive(Default)]
 pub(crate) struct Recorder {
     take: Mutex<Option<Take>>,
+    moves: AtomicU64,
 }
 
+/// A stick let go may rest a little off its center; this far it was moved
+const MOVED: f32 = 0.35;
+
 impl Recorder {
+    /// Counts the player's presses, touches and stick moves on their own pad, also while nothing is recorded.
+    /// What an AI or a macro sends does not come here.
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn moves(&self) -> u64 {
+        self.moves.load(Ordering::Relaxed)
+    }
+
+    fn moved(&self, by_hand: bool) {
+        self.moves.fetch_add(u64::from(by_hand), Ordering::Relaxed);
+    }
+
     /// Starts recording. Checkpoints are only those marked with [`Recorder::checkpoint`].
     pub(crate) fn start(&self) {
         let take = Take {
@@ -224,6 +240,7 @@ impl Recorder {
     }
 
     pub(crate) fn button(&self, b: Button, down: bool) {
+        self.moved(down);
         if let Some(t) = self.take.lock().unwrap().as_mut() {
             let at = t.now();
             t.events.push(json!({"t": at, "b": b.name(), "a": if down { "press" } else { "release" }}));
@@ -235,6 +252,7 @@ impl Recorder {
     }
 
     pub(crate) fn stick(&self, right: bool, x: f32, y: f32) {
+        self.moved(x.hypot(y) > MOVED);
         if let Some(t) = self.take.lock().unwrap().as_mut() {
             let at = t.now();
             let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;

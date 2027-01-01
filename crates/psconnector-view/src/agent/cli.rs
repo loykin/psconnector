@@ -421,12 +421,13 @@ fn run(
     mut answered: impl FnMut(&str) -> bool,
 ) -> Option<Said> {
     let line = bridge::Line::default();
+    let patience = tools.as_ref().map_or(Duration::from_secs(120), |t| t.patience());
     std::thread::scope(|scope| {
         let relay = tools.map(|t| scope.spawn(|| bridge::serve(t, vm, &line)));
         let said = command.input(input).spawn().ok().and_then(|process| {
             let start = Instant::now();
             let mut before = 0;
-            while !stop.is_set() && start.elapsed() < Duration::from_secs(120) {
+            while !stop.is_set() && start.elapsed() < patience {
                 match process.wait_timeout(Duration::from_millis(100)) {
                     Ok(None) => {}
                     ended => {

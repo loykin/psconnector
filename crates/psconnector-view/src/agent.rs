@@ -3,6 +3,7 @@
 //! left here is the same for all of them.
 mod ai;
 mod cli;
+mod controller;
 pub(crate) mod install;
 pub(crate) mod login;
 pub(crate) mod notes;

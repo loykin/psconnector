@@ -61,7 +61,7 @@ pub(super) fn serve(tools: &mut Tools, vm: &Machine, line: &Line) -> Result<()> 
         }
         state.socket = Some(socket.try_clone()?);
     }
-    socket.set_read_timeout(Some(Duration::from_secs(125)))?;
+    socket.set_read_timeout(Some(tools.patience() + Duration::from_secs(5)))?;
     socket.set_write_timeout(Some(Duration::from_secs(15)))?;
     let mut reader = BufReader::new(socket);
     loop {

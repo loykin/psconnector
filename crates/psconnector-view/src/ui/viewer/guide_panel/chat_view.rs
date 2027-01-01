@@ -11,6 +11,8 @@ use crate::ui::theme::{self, icon};
 pub(crate) enum Step {
     /// Looked at the PS5 screen
     Screen,
+    /// Used the controller
+    Played,
     /// Read a note of the game
     Read(String),
     /// Wrote a note: its name, and its Markdown as it is now
@@ -72,6 +74,7 @@ pub(crate) enum Action {
     /// Asks first; None is the chat now
     DeleteChat(Option<u64>, String),
     ToggleScreen,
+    ToggleController,
     Choose(&'static str),
     /// The model of this AI, by its place in the list
     Model(usize),
@@ -127,6 +130,8 @@ pub(crate) struct Composer<'a> {
     pub(crate) accounts: bool,
     pub(crate) installs: bool,
     pub(crate) screen: bool,
+    /// The AI may press buttons in the game
+    pub(crate) controller: bool,
     pub(crate) busy: bool,
     /// Nothing but the answer under way or an empty input keeps a question from being sent
     pub(crate) ready: bool,
@@ -168,6 +173,7 @@ pub(crate) fn conversation<'a>(
         for step in &turn.steps {
             match step {
                 Step::Screen => theme::chat_step(ui, icon::EYE, "Looked at the PS5 screen"),
+                Step::Played => theme::chat_step(ui, icon::GAME_CONTROLLER, "Used the controller"),
                 Step::Read(name) => theme::chat_step(ui, icon::NOTE, &format!("Read {name}")),
                 Step::Wrote(name, _) if matches!(turn.state, Answer::Failed(_) | Answer::Stopped) => {
                     theme::chat_step(ui, icon::NOTE, &format!("Saved {name}"))
@@ -387,6 +393,15 @@ pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Ac
             let r = theme::icon_toggle(ui, icon::EYE, tip, c.screen);
             if theme::named(r, "PS5 screen access").clicked() {
                 action = Some(Action::ToggleScreen);
+            }
+            let tip = if c.controller {
+                "The AI may press buttons in the game. Use your own controller to take over"
+            } else {
+                "The AI cannot press buttons in the game"
+            };
+            let r = theme::icon_toggle_strong(ui, icon::GAME_CONTROLLER, tip, c.controller);
+            if theme::named(r, "Controller access").clicked() {
+                action = Some(Action::ToggleController);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::icon_primary(ui, ready, icon::ARROW_UP, "Send").clicked() {

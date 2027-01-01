@@ -1,10 +1,11 @@
 //! AI Chat of the current game. The conversation is the game's and lives on its [`Shelf`]; this draws it and
 //! asks. Page text stays in this panel until Send.
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::chat_view::{self, Action, Answer, Can, ChatRow, Composer, Install, SignIn, Step, Turn};
 use super::{Duration, Instant, Receiver, channel, egui, site, theme};
-use crate::agent::tools::Tools;
+use crate::agent::tools::{May, Tools};
 use crate::agent::{
     Access, Failure, Model, Opened, Provider, Question, Stop,
     install::{Event, Job},
@@ -32,6 +33,9 @@ pub(super) struct Chat {
     pub session: std::sync::Weak<crate::session::Shared>,
     /// The AI decides when to look at the PS5 screen, unless the player turned that off
     screen_off: bool,
+    /// It may use the controller once the player lets it, in this game and until PsConnector closes. An answer under
+    /// way looks at this too
+    controller: Arc<AtomicBool>,
     /// The AIs to choose from, and the one that answers
     ais: Vec<Provider>,
     provider: Provider,
@@ -93,6 +97,7 @@ impl Chat {
             excerpt: None,
             session: Default::default(),
             screen_off: false,
+            controller: Default::default(),
             accounts: ais.iter().map(|_| Account::default()).collect(),
             provider: ais[0],
             ais,
@@ -117,6 +122,7 @@ impl Chat {
             _ => false,
         };
         if !same {
+            self.controller.store(false, Ordering::Release);
             // a download goes on whatever game is looked at
             let mut new = Self::with(std::mem::take(&mut self.ais));
             for (new, old) in new.accounts.iter_mut().zip(&mut self.accounts) {
@@ -209,6 +215,7 @@ impl Chat {
             let drawn = old.iter().position(|(n, _)| *n == said.n).map(|i| old.swap_remove(i).1.view);
             let steps = said.did.into_iter().filter_map(|did| match did {
                 Did::Screen => Some(Step::Screen),
+                Did::Played => Some(Step::Played),
                 Did::Read(name) => Some(Step::Read(name)),
                 // a note deleted since has nothing to open
                 Did::Wrote(name) => docs.read(&name).ok().map(|body| Step::Wrote(name, body)),
@@ -294,7 +301,8 @@ impl Chat {
             text,
             excerpt: self.excerpt.as_ref().map(|(_, s)| s.clone()),
         };
-        let mut tools = Tools::new(self.session.clone(), shelf.clone(), n, stop.clone(), !self.screen_off);
+        let may = May { screen: !self.screen_off, controller: self.controller.clone() };
+        let mut tools = Tools::new(self.session.clone(), shelf.clone(), n, stop.clone(), may);
         let provider = self.provider;
         let a = self.its();
         let account = a.id.clone();
@@ -611,6 +619,7 @@ impl Chat {
             accounts: self.provider.accounts().is_some(),
             installs: self.provider.installs().is_some(),
             screen: !self.screen_off,
+            controller: self.controller.load(Ordering::Acquire),
             busy,
             ready,
         };
@@ -674,7 +683,15 @@ impl Chat {
                     a.model = Some(at);
                 }
             }
-            Action::ToggleScreen => self.screen_off = !self.screen_off,
+            Action::ToggleScreen => {
+                self.screen_off = !self.screen_off;
+                // nothing is pressed without seeing what it does
+                self.controller.fetch_and(!self.screen_off, Ordering::AcqRel);
+            }
+            Action::ToggleController => {
+                let on = !self.controller.fetch_xor(true, Ordering::AcqRel);
+                self.screen_off &= !on;
+            }
             Action::RemovePage => {
                 self.excerpt = None;
                 self.reading = None;
@@ -855,6 +872,29 @@ mod tests {
         h.state_mut().switch(claude());
         h.state_mut().bind(Some(Shelf::in_memory("Other")));
         assert!(h.state().screen_off);
+    }
+
+    #[test]
+    fn the_ai_may_use_the_controller_only_when_let_in_this_game_and_seeing_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = panel(chat());
+        h.run_steps(3);
+        let on = |c: &Chat| (c.controller.load(Ordering::Acquire), !c.screen_off);
+        let mut click = |name: &str| {
+            h.get_by_label(name).click();
+            h.run_steps(3);
+            on(h.state())
+        };
+        assert_eq!(click("PS5 screen access"), (false, false));
+        assert_eq!(click("Controller access"), (true, true));
+        assert_eq!(click("PS5 screen access"), (false, false));
+        assert_eq!(click("Controller access"), (true, true));
+        h.state_mut().switch(claude());
+        assert!(on(h.state()).0);
+        // an answer under way for the game before loses it as well
+        let before = h.state().controller.clone();
+        h.state_mut().bind(Some(Shelf::in_memory("Other")));
+        assert!(!on(h.state()).0 && !before.load(Ordering::Acquire));
     }
 
     #[test]

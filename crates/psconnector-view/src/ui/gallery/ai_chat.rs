@@ -88,15 +88,15 @@ impl Screens {
                 turns: vec![
                     checklist(),
                     turn(
-                        "What is this boss weak to?",
+                        "Which of my items can I sell?",
                         "Claude",
-                        vec![Step::Screen],
-                        Answer::Working("I see the boss. Let me check your notes for its name.".into()),
+                        vec![Step::Screen, Step::Played],
+                        Answer::Working("I see the first page. Let me scroll down for the rest of the list.".into()),
                     ),
                 ],
                 ai: "Claude",
                 text: "And which gear?".into(),
-                ..screen("4. Another AI goes on with the same chat")
+                ..screen("4. Another AI goes on with the same chat, using the controller")
             },
             Screen {
                 turns: vec![
@@ -241,6 +241,7 @@ fn panel(ui: &mut Ui, s: &mut Screen) {
                         accounts: true,
                         installs: true,
                         screen: true,
+                        controller: s.turns.iter().any(|t| t.steps.iter().any(|step| matches!(step, Step::Played))),
                         busy,
                         ready,
                     };

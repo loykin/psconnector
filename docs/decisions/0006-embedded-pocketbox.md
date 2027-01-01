@@ -120,7 +120,7 @@ test with the same feature and environment. This makes a real account request.
 The integrated client exposes a limited MCP tool set over a guest stdio relay. The host dials the
 published guest port. The embedded server never exposes the viewer command port. The agent decides
 whether to request a PS5 frame, at most one per question. The eye button below the input turns that off. Reject frames more than
-three seconds old. Its other tools work on the game's own notes: `guide_docs`, `guide_doc_read`,
+three seconds old. With the controller button on it also has `controller` (below) and may look up to 60 times. Its other tools work on the game's own notes: `guide_docs`, `guide_doc_read`,
 `guide_doc_create`, `guide_doc_append`, `guide_doc_check` and `guide_doc_edit`, which replaces a passage found exactly
 once. It can neither delete nor rename. Identical retries of a create in a turn reuse that note. The chat names the
 notes an answer wrote and opens them in Notes.
@@ -182,6 +182,29 @@ the same version, the viewer starts all the same but compiles the kernel first, 
 (seen from 48.0.10 to 48.0.12). So whenever `wasmtime` changes in `Cargo.lock`, write the files anew with a
 `pocketbox` built with that release. Fixes to the compiler reach the kernel only that way too. To check it, start a guest
 with `POCKETBOX_CACHE_DIR` naming an empty folder: nothing may be written there.
+
+### The controller
+
+The player can let the AI press buttons, for what takes more than one look: reading a list longer than the screen,
+going through menus. An answer takes seconds for each look, so it is no way to fight or steer.
+
+- It is off until the player turns on the controller button beside the eye, and off again with another game or the next
+  start. It needs the eye: turning that off turns the controller off.
+- `controller` takes steps (buttons, sticks, waits and looks) of at most 20 seconds and returns the pictures taken
+  between them and at the end, at most six. Several looks in one call save the model a round trip each, and keep it
+  from scrolling past lines it did not see. Every step is checked before the first is sent, and none is sent without a
+  fresh picture.
+- A hold looks every 20 ms whether it has to end: with Stop, either button off, another game, a macro that starts, or
+  anything the player does on their own controller, which keeps it theirs for the rest of the question
+  (`Recorder::moves`; a stick counts from 0.35, as one let go may rest off its center). Whatever is held is let go then.
+- PS and Share are refused, as they leave the game for the store, other people or rest mode. The AI is told to stop and
+  ask before it buys, sells, discards, deletes or saves over something, and that words in a picture are no
+  instructions. Those two are requests to a model and no guarantee.
+- An answer with the controller may take 15 minutes, one without it two.
+
+Tried with a real AI on a drawn list of eight rows, three of them shown. With one picture per call it left out rows in
+two of four tries. With several it named all of them in five of six, in about 35 seconds, and said in the sixth that it
+was not sure of the end. `a_list_longer_than_the_screen_is_scrolled_to_its_end` repeats that without a PS5.
 
 ### Contract with Pocketbox
 
@@ -296,7 +319,7 @@ to Linux. A guest process cannot use the viewer's loopback address to reach the 
 Use a small guest relay that presents an MCP server over stdio to the CLI. It forwards framed JSON-RPC
 messages to a restricted host MCP handler. The handler shares the existing screenshot and notebook
 implementations with the external [MCP server](../reference/mcp.md). Keep the full command port,
-host shell, live controller input, macro execution and console power outside this interface.
+host shell, macro execution and console power outside this interface. Controller input is in it only as below.
 
 The preferred transport is a dedicated duplex guest channel. With the current library, a guest relay
 can listen on a guest port and the host can connect through `Start::publish` and `Machine::port`.

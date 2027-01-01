@@ -82,7 +82,7 @@ Every colour has a role; pick by role, never by hex.
 | `success` | status dot: on, running | `#3DD68C` | `#1F9D63` |
 | `success_soft` | success background (badge) | `#133B29` | `#E3F6EC` |
 | `success_text` | success text | `#7EE2B1` | `#167A4C` |
-| `warning` | warnings | `#E2A93B` | `#B7791F` |
+| `warning` | warnings, a switch not to forget is on | `#E2A93B` | `#B7791F` |
 
 Each state colour comes as a trio: the solid colour (`danger`) for fills and dots, `*_soft` for the background of a strip or badge, `*_text` for text on that background.
 
@@ -118,6 +118,7 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `destructive` | actions that delete or end something (danger fill) |
 | `icon_button` | square (`control` × `control`) icon-only button; the tooltip names it |
 | `icon_toggle` | the same, on `accent_soft` while what it stands for is on (star, pin, Settings) |
+| `icon_toggle_strong` | the same, filled with `warning` while on, for what the player should not forget is on (the AI may use the controller) |
 | `icon_menu` | the same, opening a menu (⋯, macro options) |
 | `steady_label` | text with numbers that change while it shows (frame rate, clocks): a font whose digits all have the same width (Ubuntu, which comes with egui), and the label keeps the width of its longest text |
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |

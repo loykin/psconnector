@@ -386,6 +386,20 @@ pub fn icon_toggle(ui: &mut Ui, glyph: &str, tooltip: &str, on: bool) -> Respons
     unpadded(ui, |ui| ui.add(b)).on_hover_text(tooltip)
 }
 
+/// Like [`icon_toggle`], for what the player should not forget is on: filled with the warning colour.
+pub fn icon_toggle_strong(ui: &mut Ui, glyph: &str, tooltip: &str, on: bool) -> Response {
+    let t = tokens(ui);
+    if !on {
+        return icon_toggle(ui, glyph, tooltip, false);
+    }
+    let b = egui::Button::new(RichText::new(glyph).size(size::ICON).color(t.surface))
+        .fill(t.warning)
+        .stroke(Stroke::NONE)
+        .min_size(egui::vec2(size::CONTROL, size::CONTROL))
+        .corner_radius(CornerRadius::same(size::RADIUS));
+    unpadded(ui, |ui| ui.add(b)).on_hover_text(tooltip)
+}
+
 /// An icon-only button that opens a menu. `close` says which clicks close it.
 pub fn icon_menu(
     ui: &mut Ui,

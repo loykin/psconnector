@@ -109,7 +109,11 @@ Every control has one home, chosen by **how often it is used and whether its eff
   installed offers Install in place of the input, with what it does shown until it is done and Cancel beside it.
 - **Do** offer Undo below an answer that changed a note of the player's.
 - **Do** let the AI decide when to look at the PS5 screen, and say in the chat when it took a frame. The eye button
-  turns that off, and it stays off when the game or the AI changes.
+  turns that off, and it stays off when the game or the AI changes. Asked for what a button that is off would allow,
+  the AI names that button.
+- **Do** keep the AI off the controller until the player turns on the controller button beside the eye, and let go at
+  once when they touch their own controller, press Stop or turn it off. Say in the chat when it was used.
+  The button is filled with the warning colour while on (`icon_toggle_strong`), unlike the eye.
 - **Do** keep a fact's source for the place: the player's wins over an AI's, and a place an AI reports
   replaces the player's only after five minutes (`guide::context::PLACE_HOLD`).
 

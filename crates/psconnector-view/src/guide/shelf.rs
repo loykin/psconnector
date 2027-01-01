@@ -109,6 +109,8 @@ pub(crate) struct Answered {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Did {
     Screen,
+    /// Used the controller
+    Played,
     Read(String),
     Wrote(String),
 }
@@ -138,7 +140,7 @@ impl Talk {
         for t in &mut self.turns {
             let did = t.did.iter_mut().filter_map(|d| match d {
                 Did::Read(name) | Did::Wrote(name) => Some(name),
-                Did::Screen => None,
+                Did::Screen | Did::Played => None,
             });
             for name in did.chain(t.changed.iter_mut().map(|c| &mut c.name)).filter(|n| *n == from) {
                 to.clone_into(name);
