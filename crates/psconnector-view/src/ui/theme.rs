@@ -130,21 +130,36 @@ pub fn menu_choice(ui: &mut Ui, selected: bool, text: &str) -> Response {
     .inner
 }
 
-/// A label whose numbers change while it shows: it keeps the width of `longest` with the widest digits, so
-/// what follows on the row does not move.
+/// The family for text whose numbers change while it shows. Its digits all have the same width; those of the system's
+/// font do not (macOS: a 1 takes little more than half of a 0).
+const NUMBERS: &str = "numbers";
+
+/// Ubuntu comes with egui, so the digits look the same on every system; what it lacks comes from the other fonts.
+pub fn add_number_font(fonts: &mut egui::FontDefinitions) {
+    let mut family = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    if let Some(ubuntu) = fonts.font_data.get("Ubuntu-Light") {
+        // it sits a little lower than the system's font beside it
+        let tweak = egui::FontTweak { y_offset_factor: -0.06, ..Default::default() };
+        let digits = egui::FontData::clone(ubuntu).tweak(tweak);
+        fonts.font_data.insert(NUMBERS.into(), std::sync::Arc::new(digits));
+        family.insert(0, NUMBERS.into());
+    }
+    fonts.families.insert(egui::FontFamily::Name(NUMBERS.into()), family);
+}
+
+/// A label for text with numbers that change. Digits of one width keep its words in place, and it keeps the width of
+/// `longest`, so what is beside it on the row does not move either.
 pub fn steady_label(ui: &mut Ui, text: &str, longest: &str, size: f32) -> Response {
     let color = tokens(ui).muted;
-    let font = egui::FontId::proportional(size);
-    let width = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color).size().x;
-    let digit = ('0'..='9').max_by(|a, b| width(a.to_string()).total_cmp(&width(b.to_string()))).unwrap_or('0');
-    let widest = |s: &str| width(s.chars().map(|c| if c.is_ascii_digit() { digit } else { c }).collect());
-    let room = widest(longest).max(widest(text)).ceil().min(ui.available_width());
+    let font = egui::FontId::new(size, egui::FontFamily::Name(NUMBERS.into()));
+    let width = |s: &str| ui.painter().layout_no_wrap(s.into(), font.clone(), color).size().x;
+    let room = width(longest).max(width(text)).ceil().min(ui.available_width());
     ui.allocate_ui_with_layout(
         egui::vec2(room, ui.available_height().min(size::CONTROL)),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_width(room);
-            ui.add(egui::Label::new(RichText::new(text).size(size).color(color)).truncate())
+            ui.add(egui::Label::new(RichText::new(text).font(font.clone()).color(color)).truncate())
         },
     )
     .inner
@@ -647,6 +662,22 @@ pub fn step(ui: &mut Ui, number: usize, title: &str, state: Step, body: impl FnO
 
 #[cfg(test)]
 mod tests {
+    /// A clock beside counts, with the system's font loaded as in the app.
+    #[test]
+    fn numbers_that_change_keep_their_width() {
+        use super::egui;
+        let ctx = egui::Context::default();
+        crate::app::setup_fonts(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::new(super::size::BODY, egui::FontFamily::Name(super::NUMBERS.into()));
+            let width = |s: &str| ui.painter().layout_no_wrap(s.into(), font.clone(), egui::Color32::WHITE).size().x;
+            for (a, b) in [("1080p60", "1080p61"), ("00:00:00", "11:11:11"), ("23 · 45 · 67", "11 · 88 · 90")] {
+                assert!((width(a) - width(b)).abs() < 0.1, "{a} {} {b} {}", width(a), width(b));
+            }
+        });
+        out.textures_delta.clear();
+    }
+
     /// Web pages use design/tokens.css; it must be the CSS generated from design/tokens.json.
     /// `UPDATE_DESIGN_TOKENS=1 cargo test -p psconnector-view tokens` rewrites it.
     #[test]

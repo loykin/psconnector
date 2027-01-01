@@ -112,10 +112,10 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `icon_button` | square (`control` × `control`) icon-only button; the tooltip names it |
 | `icon_toggle` | the same, on `accent_soft` while what it stands for is on (star, pin, Settings) |
 | `icon_menu` | the same, opening a menu (⋯, macro options) |
+| `steady_label` | text with numbers that change while it shows (frame rate, clocks): a font whose digits all have the same width (Ubuntu, which comes with egui), and the label keeps the width of its longest text |
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
 | `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
-| `steady_label` | text with changing numbers; keeps its width |
 | `level_title` | where the user is, with ← to the level above (the game, a note) |
 | `list_card` | the rows of a list on one card, a `row_line` between them (the guide's games) |
 | `list_row` | a `choice_row` with one icon button at its end: its only action, or ⋯ when there are more |

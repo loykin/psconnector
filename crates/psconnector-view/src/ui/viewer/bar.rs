@@ -84,8 +84,10 @@ impl Viewer {
         if let Some(b) = battery {
             info += &format!("  {} {}", battery_icon(b), battery_level(b));
         }
+        let mut longest = info.clone();
         if let Some(f) = &self.shown {
             info += &format!(" · {}p{}", f.height, self.fps.fps);
+            longest += &format!(" · {}p60", f.height);
         }
         let mut tip = match &self.shown {
             Some(f) => format!("{}×{} at {} frames per second", f.width, f.height, self.fps.fps),
@@ -97,7 +99,7 @@ impl Viewer {
         }
         ui.scope(|ui| {
             ui.set_max_width(room);
-            ui.add(egui::Label::new(theme::caption(ui, info)).truncate()).on_hover_text(tip);
+            theme::steady_label(ui, &info, &longest, theme::size::CAPTION).on_hover_text(tip);
         });
         theme::vsep(ui);
     }
@@ -605,6 +607,10 @@ mod tests {
         let mut h =
             Harness::builder().with_size(egui::vec2(700.0, 60.0)).with_accessibility_check(false).build_ui_state(
                 |ui, info: &mut String| {
+                    // the fonts are there from the next pass on
+                    if ui.ctx().cumulative_pass_nr() == 0 {
+                        return crate::app::setup_fonts(ui.ctx());
+                    }
                     ui.horizontal(|ui| {
                         theme::steady_label(ui, info, "100% · 1080p60", theme::size::CAPTION);
                         ui.label("after");

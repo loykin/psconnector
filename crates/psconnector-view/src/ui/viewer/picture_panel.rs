@@ -101,7 +101,7 @@ impl Viewer {
                     ui.horizontal(|ui| {
                         ui.label(name);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(format!("{:+.2}", *value)).color(t.muted).monospace());
+                            ui.label(egui::RichText::new(format!("{value:+.2}")).color(t.muted));
                         });
                     });
                     ui.spacing_mut().slider_width = ui.available_width();
