@@ -200,11 +200,6 @@ impl Viewer {
             self.pointer_moved = Instant::now();
         }
         let idle = self.pointer_moved.elapsed();
-        let hide_pointer = fullscreen && idle >= POINTER_HIDE_AFTER;
-        if fullscreen && !hide_pointer {
-            // repaint once the pointer has been still long enough to hide it
-            ctx.request_repaint_after(POINTER_HIDE_AFTER.saturating_sub(idle));
-        }
 
         let t = theme::tokens(ui);
         if !fullscreen {
@@ -325,6 +320,7 @@ impl Viewer {
         if video.double_clicked() {
             set_fullscreen(&ctx, !fullscreen);
         }
+        let hide_pointer = hides_pointer(idle, fullscreen, video.contains_pointer());
         if video.clicked() {
             // the keyboard goes back to the game from the guide's page
             self.guide_release_keyboard();
@@ -376,7 +372,7 @@ impl Viewer {
             // egui's own hiding does not reach a pointer that has not moved since the change to full screen. Only
             // while that change may last: this hides the pointer on every display, also one it is moved to later.
             let since = *self.pointer_hidden.get_or_insert_with(Instant::now);
-            if since.elapsed() < FULLSCREEN_CHANGE && ctx.input(|i| i.focused) {
+            if fullscreen && since.elapsed() < FULLSCREEN_CHANGE && ctx.input(|i| i.focused) {
                 crate::platform::display::hide_pointer_until_moved();
             }
         } else {
@@ -387,8 +383,13 @@ impl Viewer {
     }
 }
 
-/// In full screen, a pointer left still this long is hidden until it moves.
+/// A pointer left still this long over the game is hidden until it moves.
 const POINTER_HIDE_AFTER: Duration = Duration::from_secs(2);
+
+/// In a window only over the video itself: a pointer on the bar, a panel or an open menu is in use.
+fn hides_pointer(idle: Duration, fullscreen: bool, over_video: bool) -> bool {
+    idle >= POINTER_HIDE_AFTER && (fullscreen || over_video)
+}
 
 /// Longer than the system takes to change to full screen.
 const FULLSCREEN_CHANGE: Duration = Duration::from_secs(2);
@@ -396,4 +397,18 @@ const FULLSCREEN_CHANGE: Duration = Duration::from_secs(2);
 /// Puts the window in or out of full screen.
 pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_still_pointer_hides_over_the_game_but_not_over_the_controls() {
+        let (moving, still) = (Duration::from_millis(500), POINTER_HIDE_AFTER);
+        assert!(hides_pointer(still, false, true), "a window, over the video");
+        assert!(!hides_pointer(still, false, false), "a window, over the bar or a panel");
+        assert!(hides_pointer(still, true, false), "full screen");
+        assert!(!hides_pointer(moving, true, true));
+    }
 }
