@@ -5,6 +5,7 @@
 //!     [--quality low|720p|1080p] [--bitrate KBPS] [--no-pad] [--no-audio] [--mute] [--run MACRO [--for MIN] [--after none|standby] [--at HH:MM|+MIN]]
 //! - A game controller connected to this computer (DualSense, ...) drives the PS5 directly (off with `--no-pad`).
 //! - The console's sound plays on the default output device (🔊 in the bar mutes it; `--mute`, `--no-audio`).
+//! - One runs at a time: starting it again brings its window to the front.
 //! - `--gallery` opens the component gallery (every component of the design system, no PS5 needed).
 //! ```
 //! - Command port (127.0.0.1:8650, one JSON object per line): the same commands as the Python `ps5view.py`
@@ -49,6 +50,7 @@ mod commands;
 mod folders;
 mod guide;
 mod input;
+mod instance;
 mod macros;
 mod ocr;
 mod platform;
@@ -66,7 +68,10 @@ fn main() -> anyhow::Result<()> {
         cli::Mode::Replay { path, repeat } => macros::replay::run(&path, repeat),
         cli::Mode::Window(args) => {
             env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-            app::run(args)
+            let Some(only) = instance::only(app::come_forward)? else {
+                anyhow::bail!("PsConnector is open already: its window came to the front.");
+            };
+            app::run(args, &only)
         }
     }
 }

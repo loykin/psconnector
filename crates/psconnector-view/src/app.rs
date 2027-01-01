@@ -18,7 +18,7 @@ use crate::video::gpu;
 use crate::{session, sound};
 
 /// Opens the window and runs until it is closed.
-pub(crate) fn run(args: Args) -> Result<()> {
+pub(crate) fn run(args: Args, only: &crate::instance::Only) -> Result<()> {
     crate::folders::set_macros_option(args.macro_sources);
     let quality = args.quality.or_else(quality::saved).unwrap_or(Quality::Hd720);
     // Left by old versions. The picture used last is under `presets::LAST_KEY`; the codec is picked before
@@ -105,6 +105,7 @@ pub(crate) fn run(args: Args) -> Result<()> {
             }))
         }),
     );
+    only.closing();
     rt.block_on(session::end_at_exit(&session));
     result.map_err(|e| anyhow!("window error: {e}"))
 }
@@ -140,6 +141,16 @@ pub(crate) fn frame_latency() -> u32 {
 
 /// The window's context, so the quit signal can wake it.
 static UI_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Someone started PsConnector again: this window is what they look for.
+pub(crate) fn come_forward() {
+    if let Some(ctx) = UI_CTX.get() {
+        for command in [egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus] {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, command);
+        }
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+}
 
 /// Command-line choices, kept until a console is connected.
 pub(crate) struct Launch {

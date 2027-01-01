@@ -163,6 +163,7 @@ app never touches the protocol below it.
 | Processes and signals | quit signals, macro processes, stop a macro, where the output goes (`platform::process`) | Unix (signals, `/bin/sh`), Windows (Ctrl+C, `cmd`, kill, the terminal or a log file) |
 | Files | trash, private files (keys) (`platform::files`) | Trash (macOS), Recycle Bin (Windows), plain delete elsewhere; Unix permissions |
 | Desktop | open a URL, UI font (`platform::desktop`) | per OS |
+| One instance | a second start brings the first window to the front and ends, or waits while the first is closing; the lock is on `app.lock` in the settings folder and goes with the process | `instance.rs` in the app |
 | Command port | commands from the MCP server and scripts (`psconnector-protocol`) | `commands.rs` in the app |
 | Guide | what is known about the game and the place, per-game profiles, one store per game (`games/<id>.json` in the settings folder: names, the newest 5 pages read, play history, bookmarks; documents in `games/<id>/notes/*.md`, draft and pins in `games/<id>/notes/.notebook.json`), searches (`guide/`, [ADR 0004](../decisions/0004-guide-panel.md)) | `Profiles`, `Context` (the game is the player's or a preset's; an AI only suggests it; the place may come from an AI), `Memory`, `Notes` |
 | Typing | the system's input method stays connected to the window while one of its text fields has the keyboard (`platform::text_input`) | macOS (`NSTextInputContext`); elsewhere winit does it |
