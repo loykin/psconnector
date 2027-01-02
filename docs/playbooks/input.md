@@ -47,5 +47,9 @@
   system ask (`platform::hid::ask_to_read_keyboards`) and names the pad in `Pads::blocked`, which the window shows.
 - SDL writes to the pads it reads, as it does in every game that uses it (an Xbox pad's start, a DualShock 4's light).
   The DualSense is not among them.
+- **Do** keep the reports to a Bluetooth DualSense few. It shares one radio link with the buttons, and macOS gives it a
+  slot every 15 ms, or every 7.5 ms with Game Mode, which full screen turns on. `dualsense` sends a start, a stop and a
+  stronger rumble at once, and lets the rest wait (`can_wait`).
+- **Don't** list the HID devices while a pad is played with and nothing was plugged in (`Pads::may_be_new`).
 - **Don't** try another layout without naming the risk and getting a yes: a Bluetooth 0x33 report hung a
   DualSense Edge until a pin reset ([workflow](workflow.md#never-without-asking-first)).

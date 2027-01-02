@@ -132,6 +132,8 @@ impl Sink for Console {
 const PULLED: (f32, f32) = (0.75, 0.65);
 /// Looking for a button ends when the window has not asked for this long.
 const LOOKING: Duration = Duration::from_millis(500);
+/// A pad on Bluetooth can take this long from when the system names it until it can be opened.
+const NEW_DEVICE: Duration = Duration::from_secs(10);
 const KEY: &str = "controller_buttons";
 /// The pad chosen to play with
 const CHOSEN: &str = "controller";
@@ -151,6 +153,8 @@ struct State {
     /// Names of the pads there are, in the order they came; two of a kind have the same
     connected: Vec<String>,
     labels: BTreeMap<String, Labels>,
+    /// When the system last said that a device came or went
+    devices_changed: Option<Instant>,
     /// One the system does not let the app read until the user allows it
     blocked: Option<String>,
     /// The one to play with, if the player wants only that; the others do nothing while it is there
@@ -214,6 +218,18 @@ impl Pads {
     /// The pad has these beside what every pad has: they can be chosen for before they are pressed.
     pub(crate) fn has(&self, pad: &str, extra: impl IntoIterator<Item = Control>) {
         self.state.lock().unwrap().others.entry(pad.to_owned()).or_default().extend(extra);
+    }
+
+    /// The system says that a device came or went.
+    pub(crate) fn devices_changed(&self) {
+        self.state.lock().unwrap().devices_changed = Some(Instant::now());
+    }
+
+    /// Whether there can be a pad that is not connected yet. Listing the devices is work, and not for while one is
+    /// played with and nothing was plugged in.
+    pub(crate) fn may_be_new(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.connected.is_empty() || s.devices_changed.is_some_and(|t| t.elapsed() < NEW_DEVICE)
     }
 
     /// A pad went away.
@@ -478,6 +494,20 @@ pub(crate) mod tests {
 
     fn b(b: Button, down: bool) -> [Change; 1] {
         [Change::Button(b.into(), down)]
+    }
+
+    #[test]
+    fn pads_are_looked_for_without_one_or_after_a_change() {
+        let (p, _) = pads(Value::Null);
+        assert!(p.may_be_new());
+        p.connected("DualSense", Kind::Ps5);
+        assert!(!p.may_be_new(), "not while playing");
+        p.devices_changed();
+        assert!(p.may_be_new());
+        p.state.lock().unwrap().devices_changed = Instant::now().checked_sub(NEW_DEVICE);
+        assert!(!p.may_be_new());
+        p.gone("DualSense");
+        assert!(p.may_be_new());
     }
 
     #[test]

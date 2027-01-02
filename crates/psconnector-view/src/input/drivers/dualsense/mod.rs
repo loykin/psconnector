@@ -50,20 +50,61 @@ struct OutputState {
     work: (Mutex<bool>, Condvar),
 }
 
+/// How long a change of the rumble can wait after the last report over Bluetooth. The link carries a report every
+/// 15 ms at best, both ways: one for every step of a rumble that fades makes the next hit late, and the buttons too.
+/// What a hand notices goes out at once: a start, a stop, and getting stronger.
+const SMALL_CHANGE_WAITS: Duration = Duration::from_millis(50);
+const FADING_WAITS: Duration = Duration::from_millis(30);
+
+fn can_wait(old: (u8, u8), new: (u8, u8)) -> Duration {
+    let motors = [(old.0, new.0), (old.1, new.1)];
+    let small = |(a, b): (u8, u8)| u32::from(a.abs_diff(b)) * 6 <= u32::from(a.max(b)).max(36);
+    if motors.iter().any(|(a, b)| (*a == 0) != (*b == 0)) {
+        Duration::ZERO
+    } else if motors.into_iter().all(small) {
+        SMALL_CHANGE_WAITS
+    } else if motors.into_iter().all(|m| m.1 <= m.0 || small(m)) {
+        FADING_WAITS
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// What the console wants the pad to show, and what the pad was last told.
 #[derive(Default)]
 struct Wanted {
     /// (its rumble is made from the fields below when it is written)
     now: Output,
     written: Output,
+    /// When the first thing came that the pad was not told yet
+    since: Option<Instant>,
+    /// When the pad was last told something
+    told: Option<Instant>,
+    /// Small changes that waited, for the log
+    held: u32,
     /// The console's own rumble
     rumble: (u8, u8),
     /// Rumble made from the haptics waveform, and the strongest since the last report: a report that could
     /// only go out after a short effect still has it
     haptic: (u8, u8),
+    haptic_since: Option<Instant>,
     peak: (u8, u8),
     /// The actuators stay motors, even at rest: the waveform does not go to the pad
     motors: bool,
+}
+
+impl Wanted {
+    fn strongest(&self) -> (u8, u8) {
+        (self.rumble.0.max(self.peak.0), self.rumble.1.max(self.peak.1))
+    }
+
+    /// Whether the rumble is the only news, and not worth a report of its own yet.
+    fn may_wait(&self, rumble: (u8, u8)) -> bool {
+        let Some(old) = self.written.rumble else { return false };
+        let (now, was) = (&self.now, &self.written);
+        let rest = |o: &Output| (o.triggers, o.light_bar, o.player, o.power);
+        old != rumble && rest(now) == rest(was) && self.told.is_some_and(|t| t.elapsed() < can_wait(old, rumble))
+    }
 }
 
 /// How the console's haptics play over Bluetooth.
@@ -242,6 +283,9 @@ impl OutputState {
             PadFeedback::Rumble { left, right } => st.rumble = (*left, *right),
         }
         let changed = (&st.now, st.rumble) != (&before.0, before.1);
+        if changed {
+            st.since.get_or_insert_with(Instant::now);
+        }
         drop(st);
         if changed {
             self.wake();
@@ -284,6 +328,10 @@ impl OutputState {
         std::mem::take(&mut self.bt_haptics.lock().unwrap().stats)
     }
 
+    fn take_held(&self) -> u32 {
+        std::mem::take(&mut self.state.lock().unwrap().held)
+    }
+
     fn clear_bt_haptics(&self) {
         *self.bt_haptics.lock().unwrap() = HapticQueue::default();
     }
@@ -291,6 +339,11 @@ impl OutputState {
     /// The haptics waveform as rumble (on top of the console's own).
     fn set_haptic_rumble(&self, (left, right): (u8, u8)) {
         let mut st = self.state.lock().unwrap();
+        if st.haptic != (left, right) {
+            let now = Instant::now();
+            st.haptic_since = Some(now);
+            st.since.get_or_insert(now);
+        }
         st.haptic = (left, right);
         st.peak = (st.peak.0.max(left), st.peak.1.max(right));
         drop(st);
@@ -311,12 +364,26 @@ impl OutputState {
         self.state.lock().unwrap().written = Output::default();
     }
 
-    /// What to write, if anything changed: only the parts that did (writing an unchanged trigger effect
+    /// What to write and since when, if anything changed: only the parts that did (writing an unchanged trigger effect
     /// starts it over), and the motors while they are used (see [`Output::rumble`]).
-    fn take(&self) -> Option<Output> {
+    fn take(&self) -> Option<(Output, Instant)> {
         let mut st = self.state.lock().unwrap();
-        let rumble = (st.rumble.0.max(st.peak.0), st.rumble.1.max(st.peak.1));
+        let mut rumble = st.strongest();
+        if self.link() == Link::Bluetooth && st.may_wait(rumble) {
+            // the peak was as good as written: what counts is what comes after it
+            st.peak = st.haptic;
+            rumble = st.strongest();
+            if st.may_wait(rumble) {
+                st.held += u32::from(st.since.take().is_some());
+                return None;
+            }
+        }
         st.now.rumble = (st.motors || rumble != (0, 0)).then_some(rumble);
+        let since = st.since.take().unwrap_or_else(Instant::now);
+        if st.peak != st.haptic {
+            // what comes after the peak has been waiting as well
+            st.since = st.haptic_since;
+        }
         st.peak = st.haptic;
         if st.now == st.written {
             return None;
@@ -332,7 +399,8 @@ impl OutputState {
             power: now.power,
         };
         st.written = st.now.clone();
-        Some(changed)
+        st.told = Some(Instant::now());
+        Some((changed, since))
     }
 }
 
@@ -420,6 +488,10 @@ impl crate::input::PadOutput for DualSense {
 mod tests {
     use super::*;
 
+    fn written(out: &OutputState) -> Option<Output> {
+        out.take().map(|(o, _)| o)
+    }
+
     #[test]
     fn only_changes_are_written() {
         let out = OutputState::default();
@@ -431,9 +503,9 @@ mod tests {
             trigger_intensity: 1,
         };
         assert!(out.apply(&info));
-        assert!(out.take().is_some());
+        assert!(written(&out).is_some());
         assert!(!out.apply(&info), "the same again");
-        assert!(out.take().is_none());
+        assert!(written(&out).is_none());
     }
 
     #[test]
@@ -496,51 +568,97 @@ mod tests {
         let out = OutputState::default();
         let effect = |m| PadFeedback::TriggerEffects { left_mode: m, right_mode: 5, left: [1; 10], right: [0; 10] };
         out.apply(&effect(0x21));
-        assert!(out.take().unwrap().triggers.is_some());
+        assert!(written(&out).unwrap().triggers.is_some());
         out.apply(&PadFeedback::Rumble { left: 9, right: 0 });
-        let o = out.take().unwrap();
+        let o = written(&out).unwrap();
         assert_eq!((o.triggers, o.rumble), (None, Some((9, 0))), "the trigger effect is not started over");
         out.apply(&effect(0x26));
-        let o = out.take().unwrap();
+        let o = written(&out).unwrap();
         assert!(o.triggers.is_some());
         assert_eq!(o.rumble, Some((9, 0)), "a trigger change does not stop the motors");
         out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
-        assert_eq!(out.take().map(|o| o.rumble), Some(None), "motors stop, haptics get the actuators back");
-        assert!(out.take().is_none());
+        assert_eq!(written(&out).map(|o| o.rumble), Some(None), "motors stop, haptics get the actuators back");
+        assert!(written(&out).is_none());
         out.resend();
-        assert!(out.take().unwrap().triggers.is_some(), "a pad opened again gets the effect");
+        assert!(written(&out).unwrap().triggers.is_some(), "a pad opened again gets the effect");
     }
 
     #[test]
     fn waveform_strength_rumbles_along_with_the_triggers() {
         let out = OutputState::default();
         out.release_rumble(true);
-        assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "the motors take over, at rest");
+        assert_eq!(written(&out).unwrap().rumble, Some((0, 0)), "the motors take over, at rest");
         let effect = PadFeedback::TriggerEffects { left_mode: 0x21, right_mode: 5, left: [1; 10], right: [0; 10] };
         out.set_haptic_rumble((40, 0));
         out.apply(&effect);
-        let o = out.take().unwrap();
+        let o = written(&out).unwrap();
         assert_eq!((o.triggers.is_some(), o.rumble), (true, Some((40, 0))), "in one report");
         // a short effect between two reports
         out.set_haptic_rumble((200, 30));
         out.set_haptic_rumble((0, 0));
-        assert_eq!(out.take().unwrap().rumble, Some((200, 30)), "still felt");
-        assert_eq!(out.take().unwrap().rumble, Some((0, 0)), "then over");
-        assert!(out.take().is_none());
+        assert_eq!(written(&out).unwrap().rumble, Some((200, 30)), "still felt");
+        assert_eq!(written(&out).unwrap().rumble, Some((0, 0)), "then over");
+        assert!(written(&out).is_none());
         // the console's own rumble, whichever is stronger
         out.apply(&PadFeedback::Rumble { left: 90, right: 10 });
         out.set_haptic_rumble((50, 50));
-        assert_eq!(out.take().unwrap().rumble, Some((90, 50)));
+        assert_eq!(written(&out).unwrap().rumble, Some((90, 50)));
         out.apply(&PadFeedback::Rumble { left: 0, right: 0 });
         out.release_rumble(false);
-        assert_eq!(out.take().unwrap().rumble, None, "back to the waveform");
+        assert_eq!(written(&out).unwrap().rumble, None, "back to the waveform");
+    }
+
+    #[test]
+    fn small_changes_wait_over_bluetooth() {
+        let out = OutputState::default();
+        out.set_link(Link::Bluetooth);
+        out.release_rumble(true);
+        let felt = |left| {
+            out.set_haptic_rumble((left, 0));
+            written(&out).map(|o| o.rumble.unwrap().0)
+        };
+        assert_eq!(felt(0), Some(0));
+        assert_eq!(felt(3), Some(3), "a start, however weak");
+        assert_eq!(felt(100), Some(100));
+        assert_eq!((felt(105), felt(95)), (None, None));
+        assert_eq!(felt(140), Some(140));
+        assert_eq!(felt(145), None);
+        assert_eq!(felt(0), Some(0), "a stop does not wait");
+        assert!(written(&out).is_none());
+        felt(100);
+        felt(105);
+        out.state.lock().unwrap().told = Instant::now().checked_sub(SMALL_CHANGE_WAITS);
+        assert_eq!(written(&out).unwrap().rumble, Some((105, 0)), "a small one goes out later");
+        out.set_link(Link::Usb);
+        assert_eq!((felt(106), felt(106)), (Some(106), None), "a cable has room for all");
+    }
+
+    #[test]
+    fn only_what_is_not_noticed_waits() {
+        assert_eq!(can_wait((0, 0), (1, 0)), Duration::ZERO, "a start");
+        assert_eq!(can_wait((90, 40), (90, 0)), Duration::ZERO, "one motor stops");
+        assert_eq!(can_wait((90, 90), (40, 140)), Duration::ZERO, "one gets stronger");
+        assert_eq!(can_wait((90, 90), (60, 92)), FADING_WAITS);
+        assert_eq!(can_wait((90, 90), (95, 88)), SMALL_CHANGE_WAITS);
+    }
+
+    #[test]
+    fn a_wait_is_counted_from_the_change_it_is_for() {
+        let out = OutputState::default();
+        out.set_haptic_rumble((200, 0));
+        std::thread::sleep(Duration::from_millis(5));
+        let fell = Instant::now();
+        out.set_haptic_rumble((50, 0));
+        let (peak, after) = (out.take().unwrap(), out.take().unwrap());
+        assert_eq!((peak.0.rumble, after.0.rumble), (Some((200, 0)), Some((50, 0))));
+        assert!(peak.1 < fell && after.1 >= fell);
     }
 
     #[test]
     fn reset_turns_triggers_and_motors_off() {
         let out = OutputState::default();
         out.reset();
-        let o = out.take().unwrap();
+        let o = written(&out).unwrap();
         assert_eq!(o.rumble, None);
         assert_eq!(o.triggers.map(|[l, r]| (l[0], r[0])), Some((report::TRIGGER_OFF, report::TRIGGER_OFF)));
         assert_eq!(o.light_bar, None, "the light bar goes back to the pad");

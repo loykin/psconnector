@@ -29,6 +29,28 @@ const HAPTICS_EVERY: Duration = Duration::from_micros(10_667);
 /// How often new pads are looked for
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+/// How long things took, for the log.
+#[derive(Default)]
+struct Times(Vec<Duration>);
+
+impl Times {
+    /// Says the usual and the longest, and how many were late enough to feel; starts over.
+    fn take(&mut self) -> String {
+        let mut all = std::mem::take(&mut self.0);
+        all.sort_unstable();
+        let ms = |i: usize| all.get(i).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        let over = |ms| all.iter().filter(|d| **d > Duration::from_millis(ms)).count();
+        format!(
+            "p50 {:.1}, p95 {:.1}, max {:.1} ms; {} over 30 ms, {} over 60 ms",
+            ms(all.len() / 2),
+            ms(all.len() * 95 / 100),
+            ms(all.len().saturating_sub(1)),
+            over(30),
+            over(60)
+        )
+    }
+}
+
 /// Starts the thread that looks for pads. Runs for the whole program.
 pub(super) fn spawn(
     client: impl Fn() -> Option<Arc<Client>> + Send + Sync + 'static,
@@ -52,6 +74,10 @@ fn look(reading: &Arc<Reading>) {
     crate::platform::hid::share_devices(&mut api);
     drop(listing);
     loop {
+        if !reading.pads.may_be_new() {
+            std::thread::sleep(LOOK_EVERY);
+            continue;
+        }
         let listing = crate::platform::hid::one_at_a_time();
         let found = api.refresh_devices().ok().and_then(|_| {
             let mut open = reading.open.lock().unwrap();
@@ -131,9 +157,8 @@ impl Reading {
         let gone = Arc::new(AtomicBool::new(false));
         let mut writer = write_dev;
         let mut writer_thread = None;
-        // the longest the buttons of a Bluetooth pad went unread (it reports every few ms), for the log
-        let (mut last_input, mut longest, mut inputs, mut since) =
-            (Instant::now(), Duration::ZERO, 0u32, Instant::now());
+        // the time between two reports of a Bluetooth pad, for the log
+        let (mut last_input, mut gaps, mut since) = (Instant::now(), Times::default(), Instant::now());
         let send = |events: Vec<(u8, bool, u16, u16)>| {
             if events.is_empty() {
                 return;
@@ -152,18 +177,19 @@ impl Reading {
             let moves_up = !first && self.open.lock().unwrap().iter().all(|(_, first)| !first);
             if bluetooth == Some(true) && since.elapsed() >= Duration::from_secs(10) {
                 log::info!(
-                    "pad input over Bluetooth: {:.0} reports/s, longest gap {:.1} ms in 10 s",
-                    f64::from(inputs) / since.elapsed().as_secs_f64(),
-                    longest.as_secs_f64() * 1000.0
+                    "pad input over Bluetooth: {:.0} reports/s, between them {}",
+                    gaps.0.len() as f64 / since.elapsed().as_secs_f64(),
+                    gaps.take()
                 );
-                (longest, inputs, since) = (Duration::ZERO, 0, Instant::now());
+                since = Instant::now();
             }
             match if moves_up { Ok(None) } else { dev.read_timeout(&mut buf, 50).map(Some) } {
                 Ok(Some(0)) => continue,
                 Ok(Some(n)) => {
-                    longest = longest.max(last_input.elapsed());
+                    if bluetooth == Some(true) {
+                        gaps.0.push(last_input.elapsed());
+                    }
                     last_input = Instant::now();
-                    inputs += 1;
                     // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
                     if bluetooth.is_none() {
                         let bt = buf[0] == 0x31 || n < 64;
@@ -251,15 +277,17 @@ fn write_reports(dev: &hidapi::HidDevice, wire: report::Wire, out: &OutputState,
     let (mut haptics_seq, mut haptics_counter, mut next_haptics) = (0u8, 0u8, Instant::now());
     // how the writes go, for the log
     let (mut reports, mut busy, mut slowest, mut since) = (0u32, Duration::ZERO, Duration::ZERO, Instant::now());
-    let mut changes = (0u32, Duration::ZERO, Duration::ZERO);
+    let (mut changes, mut waited) = (Times::default(), Times::default());
     while !gone.load(Ordering::Relaxed) {
-        if let Some(o) = out.take() {
+        if let Some((o, wanted)) = out.take() {
             seq = seq.wrapping_add(1);
             let report = report::report(wire, seq, &o);
             let started = Instant::now();
             let written = dev.write(&report);
-            let took = started.elapsed();
-            changes = (changes.0 + 1, changes.1 + took, changes.2.max(took));
+            if bluetooth {
+                changes.0.push(started.elapsed());
+                waited.0.push(wanted.elapsed());
+            }
             match written {
                 Ok(_) if !wrote => {
                     wrote = true;
@@ -313,15 +341,16 @@ fn write_reports(dev: &hidapi::HidDevice, wire: report::Wire, out: &OutputState,
                         s.dropped / 6,
                     );
                 }
-                if changes.0 > 0 {
+                if !changes.0.is_empty() {
                     log::info!(
-                        "pad output over Bluetooth in 10 s: {} reports (write {:.1} ms on average, {:.1} ms at most)",
-                        changes.0,
-                        changes.1.as_secs_f64() * 1000.0 / f64::from(changes.0),
-                        changes.2.as_secs_f64() * 1000.0,
+                        "pad output over Bluetooth in 10 s: {} reports, from wanted to written {}; the write alone {}; {} \
+                         changes waited",
+                        changes.0.len(),
+                        waited.take(),
+                        changes.take(),
+                        out.take_held(),
                     );
                 }
-                changes = (0, Duration::ZERO, Duration::ZERO);
                 (reports, busy, slowest, since) = (0, Duration::ZERO, Duration::ZERO, Instant::now());
             }
         }

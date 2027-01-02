@@ -138,9 +138,16 @@ fn run(pads: &Arc<Pads>) {
         let now = sdl.devices_changed();
         if now != devices {
             (devices, changed, looks) = (now, Instant::now(), 0);
+            pads.devices_changed();
         }
         let after_change = LOOK_AGAIN.get(looks).is_some_and(|after| changed.elapsed() >= *after);
-        if after_change || (connected.is_empty() && looked.elapsed() >= LOOK_WITHOUT_PAD) {
+        let mut look = after_change;
+        if looked.elapsed() >= LOOK_WITHOUT_PAD {
+            // not while another driver's pad is played with, unless the user has just allowed one that was blocked
+            look |= pads.all().is_empty() || (pads.blocked().is_some() && hid::may_read_keyboards());
+            looked = Instant::now();
+        }
+        if look {
             sdl.look_again();
             looked = Instant::now();
             looks += usize::from(after_change);
