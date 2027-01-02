@@ -257,6 +257,11 @@ mod tests {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(wgpu::util::initialize_adapter_from_env_or_default(&instance, None)).unwrap();
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let scales_hdr = |m: &Mode| *m != Mode::OFF && m.takes(Light::Hdr);
+        let Some(mode) = Mode::available(&device).into_iter().find(scales_hdr) else {
+            eprintln!("no upscaler for HDR here; skipped");
+            return;
+        };
         let hdr = Light::Hdr.format();
         let texture = |(width, height)| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -274,7 +279,6 @@ mod tests {
         let (source, target) = (frame.create_view(&Default::default()), window.create_view(&Default::default()));
         let present = Present::new(&device, hdr);
         let plain = present.bind_group(&device, &source);
-        let metalfx = Mode::parse("metalfx").expect("MetalFX");
         for (name, size, sharp) in [
             ("1080p as it is", None, 0),
             ("scaled to 3840x2160", Some((3840, 2160)), 0),
@@ -290,7 +294,7 @@ mod tests {
                 // new light in the frame, as the picture pass leaves it
                 drop(gpu.wgpu().begin_render_pass(&pass(&[Some(attachment(&source))])));
                 let scaled = size.and_then(|window| {
-                    let settings = Upscale { mode: metalfx, ..Upscale::default() };
+                    let settings = Upscale { mode, ..Upscale::default() };
                     up.run(&mut gpu, &frame, 1, Request { new_frame: true, window, settings }, &present.for_upscaler())
                 });
                 {
