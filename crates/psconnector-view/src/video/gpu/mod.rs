@@ -45,6 +45,8 @@ struct Shared {
     upscale: Mutex<Upscale>,
     /// the display's headroom above SDR white (f32 bits), for HDR frames
     headroom: AtomicU32,
+    /// the pixels the screen has, if the window may be drawn with more
+    panel: Mutex<Option<(u32, u32)>>,
     target_is_srgb: bool,
     /// `Mode::OFF` and the upscalers this GPU can run
     modes: Vec<Mode>,
@@ -75,6 +77,7 @@ impl GpuVideo {
                 pending: Mutex::new(None),
                 upscale: Mutex::new(upscale),
                 headroom: AtomicU32::new(1.0_f32.to_bits()),
+                panel: Mutex::new(None),
                 target_is_srgb: render_state.target_format.is_srgb(),
                 modes,
                 controls,
@@ -97,6 +100,11 @@ impl GpuVideo {
     /// How many times SDR white the display can show now (HDR frames are fitted under it).
     pub(crate) fn set_headroom(&self, headroom: f32) {
         self.shared.headroom.store(headroom.max(1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// The pixels the window's screen has: a frame is not scaled up to more.
+    pub(crate) fn set_panel(&self, pixels: Option<(u32, u32)>) {
+        *self.shared.panel.lock().unwrap() = pixels;
     }
 
     /// `Mode::OFF` and the upscalers this GPU can run, in the settings panel's order.
@@ -123,6 +131,15 @@ impl GpuVideo {
         let ms = if count == 0 { 0.0 } else { nanos as f64 / 1_000_000.0 / f64::from(count) };
         (count, ms)
     }
+}
+
+/// `window`, made smaller to fit the screen's pixels in the same shape. MetalFX takes 11 ms on an M2 Pro for the 5120x2880
+/// that macOS draws for a 4K screen, and 6 ms for the 3840x2160 the screen shows.
+fn within(window: (u32, u32), panel: (u32, u32)) -> (u32, u32) {
+    let part = |w: u32, p: u32| f64::from(p) / f64::from(w.max(1));
+    let scale = part(window.0, panel.0).min(part(window.1, panel.1)).min(1.0);
+    let fit = |w: u32| (f64::from(w) * scale).round() as u32;
+    (fit(window.0), fit(window.1))
 }
 
 struct VideoCallback {
@@ -160,21 +177,24 @@ impl CallbackTrait for VideoCallback {
             log::warn!("frames are {:?} but the stream's plan said {:?}", corrected.light, plan.light());
             r.light_mismatch_logged = true;
         }
+        let size = self.rect.size() * screen_descriptor.pixels_per_point;
+        let mut settings = *self.shared.upscale.lock().unwrap();
+        settings.mode = plan.upscaler(settings.mode);
+        let window = (size.x.round() as u32, size.y.round() as u32);
+        let panel = *self.shared.panel.lock().unwrap();
+        let wanted = panel.map_or(window, |p| within(window, p));
+        let request = Request { new_frame, window: wanted, settings };
+        let present = r.present.for_upscaler();
+        r.show_upscaled = r.upscaler.run(&mut gpu, &corrected.texture, corrected.id, request, &present).is_some();
         r.present.write(
             queue,
             PresentParams {
                 target_is_srgb: u32::from(self.shared.target_is_srgb),
                 hdr: u32::from(corrected.light == Light::Hdr),
                 headroom: f32::from_bits(self.shared.headroom.load(Ordering::Relaxed)),
-                _pad: 0,
+                sharp: u32::from(r.show_upscaled && wanted != window),
             },
         );
-        let size = self.rect.size() * screen_descriptor.pixels_per_point;
-        let mut settings = *self.shared.upscale.lock().unwrap();
-        settings.mode = plan.upscaler(settings.mode);
-        let request = Request { new_frame, window: (size.x.round() as u32, size.y.round() as u32), settings };
-        let present = r.present.for_upscaler();
-        r.show_upscaled = r.upscaler.run(&mut gpu, &corrected.texture, corrected.id, request, &present).is_some();
         gpu.finish()
     }
 
@@ -224,6 +244,86 @@ impl Resources {
 #[cfg(test)]
 mod tests {
     use eframe::wgpu::naga;
+
+    use super::*;
+
+    /// How long the GPU takes to scale a 1080p HDR frame and draw it into a 5K window, at 60 frames a second.
+    /// cargo test --release -p psconnector-view time_to_scale -- --ignored --nocapture
+    #[test]
+    #[ignore = "measures"]
+    fn time_to_scale() {
+        use std::time::Duration;
+        const WINDOW: (u32, u32) = (5120, 2880);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(wgpu::util::initialize_adapter_from_env_or_default(&instance, None)).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let hdr = Light::Hdr.format();
+        let texture = |(width, height)| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: hdr,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let (frame, window) = (texture((1920, 1080)), texture(WINDOW));
+        let (source, target) = (frame.create_view(&Default::default()), window.create_view(&Default::default()));
+        let present = Present::new(&device, hdr);
+        let plain = present.bind_group(&device, &source);
+        let metalfx = Mode::parse("metalfx").expect("MetalFX");
+        for (name, size, sharp) in [
+            ("1080p as it is", None, 0),
+            ("scaled to 3840x2160", Some((3840, 2160)), 0),
+            ("scaled to 3840x2160, drawn sharp", Some((3840, 2160)), 1),
+            ("scaled to 5120x2880", Some(WINDOW), 0),
+        ] {
+            present.write(&queue, PresentParams { target_is_srgb: 0, hdr: 1, headroom: 3.0, sharp });
+            let mut up = Upscaler::default();
+            let mut times = Vec::new();
+            for _ in 0..120 {
+                let started = Instant::now();
+                let mut gpu = Commands::new(&device, &queue);
+                // new light in the frame, as the picture pass leaves it
+                drop(gpu.wgpu().begin_render_pass(&pass(&[Some(attachment(&source))])));
+                let scaled = size.and_then(|window| {
+                    let settings = Upscale { mode: metalfx, ..Upscale::default() };
+                    up.run(&mut gpu, &frame, 1, Request { new_frame: true, window, settings }, &present.for_upscaler())
+                });
+                {
+                    let mut p = gpu.wgpu().begin_render_pass(&pass(&[Some(attachment(&target))])).forget_lifetime();
+                    present.draw(&mut p, scaled.unwrap_or(&plain));
+                }
+                queue.submit(gpu.finish());
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                times.push(started.elapsed());
+                std::thread::sleep(Duration::from_micros(16_667).saturating_sub(started.elapsed()));
+            }
+            times.sort_unstable();
+            println!("{name}: {:.1} ms", times[times.len() / 2].as_secs_f64() * 1000.0);
+        }
+    }
+
+    #[test]
+    fn a_frame_is_not_scaled_beyond_the_screen() {
+        assert_eq!(within((5120, 2880), (3840, 2160)), (3840, 2160));
+        assert_eq!(within((2556, 1438), (3840, 2160)), (2556, 1438), "a window is scaled as before");
+        assert_eq!(within((5120, 2160), (3840, 2160)), (3840, 1620), "its shape stays");
+    }
+
+    fn attachment(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store };
+        wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops }
+    }
+
+    fn pass<'a>(
+        color_attachments: &'a [Option<wgpu::RenderPassColorAttachment<'a>>],
+    ) -> wgpu::RenderPassDescriptor<'a> {
+        wgpu::RenderPassDescriptor { color_attachments, ..Default::default() }
+    }
 
     #[test]
     fn shaders_parse_and_validate() {

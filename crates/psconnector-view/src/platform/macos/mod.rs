@@ -20,7 +20,7 @@ pub(super) use super::unix::{
     catch_interrupt, connect_output, interrupt, interrupted, shell_command, wait_for_quit_signal,
 };
 
-pub(super) use display::{current_headroom, hide_pointer_until_moved, potential_headroom};
+pub(super) use display::{current_headroom, hide_pointer_until_moved, panel_pixels, potential_headroom};
 pub(super) use drawables::set_fullscreen;
 pub(super) use from_desktop::from_desktop;
 pub(super) use keyboards::{ask_to_read_keyboards, may_read_keyboards};

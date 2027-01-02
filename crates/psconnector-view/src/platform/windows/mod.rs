@@ -14,8 +14,8 @@ pub(crate) use super::fallback::UPSCALERS;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
     KEYBOARD_PERMISSION, NETWORK_PERMISSION, XBOX_PADDLES_ON_CABLE, ask_to_read_keyboards, frame_drawn, from_desktop,
-    hide_pointer_until_moved, may_read_keyboards, prepare_display, set_fullscreen, set_text_input, take_present_times,
-    usb_pad_exchange,
+    hide_pointer_until_moved, may_read_keyboards, panel_pixels, prepare_display, set_fullscreen, set_text_input,
+    take_present_times, usb_pad_exchange,
 };
 
 pub(crate) use super::web_view::GuideView;

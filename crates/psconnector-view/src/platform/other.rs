@@ -6,8 +6,8 @@ pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
     KEYBOARD_PERMISSION, NATIVE_FRAMES, NETWORK_PERMISSION, WINDOW_BACKEND, XBOX_PADDLES_ON_CABLE,
     ask_to_read_keyboards, current_headroom, frame_drawn, from_desktop, hide_pointer_until_moved, may_read_keyboards,
-    potential_headroom, prepare_display, set_fullscreen, set_text_input, take_present_times, usb_pad_exchange,
-    watch_outside_presses,
+    panel_pixels, potential_headroom, prepare_display, set_fullscreen, set_text_input, take_present_times,
+    usb_pad_exchange, watch_outside_presses,
 };
 pub(crate) use super::fallback::{NativeFrames, UPSCALERS};
 

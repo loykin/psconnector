@@ -364,6 +364,7 @@ impl Viewer {
         {
             if crate::video::hdr::enabled() {
                 gpu.set_headroom(crate::video::hdr::headroom());
+                gpu.set_panel(crate::platform::display::panel_pixels());
             }
             painter.add(gpu.paint_callback(rect));
         } else if let Some(t) = &self.texture {

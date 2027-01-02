@@ -196,6 +196,12 @@ pub(crate) mod display {
         super::imp::current_headroom()
     }
 
+    /// The pixels the window's screen has, where the system may draw the window with more (None: it does not, or
+    /// cannot tell).
+    pub(crate) fn panel_pixels() -> Option<(u32, u32)> {
+        super::imp::panel_pixels()
+    }
+
     /// Called once before the window opens: whatever the system needs to show frames early and evenly, and to
     /// measure when they reach the screen if PSCONNECTOR_MEASURE_PRESENT=1 asks for it.
     pub(crate) fn prepare() {

@@ -13,7 +13,8 @@ pub(super) struct PresentParams {
     /// 1 when the frame texture holds HDR light to fit under `headroom`
     pub(super) hdr: u32,
     pub(super) headroom: f32,
-    pub(super) _pad: u32,
+    /// 1 to keep the edges of a frame drawn larger than it is
+    pub(super) sharp: u32,
 }
 
 pub(super) struct Present {
@@ -32,7 +33,7 @@ impl Present {
                 target_is_srgb: u32::from(target_format.is_srgb()),
                 hdr: 0,
                 headroom: 1.0,
-                _pad: 0,
+                sharp: 0,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });

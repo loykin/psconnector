@@ -55,6 +55,10 @@ GPU supply/picture/upscale commands → window present`
   waits behind the copy (`ONCE` in `session.rs`; 31-34 ms from decoded to on screen in a window, 17-20 ms without it).
 - **Do** see what a frame waits for with `PSCONNECTOR_MEASURE_PRESENT=1` before changing anything there. Apple's
   `MTL_HUD_ENABLED=1` shows how often the window draws.
+- **Do** compare GPU times at the same GPU speed. macOS keeps the GPU at its lowest speed (444 of 1398 MHz on an M2 Pro)
+  while each frame is done in time, and the same work then takes up to three times as long. Short runs differ for that
+  reason alone. `time_to_scale` (`video/gpu`) times the scaling at 60 frames a second.
+- **Don't** scale a frame up to more pixels than the screen has (`within` in `video/gpu`).
 
 ## Implementations
 

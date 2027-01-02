@@ -27,6 +27,10 @@ pub(super) fn current_headroom() -> f32 {
     1.0
 }
 
+pub(super) fn panel_pixels() -> Option<(u32, u32)> {
+    None
+}
+
 pub(super) fn prepare_display(_measure: bool) {}
 
 pub(super) fn set_fullscreen(_on: bool) {}

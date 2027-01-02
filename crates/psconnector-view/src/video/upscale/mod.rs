@@ -206,7 +206,7 @@ struct Current {
 pub(crate) struct Request {
     /// The frame's content changed since the last call
     pub(crate) new_frame: bool,
-    /// The window's size in pixels
+    /// The size to fill in pixels: the window's, or what its screen can show of it
     pub(crate) window: Size,
     /// The setting, with the mode `video::plan` picked for this stream
     pub(crate) settings: Upscale,
