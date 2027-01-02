@@ -7,12 +7,17 @@ use eframe::egui;
 
 use crate::input::Battery;
 use crate::macros::record;
-use crate::macros::{After, Plan, Runner, hms};
+use crate::macros::{After, Plan, Runner, hms, options};
 use crate::platform::desktop;
 use crate::ui::theme;
 use crate::ui::theme::icon;
 
 use super::{RecSave, Viewer};
+
+/// Characters beside Run of what was chosen for the macro; the rest is in the tooltip
+const SUMMARY: usize = 40;
+/// Height in the menu for the macro's own options
+const OWN_OPTIONS: f32 = 320.0;
 
 impl Viewer {
     /// The bar (docs/playbooks/ui.md): on the left what is used while playing (the Guide toggle above the
@@ -345,76 +350,97 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
             r.start();
         }
     });
-    let recording = r.macros.as_ref().ok().and_then(|l| l.get(r.selected)).is_some_and(|m| m.recording.is_some());
-    theme::icon_menu(
-        ui,
-        icon::SLIDERS,
-        "Repeat, time limit, what to do afterwards, start time",
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_min_width(280.0);
-            theme::section_label(ui, "Macro options");
-            let before = r.plan;
-            egui::Grid::new("macro_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                if recording {
-                    ui.label("Repeat");
-                    ui.add(egui::DragValue::new(&mut r.plan.repeat).range(0..=100_000).speed(0.2).custom_formatter(
-                        |v, _| if v < 1.0 { "until stopped".into() } else { format!("{v:.0} times") },
-                    ))
-                    .on_hover_text("How many times the recording plays. Drag or type; 0 = until you stop it");
-                    ui.end_row();
-                }
-                ui.label("Stop after");
-                ui.add(
-                    egui::DragValue::new(&mut r.plan.limit_min)
-                        .range(0..=24 * 60)
-                        .custom_formatter(|v, _| if v < 1.0 { "never".into() } else { format!("{v:.0} minutes") }),
-                )
-                .on_hover_text(
-                    "A time limit in minutes. Drag or type; 0 = never. When it is reached, a macro that checks \
+    let chosen = r.macros.as_ref().ok().and_then(|l| l.get(r.selected));
+    let recording = chosen.is_some_and(|m| m.recording.is_some());
+    let deletable = match chosen {
+        _ if recording => Some("recording"),
+        Some(m) if m.by_ai => Some("macro"),
+        _ => None,
+    };
+    let (name, own) = chosen.map(|m| (m.name.clone(), m.options.clone())).unwrap_or_default();
+    // what is chosen, or all there is to choose while nothing was changed
+    let chosen = options::line(&own, &r.plan.values, r.plan.values == options::defaults(&own));
+    let short: String = chosen.chars().take(SUMMARY).collect();
+    let short = if short == chosen { short } else { format!("{}…", short.trim_end()) };
+    // what the macro asks for has a button of its own, there only with a macro that asks: the other menu is the same
+    // for every macro
+    if !own.is_empty() {
+        let r = &mut *r;
+        theme::text_menu(ui, &short, &chosen, |ui| {
+            let before = r.plan.values.clone();
+            egui::ScrollArea::vertical().max_height(OWN_OPTIONS).show(ui, |ui| {
+                option_rows(ui, &own, &mut r.plan.values);
+            });
+            r.plan_edited |= r.plan.values != before;
+        })
+        .on_hover_text(format!("What {name} lets you choose\n{chosen}"));
+    }
+    let menu = |ui: &mut egui::Ui| {
+        ui.set_min_width(280.0);
+        let before = r.plan.clone();
+        theme::section_label(ui, "Macro options");
+        egui::Grid::new("macro_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+            if recording {
+                ui.label("Repeat");
+                ui.add(egui::DragValue::new(&mut r.plan.repeat).range(0..=100_000).speed(0.2).custom_formatter(
+                    |v, _| {
+                        if v < 1.0 { "until stopped".into() } else { format!("{v:.0} times") }
+                    },
+                ))
+                .on_hover_text("How many times the recording plays. Drag or type; 0 = until you stop it");
+                ui.end_row();
+            }
+            ui.label("Stop after");
+            ui.add(
+                egui::DragValue::new(&mut r.plan.limit_min)
+                    .range(0..=24 * 60)
+                    .custom_formatter(|v, _| if v < 1.0 { "never".into() } else { format!("{v:.0} minutes") }),
+            )
+            .on_hover_text(
+                "A time limit in minutes. Drag or type; 0 = never. When it is reached, a macro that checks \
                  ps.should_stop() (recordings do, after each lap) gets 2 minutes to finish; others are stopped \
                  right away.",
-                );
-                ui.end_row();
-                ui.label("When done");
-                theme::segmented(ui, &mut r.plan.after, &[(After::Nothing, "Nothing"), (After::Standby, "Rest mode")]);
-                ui.end_row();
-                ui.label("Start at");
-                ui.horizontal(|ui| {
-                    ui.add(theme::field(&mut r.at_text, theme::size::CONTROL).hint_text("HH:MM").desired_width(64.0))
-                        .on_hover_text("HH:MM (today, or tomorrow if already past) or +MINUTES");
-                    let can = has && !r.at_text.trim().is_empty();
-                    if ui.add_enabled(can, egui::Button::new(format!("{}  Schedule", icon::CLOCK))).clicked() {
-                        r.schedule_selected();
-                        ui.close();
-                    }
-                });
-                ui.end_row();
-            });
-            r.plan_edited |= r.plan != before;
-            ui.separator();
-            ui.label(theme::caption(ui, run_summary(&r.plan, recording)));
-            if r.selected_added().is_some() {
-                ui.separator();
-                let remove =
-                    egui::Button::new(format!("{}  Remove from the list", icon::CLOSE)).frame_when_inactive(false);
-                if ui.add(remove).on_hover_text("Its folder and files stay where they are").clicked() {
-                    r.remove_selected();
+            );
+            ui.end_row();
+            ui.label("When done");
+            theme::segmented(ui, &mut r.plan.after, &[(After::Nothing, "Nothing"), (After::Standby, "Rest mode")]);
+            ui.end_row();
+            ui.label("Start at");
+            ui.horizontal(|ui| {
+                ui.add(theme::field(&mut r.at_text, theme::size::CONTROL).hint_text("HH:MM").desired_width(64.0))
+                    .on_hover_text("HH:MM (today, or tomorrow if already past) or +MINUTES");
+                let can = has && !r.at_text.trim().is_empty();
+                if ui.add_enabled(can, egui::Button::new(format!("{}  Schedule", icon::CLOCK))).clicked() {
+                    r.schedule_selected();
                     ui.close();
                 }
-            } else if recording {
-                delete_recording(ui, r);
+            });
+            ui.end_row();
+        });
+        r.plan_edited |= r.plan != before;
+        ui.separator();
+        ui.label(theme::caption(ui, run_summary(&r.plan, recording)));
+        if r.selected_added().is_some() {
+            ui.separator();
+            let remove = egui::Button::new(format!("{}  Remove from the list", icon::CLOSE)).frame_when_inactive(false);
+            if ui.add(remove).on_hover_text("Its folder and files stay where they are").clicked() {
+                r.remove_selected();
+                ui.close();
             }
-            let last = match &r.macros {
-                Err(e) => e.clone(),
-                Ok(_) => r.last_exit.clone().map(|e| format!("Last run: {e}")).unwrap_or_default(),
-            };
-            if !last.is_empty() {
-                ui.separator();
-                ui.label(theme::caption(ui, last));
-            }
-        },
-    );
+        } else if let Some(what) = deletable {
+            delete_macro(ui, r, what);
+        }
+        let last = match &r.macros {
+            Err(e) => e.clone(),
+            Ok(_) => r.last_exit.clone().map(|e| format!("Last run: {e}")).unwrap_or_default(),
+        };
+        if !last.is_empty() {
+            ui.separator();
+            ui.label(theme::caption(ui, last));
+        }
+    };
+    let about = "Repeat, time limit, what to do afterwards, start time";
+    theme::icon_menu(ui, icon::SLIDERS, about, egui::PopupCloseBehavior::CloseOnClickOutside, menu);
     // the settings that change what ▶ does stay visible without opening the menu
     let mut summary = Vec::new();
     if recording {
@@ -445,6 +471,50 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
     rec.clicked()
 }
 
+/// The macro's own options, one in a row.
+pub(crate) fn option_rows(ui: &mut egui::Ui, own: &[options::Opt], values: &mut options::Values) {
+    egui::Grid::new("own_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+        for o in own {
+            let Some(value) = values.get_mut(&o.key) else { continue };
+            ui.label(&o.label);
+            match &o.kind {
+                options::Kind::Number { min, max } => {
+                    let mut n = value.as_i64().unwrap_or(*min);
+                    if theme::stepper(ui, &o.label, &mut n, *min, *max) {
+                        *value = n.into();
+                    }
+                }
+                options::Kind::Switch => {
+                    let mut on = value.as_bool().unwrap_or_default();
+                    if theme::segmented(ui, &mut on, &[(false, "Off"), (true, "On")]) {
+                        *value = on.into();
+                    }
+                }
+                options::Kind::Choice(all) => {
+                    let mut i = all.iter().position(|c| value == c).unwrap_or_default();
+                    let choices: Vec<_> = all.iter().enumerate().map(|(i, c)| (i, c.as_str())).collect();
+                    let before = i;
+                    if all.len() <= 4 && all.iter().map(|c| c.chars().count()).sum::<usize>() <= 24 {
+                        theme::segmented(ui, &mut i, &choices);
+                    } else {
+                        egui::ComboBox::from_id_salt(&o.key).selected_text(&all[i]).width(180.0).show_ui(ui, |ui| {
+                            for (n, c) in choices {
+                                if theme::menu_choice(ui, i == n, c).clicked() {
+                                    i = n;
+                                }
+                            }
+                        });
+                    }
+                    if i != before {
+                        *value = all[i].clone().into();
+                    }
+                }
+            }
+            ui.end_row();
+        }
+    });
+}
+
 /// A chosen folder without a macro in it: the command to run there, or why it cannot be added.
 pub(crate) fn adding_row(ui: &mut egui::Ui, r: &mut Runner) {
     let Some(a) = &mut r.adding else { return };
@@ -473,18 +543,17 @@ pub(crate) fn adding_row(ui: &mut egui::Ui, r: &mut Runner) {
     }
 }
 
-/// Delete for a recording, with a second click to confirm.
-fn delete_recording(ui: &mut egui::Ui, r: &mut Runner) {
+/// Delete for a recording or a macro by an AI, with a second click to confirm.
+fn delete_macro(ui: &mut egui::Ui, r: &mut Runner, what: &str) {
     let t = theme::tokens(ui);
-    let id = ui.scope_id().with("delete_recording_confirm");
+    let id = ui.scope_id().with("delete_macro_confirm");
     let name = r.macros.as_ref().ok().and_then(|l| l.get(r.selected)).map(|m| m.name.clone()).unwrap_or_default();
     // the confirmation belongs to one macro: picking another one cancels it
     let confirming = ui.data(|d| d.get_temp::<String>(id)).is_some_and(|n| n == name);
     ui.separator();
     if !confirming {
-        let b =
-            egui::Button::new(egui::RichText::new(format!("{}  Delete recording", icon::TRASH)).color(t.danger_text))
-                .frame_when_inactive(false);
+        let b = egui::Button::new(egui::RichText::new(format!("{}  Delete {what}", icon::TRASH)).color(t.danger_text))
+            .frame_when_inactive(false);
         if ui.add(b).clicked() {
             ui.data_mut(|d| d.insert_temp(id, name));
         }
@@ -651,9 +720,69 @@ mod tests {
         }
     }
 
+    /// The macro's own options have a button and a menu to themselves, and what is chosen is on the button.
+    #[test]
+    fn a_macros_own_options_are_set_in_the_menu() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let options = serde_json::json!([
+            {"key": "earth", "label": "땅", "max": 99}, {"key": "water", "label": "물", "max": 99},
+            {"key": "fire", "label": "불", "max": 99}, {"key": "wind", "label": "바람", "max": 99},
+            {"key": "king", "label": "왕", "max": 99}, {"key": "then", "label": "실패하면", "choices": ["계속", "멈춤"]},
+        ]);
+        let def = serde_json::json!({"name": "조불", "cmd": "x", "limit_min": 60, "options": options});
+        let r = Runner::new(Ok(vec![crate::macros::macro_def(&def, None, None).unwrap()]), Vec::new(), 0);
+        let mut h =
+            Harness::builder().with_size(egui::vec2(760.0, 560.0)).with_accessibility_check(false).build_ui_state(
+                |ui, r: &mut Runner| {
+                    crate::app::setup_fonts(ui.ctx());
+                    theme::apply(ui.ctx());
+                    ui.horizontal(|ui| macro_widget(ui, r, true));
+                },
+                r,
+            );
+        h.run_steps(3);
+        // nothing chosen yet: the button says what there is
+        h.get_by_label_contains("땅 0 · 물 0").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Stop after").is_none(), "only the macro's own");
+        for (button, times) in [("땅: ten more", 1), ("물: one more", 5), ("왕: one more", 3), ("왕: one less", 1)]
+        {
+            for _ in 0..times {
+                h.get_by_label(button).click();
+                h.run_steps(2);
+            }
+        }
+        h.get_by_label("멈춤").click();
+        h.run_steps(3);
+        let v = &h.state().plan.values;
+        assert_eq!(
+            (&v["earth"], &v["water"], &v["king"], &v["then"]),
+            (&10.into(), &5.into(), &2.into(), &"멈춤".into())
+        );
+        assert!(h.query_by_label_contains("땅 10 · 물 5 · 왕 2").is_some());
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_OPTIONS") {
+            h.render().unwrap().save(to).unwrap();
+        }
+        h.get_by_label("땅: back to 0").click();
+        h.run_steps(3);
+        assert_eq!(h.state().plan.values["earth"], 0);
+        // what every macro has is in the other menu
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        h.get_by_label(icon::SLIDERS).click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Stop after").is_some() && h.query_by_label("땅: one more").is_none());
+        // and a macro that asks for nothing has no button for it
+        let plain = serde_json::json!({"name": "plain", "cmd": "x"});
+        let plain = crate::macros::macro_def(&plain, None, None).unwrap();
+        *h.state_mut() = Runner::new(Ok(vec![plain]), Vec::new(), 0);
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("물 5").is_none() && h.query_by_label(icon::SLIDERS).is_some());
+    }
+
     #[test]
     fn run_summary_says_what_play_will_do() {
-        let plan = |repeat, limit_min, after| Plan { repeat, limit_min, after };
+        let plan = |repeat, limit_min, after| Plan { repeat, limit_min, after, ..Plan::default() };
         assert_eq!(
             run_summary(&plan(0, 0, After::Nothing), true),
             "Plays the recording over and over until you stop it."

@@ -3,7 +3,9 @@
 use eframe::egui::{self, Ui};
 
 use crate::ui::theme::{self, icon};
-use crate::ui::viewer::guide_panel::chat_view::{self, Answer, Can, ChatRow, Composer, Install, SignIn, Step, Turn};
+use crate::ui::viewer::guide_panel::chat_view::{
+    self, Answer, Asks, Can, ChatRow, Composer, Install, SignIn, Step, Turn,
+};
 
 /// As the panel gets them from the app
 const AIS: [&str; 2] = ["Codex", "Claude"];
@@ -11,10 +13,12 @@ const AIS: [&str; 2] = ["Codex", "Claude"];
 const PANEL: egui::Vec2 = egui::vec2(400.0, 720.0);
 const SPACE: f32 = 16.0;
 #[cfg(test)]
-pub(super) const SIZE: egui::Vec2 = egui::vec2(4.0 * PANEL.x + 7.0 * SPACE, 3.0 * PANEL.y + 240.0);
+pub(super) const SIZE: egui::Vec2 = egui::vec2(4.0 * PANEL.x + 7.0 * SPACE, 4.0 * PANEL.y + 300.0);
 
 const PLAN: &str =
     "# Before leaving town\n- [x] Check the guild board\n- [ ] Restock in town\n- [ ] Save before leaving";
+
+const SCRIPT: &str = "from psconnector import PS\n\nSLOTS = [(484, 554, 72, 72), (564, 554, 72, 72)]\nSYMBOLS = ('cross', 'circle', 'square', 'triangle')\n\n\ndef read(ps, slot):\n    found = {s: ps.find(s + '.png', region=slot, at_least=0.5) for s in SYMBOLS}\n    alike, symbol = max((at[2] if at else 0, s) for s, at in found.items())\n    return symbol if alike > 0.9 else None\n\n\nwith PS() as ps:\n    while not ps.should_stop():\n        row = [read(ps, slot) for slot in SLOTS]\n        if all(row):\n            ps.taps(*row)\n";
 
 struct Screen {
     /// What the picture shows, for whoever judges it
@@ -24,6 +28,7 @@ struct Screen {
     page: Option<&'static str>,
     ai: &'static str,
     bottom: Bottom,
+    asks: Option<Asks<'static>>,
     text: String,
 }
 
@@ -48,6 +53,7 @@ fn turn(question: &str, by: &'static str, steps: Vec<Step>, state: Answer) -> Tu
         steps,
         undo: Vec::new(),
         undo_settings: false,
+        undo_macros: Vec::new(),
         state,
         view: Default::default(),
     }
@@ -62,6 +68,7 @@ impl Screens {
             page: None,
             ai: "Codex",
             bottom: Bottom::Composer,
+            asks: None,
             text: String::new(),
         };
         let route = || {
@@ -150,6 +157,83 @@ impl Screens {
                 bottom: Bottom::Installing,
                 ..screen("12. A change to a note can be undone; an AI being installed")
             },
+            Screen {
+                turns: vec![Turn {
+                    undo_macros: vec!["Carving".into()],
+                    ..turn(
+                        "The carving macro stops at the last row, fix it",
+                        "Codex",
+                        vec![
+                            Step::ReadMacro("Carving".into()),
+                            Step::Installed("text-kor".into()),
+                            Step::Watched,
+                            Step::SavedMacro("Carving".into()),
+                            Step::Tested("Carving".into(), true),
+                        ],
+                        Answer::Done("It now reads the last row too. Start it from the macro list in the bar.".into()),
+                    )
+                }],
+                ..screen("13. A change to a macro can be undone")
+            },
+            Screen {
+                turns: vec![turn(
+                    "Try the carving macro for five minutes",
+                    "Codex",
+                    vec![Step::ReadMacro("Carving".into()), Step::Screen],
+                    Answer::Working("The carving table is open. I'll start the macro.".into()),
+                )],
+                asks: Some(Asks {
+                    title: "Run Carving?",
+                    about: "Written by an AI. Runs for up to 5 min, then has 2 min to finish. Then the PS5 goes to rest mode.",
+                    yes: "Run",
+                    deletes: false,
+                    script: Some(SCRIPT),
+                    viewing: false,
+                }),
+                ..screen("14. A macro runs only with a yes, each time")
+            },
+            Screen {
+                turns: vec![turn(
+                    "Try the carving macro for five minutes",
+                    "Codex",
+                    vec![Step::ReadMacro("Carving".into()), Step::Screen],
+                    Answer::Working("The carving table is open. I'll start the macro.".into()),
+                )],
+                asks: Some(Asks {
+                    title: "Run Carving?",
+                    about: "Written by an AI. No time limit: it runs until it ends or you stop it in the bar.",
+                    yes: "Run",
+                    deletes: false,
+                    script: Some(SCRIPT),
+                    viewing: true,
+                }),
+                ..screen("15. The same with its script")
+            },
+            Screen {
+                turns: vec![
+                    turn(
+                        "Try the carving macro for five minutes",
+                        "Codex",
+                        vec![Step::Ran("Carving".into())],
+                        Answer::Done("It is running. It stops by itself after five minutes.".into()),
+                    ),
+                    turn(
+                        "Delete the old fishing macro",
+                        "Codex",
+                        vec![],
+                        Answer::Working("I'll ask you to confirm that.".into()),
+                    ),
+                ],
+                asks: Some(Asks {
+                    title: "Delete Fishing?",
+                    about: "The whole macro with its pictures and what it kept. It goes to the Trash.",
+                    yes: "Delete",
+                    deletes: true,
+                    script: None,
+                    viewing: false,
+                }),
+                ..screen("16. So does deleting one it wrote")
+            },
         ])
     }
 
@@ -209,6 +293,10 @@ fn panel(ui: &mut Ui, s: &mut Screen) {
         ui,
         |ui| {
             ui.add_space(theme::size::GAP);
+            if let Some(asks) = &s.asks {
+                chat_view::asks(ui, asks);
+                ui.add_space(theme::size::GAP_SMALL);
+            }
             match &mut s.bottom {
                 Bottom::SignIn => {
                     chat_view::sign_in(ui, s.ai, &AIS, SignIn::Out);
@@ -241,7 +329,8 @@ fn panel(ui: &mut Ui, s: &mut Screen) {
                         accounts: true,
                         installs: true,
                         screen: true,
-                        controller: s.turns.iter().any(|t| t.steps.iter().any(|step| matches!(step, Step::Played))),
+                        controller: s.asks.is_some()
+                            || s.turns.iter().any(|t| t.steps.iter().any(|step| matches!(step, Step::Played))),
                         busy,
                         ready,
                     };

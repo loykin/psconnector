@@ -17,6 +17,13 @@ pub(crate) enum Mode {
         path: PathBuf,
         repeat: Option<u32>,
     },
+    /// `--script FOLDER [--approved DIGEST]`: run that macro's script in Pocketbox against a running window (a macro
+    /// process), only while its files have the digest
+    Script {
+        folder: PathBuf,
+        #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+        approved: Option<String>,
+    },
     Window(Args),
 }
 
@@ -61,6 +68,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode> {
                 _ => None,
             };
             return Ok(Mode::Replay { path, repeat });
+        }
+        Some("--script") => {
+            let folder = all.get(1).ok_or_else(|| anyhow!("--script needs a macro's folder"))?.into();
+            let approved = match all.get(2).map(String::as_str) {
+                Some("--approved") => Some(all.get(3).ok_or_else(|| anyhow!("--approved needs a digest"))?.clone()),
+                _ => None,
+            };
+            return Ok(Mode::Script { folder, approved });
         }
         _ => {}
     }
@@ -135,6 +150,18 @@ mod tests {
         assert!(window(&["--for", "30"]).is_err());
         assert!(window(&["--quality", "4k"]).is_err());
         assert!(window(&["--port"]).is_err());
+    }
+
+    #[test]
+    fn script_mode() {
+        let script = |args: &[&str]| parse(args.iter().map(|s| s.to_string()));
+        assert!(
+            matches!(script(&["--script", "lap"]).unwrap(), Mode::Script { folder, approved: None } if folder == *"lap")
+        );
+        let approved = script(&["--script", "lap", "--approved", "ab"]).unwrap();
+        assert!(matches!(approved, Mode::Script { approved: Some(d), .. } if d == "ab"));
+        assert!(script(&["--script", "lap", "--approved"]).is_err());
+        assert!(parse(["--script".to_string()]).is_err());
     }
 
     #[test]

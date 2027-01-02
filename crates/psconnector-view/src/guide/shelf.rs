@@ -2,6 +2,7 @@
 //! conversation, whichever AI answers. The disk is read once into memory and every change is written behind
 //! it, so nothing here waits for a guest except [`Shelf::wait`] and [`flush`].
 
+use crate::macros::keep::Saved as SavedMacro;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::docs::{doc_name, plain_name};
 use crate::agent::Stop;
+use crate::agent::card::Card;
 use crate::agent::notes::{Change, Disk, Saved};
 
 /// Changes this close together are written at once (typing a draft)
@@ -86,6 +88,9 @@ pub(crate) struct Said {
     /// The app's settings changed for it, to give them back
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) settings: Vec<crate::options::Change>,
+    /// The macros saved for it, as they were before and after
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) macros: Vec<SavedMacro>,
     pub(crate) reply: Reply,
 }
 
@@ -113,6 +118,20 @@ pub(crate) enum Did {
     Played,
     Read(String),
     Wrote(String),
+    /// Looked at how a macro works
+    ReadMacro(String),
+    SavedMacro(String),
+    /// Recorded the screen and what was pressed
+    Watched,
+    /// For macros
+    Installed(String),
+    /// Tried a macro against a recording, and whether it did the same
+    Tested(String, bool),
+    /// Started a macro, which the player approved
+    Ran(String),
+    StoppedMacro(String),
+    /// With the player's approval
+    DeletedMacro(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,7 +159,7 @@ impl Talk {
         for t in &mut self.turns {
             let did = t.did.iter_mut().filter_map(|d| match d {
                 Did::Read(name) | Did::Wrote(name) => Some(name),
-                Did::Screen | Did::Played => None,
+                _ => None,
             });
             for name in did.chain(t.changed.iter_mut().map(|c| &mut c.name)).filter(|n| *n == from) {
                 to.clone_into(name);
@@ -178,6 +197,8 @@ struct Inner {
     stop: Stop,
     /// What the AI says it is doing for the answer under way; not kept
     saying: String,
+    /// What it waits for the player to approve; not kept
+    card: Option<Arc<Card>>,
     /// Files not on the disk as they are here
     dirty: BTreeSet<String>,
     wipe: bool,
@@ -234,6 +255,7 @@ impl Shelf {
             aside: None,
             stop: Stop::default(),
             saying: String::new(),
+            card: None,
             dirty: BTreeSet::new(),
             wipe: false,
             writing: false,
@@ -501,12 +523,16 @@ impl Shelf {
                 did: Vec::new(),
                 changed: Vec::new(),
                 settings: Vec::new(),
+                macros: Vec::new(),
                 reply: Reply::Working,
             });
             let over = t.turns.len().saturating_sub(TURNS_KEPT);
             t.turns.drain(..over);
             let old = t.turns.len().saturating_sub(TURNS_UNDONE);
-            t.turns[..old].iter_mut().for_each(|t| t.changed.clear());
+            t.turns[..old].iter_mut().for_each(|t| {
+                t.changed.clear();
+                t.macros.clear();
+            });
             i.stop = Stop::default();
             i.saying.clear();
             Ok((n, i.stop.clone()))
@@ -570,6 +596,30 @@ impl Shelf {
         });
     }
 
+    /// An AI saved a macro for question `n`.
+    pub(crate) fn macro_saved(self: &Arc<Self>, n: u64, new: SavedMacro) {
+        let _ = self.change([CHAT.into()], |i| {
+            let Some(t) = i.talk.turn(n) else { return Ok(()) };
+            match t.macros.iter_mut().find(|m| m.name == new.name) {
+                // the next step of the same change
+                Some(m) if new.before.as_ref() == Some(&m.after) => m.after = new.after,
+                Some(m) => *m = new,
+                None => t.macros.push(new),
+            }
+            Ok(())
+        });
+    }
+
+    /// The macro `name` is what it was before question `n`.
+    pub(crate) fn macro_undone(self: &Arc<Self>, n: u64, name: &str) {
+        let _ = self.change([CHAT.into()], |i| {
+            if let Some(t) = i.talk.turn(n) {
+                t.macros.retain(|m| m.name != name);
+            }
+            Ok(())
+        });
+    }
+
     /// The settings of question `n` have what they had before it.
     pub(crate) fn settings_undone(self: &Arc<Self>, n: u64) {
         let _ = self.change([CHAT.into()], |i| {
@@ -612,6 +662,30 @@ impl Shelf {
         });
     }
 
+    /// Puts a card before the player for question `n`. False when nobody waits for its answer any more.
+    pub(crate) fn put_card(self: &Arc<Self>, n: u64, card: &Arc<Card>) -> bool {
+        let put = self.change([], |i| {
+            let waits = i.talk.turn(n).is_some_and(|t| t.reply == Reply::Working);
+            if waits {
+                i.card = Some(card.clone());
+            }
+            Ok(waits)
+        });
+        put.unwrap_or(false)
+    }
+
+    /// Takes this card away, and no other.
+    pub(crate) fn take_card(self: &Arc<Self>, card: &Arc<Card>) {
+        let _ = self.change([], |i| {
+            i.card.take_if(|c| Arc::ptr_eq(c, card));
+            Ok(())
+        });
+    }
+
+    pub(crate) fn card(&self) -> Option<Arc<Card>> {
+        self.lock().card.clone()
+    }
+
     pub(crate) fn saying(&self) -> String {
         self.lock().saying.clone()
     }
@@ -640,6 +714,7 @@ impl Shelf {
     pub(crate) fn stop(self: &Arc<Self>) {
         let _ = self.change([CHAT.into()], |i| {
             i.stop.now();
+            i.card = None;
             for t in i.talk.turns.iter_mut().filter(|t| t.reply == Reply::Working) {
                 t.reply = Reply::Stopped;
             }
@@ -726,6 +801,7 @@ impl Shelf {
                     did: Vec::new(),
                     changed: Vec::new(),
                     settings: Vec::new(),
+                    macros: Vec::new(),
                     reply,
                 });
             }

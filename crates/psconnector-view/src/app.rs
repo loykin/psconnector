@@ -287,6 +287,7 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
     }
     theme::add_icon_font(&mut fonts);
     theme::add_number_font(&mut fonts);
+    theme::add_code_font(&mut fonts);
     ctx.set_fonts(fonts);
 }
 

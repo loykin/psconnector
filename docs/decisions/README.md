@@ -12,3 +12,4 @@ in a [playbook](../playbooks/), which links back here.
 | [0004](0004-guide-panel.md) | A guide panel that knows the game and the place, open to AI through the command port | Accepted; step 1 done; the Notes tab superseded by 0005 |
 | [0005](0005-notebook.md) | Notes are a searchable notebook with drafts and a Markdown editor | Accepted |
 | [0006](0006-embedded-pocketbox.md) | Embed Pocketbox and install agents on personal disks | Proposed |
+| [0007](0007-macros-by-ai.md) | Macros an AI writes run as scripts in Pocketbox, and the player approves each run | Accepted; steps 1 to 5 of 6 built |

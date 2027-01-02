@@ -10,10 +10,11 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use crate::macros::record::Recorder;
 use crate::session::Shared;
 
 /// Longest one call may take: the program waits for it, and the player may want to say something
-const LONGEST: f64 = 20.0;
+pub(super) const LONGEST: f64 = 20.0;
 const STEPS: usize = 40;
 /// Between two presses, for the game to see two
 const GAP: f64 = 0.12;
@@ -67,10 +68,10 @@ enum Step {
 }
 
 impl Step {
-    fn read(v: &Value) -> Result<Self> {
+    fn read(v: &Value, longest: f64) -> Result<Self> {
         let seconds = |key: &str, without: f64| match &v[key] {
             Value::Null => Ok(without),
-            s => s.as_f64().filter(|s| (0.0..=LONGEST).contains(s)).with_context(|| format!("{key} is in seconds.")),
+            s => s.as_f64().filter(|s| (0.0..=longest).contains(s)).with_context(|| format!("{key} is in seconds.")),
         };
         if let Some(names) = v["button"].as_str() {
             let buttons = names.split('+').map(|name| {
@@ -108,23 +109,41 @@ impl Step {
     }
 }
 
-fn read(steps: &Value) -> Result<Vec<Step>> {
+fn read(steps: &Value, longest: f64) -> Result<Vec<Step>> {
     let steps = steps.as_array().context("Missing steps.")?;
     ensure!((1..=STEPS).contains(&steps.len()), "Give 1 to {STEPS} steps.");
-    let mut steps = steps.iter().map(Step::read).collect::<Result<Vec<_>>>()?;
+    let mut steps = steps.iter().map(|s| Step::read(s, longest)).collect::<Result<Vec<_>>>()?;
     if steps.last() != Some(&Step::Look) {
         steps.push(Step::Look);
     }
     let looks = steps.iter().filter(|s| **s == Step::Look).count();
     ensure!(looks <= PICTURES, "One call brings at most {PICTURES} pictures, with the one at its end.");
     let all: f64 = steps.iter().map(Step::seconds).sum();
-    ensure!(all <= LONGEST, "These steps take {all:.0} s. One call may take {LONGEST:.0} s.");
+    ensure!(all <= longest, "These steps take {all:.0} s. One call may take {longest:.0} s.");
     Ok(steps)
+}
+
+/// A pad that also writes down what an AI does on it.
+struct Told<'a> {
+    pad: &'a dyn Pad,
+    recorder: &'a Recorder,
+}
+
+impl Told<'_> {
+    fn button(&self, b: Button, down: bool) {
+        self.pad.button(b, down);
+        self.recorder.sent_button(b, down);
+    }
+
+    fn stick(&self, right: bool, x: f32, y: f32) {
+        self.pad.stick(right, x, y);
+        self.recorder.sent_stick(right, x, y);
+    }
 }
 
 /// What is held now; let go when this goes away, also with a panic.
 struct Held<'a> {
-    pad: &'a dyn Pad,
+    pad: &'a Told<'a>,
     buttons: BTreeSet<u8>,
     sticks: [bool; 2],
 }
@@ -162,15 +181,22 @@ impl Controller {
         Self { pad: Box::new(Ps5(shared)), allowed, moves: None }
     }
 
+    /// Whether the player still lets it.
+    pub(super) fn is_allowed(&self) -> bool {
+        self.allowed.load(Ordering::Acquire)
+    }
+
     /// Plays the steps of one call. `active` is whether the question is still one to answer, `look` takes a picture:
-    /// where a step asks for it, and at the end.
+    /// where a step asks for it, and at the end. They may take `longest` seconds.
     pub(super) fn play(
         &mut self,
         steps: &Value,
+        longest: f64,
+        recorder: &Recorder,
         active: &dyn Fn() -> bool,
         look: &mut dyn FnMut() -> Result<()>,
     ) -> Result<()> {
-        let steps = read(steps)?;
+        let steps = read(steps, longest)?;
         let before = *self.moves.get_or_insert_with(|| self.pad.moves());
         let may = || {
             ensure!(active(), "The player stopped this, chose another game or ended the session.");
@@ -190,7 +216,8 @@ impl Controller {
                 std::thread::sleep(left.min(TICK));
             }
         };
-        let mut held = Held { pad: &*self.pad, buttons: BTreeSet::new(), sticks: [false; 2] };
+        let pad = Told { pad: &*self.pad, recorder };
+        let mut held = Held { pad: &pad, buttons: BTreeSet::new(), sticks: [false; 2] };
         may()?;
         for step in steps {
             match step {
@@ -198,7 +225,7 @@ impl Controller {
                     for _ in 0..times {
                         for &b in &buttons {
                             held.buttons.insert(b as u8);
-                            self.pad.button(b, true);
+                            pad.button(b, true);
                         }
                         wait(hold)?;
                         held.let_go();
@@ -207,7 +234,7 @@ impl Controller {
                 }
                 Step::Stick { right, x, y, hold } => {
                     held.sticks[usize::from(right)] = true;
-                    self.pad.stick(right, x, y);
+                    pad.stick(right, x, y);
                     wait(hold)?;
                     held.let_go();
                 }
@@ -272,7 +299,11 @@ pub(super) mod tests {
 
     impl Fake {
         pub(in crate::agent) fn controller(&self) -> Controller {
-            Controller { pad: Box::new(self.clone()), allowed: Arc::new(AtomicBool::new(true)), moves: None }
+            self.allowed_by(Arc::new(AtomicBool::new(true)))
+        }
+
+        pub(in crate::agent) fn allowed_by(&self, allowed: Arc<AtomicBool>) -> Controller {
+            Controller { pad: Box::new(self.clone()), allowed, moves: None }
         }
 
         fn log(&self) -> Vec<String> {
@@ -295,7 +326,7 @@ pub(super) mod tests {
             looks += 1;
             Ok(())
         };
-        pad.controller().play(&steps, &|| true, &mut look).unwrap();
+        pad.controller().play(&steps, LONGEST, &Recorder::default(), &|| true, &mut look).unwrap();
         assert_eq!(looks, 2, "the one asked for and the one at the end");
         let log = pad.log();
         assert_eq!(log[..4], ["+down", "-down", "+down", "-down"]);
@@ -315,9 +346,14 @@ pub(super) mod tests {
             json!({"wait": -1}),
             json!({"button": "cross", "hold": 1, "times": 50}),
         ] {
-            assert!(pad.controller().play(&json!([{"button": "up"}, bad]), &|| true, &mut || Ok(())).is_err(), "{bad}");
+            assert!(
+                pad.controller()
+                    .play(&json!([{"button": "up"}, bad]), LONGEST, &Recorder::default(), &|| true, &mut || Ok(()))
+                    .is_err(),
+                "{bad}"
+            );
         }
-        assert!(pad.controller().play(&json!([]), &|| true, &mut || Ok(())).is_err());
+        assert!(pad.controller().play(&json!([]), LONGEST, &Recorder::default(), &|| true, &mut || Ok(())).is_err());
         assert!(pad.log().is_empty());
     }
 
@@ -340,12 +376,18 @@ pub(super) mod tests {
                         _ => pad.macro_on.store(true, Ordering::SeqCst),
                     }
                 });
-                assert!(c.play(&long, &|| !stopped.load(Ordering::SeqCst), &mut || Ok(())).is_err());
+                assert!(
+                    c.play(&long, LONGEST, &Recorder::default(), &|| !stopped.load(Ordering::SeqCst), &mut || Ok(()))
+                        .is_err()
+                );
             });
             assert!(started.elapsed() < Duration::from_secs(1));
             assert_eq!(pad.log(), ["+r2", "-r2"]);
             if end == 2 {
-                assert!(c.play(&json!([{"button": "up"}]), &|| true, &mut || Ok(())).is_err());
+                assert!(
+                    c.play(&json!([{"button": "up"}]), LONGEST, &Recorder::default(), &|| true, &mut || Ok(()))
+                        .is_err()
+                );
                 assert_eq!(pad.log().len(), 2);
             }
         }

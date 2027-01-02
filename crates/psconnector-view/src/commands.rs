@@ -55,6 +55,20 @@ fn image(width: usize, height: usize, rgb: &[u8]) -> Result<Reply> {
     Ok(Reply::Bytes(out))
 }
 
+/// The pixels of `region` = [x, y, w, h], which is in 1280 × 720 coordinates whatever the picture's size. None when
+/// nothing of it is in the picture.
+pub(crate) fn part(width: usize, height: usize, rgb: &[u8], region: [u32; 4]) -> Option<(usize, usize, Vec<u8>)> {
+    let [x, y, w, h] = region.map(|v| v as usize);
+    let across = |v: usize| (v * width / 1280).min(width);
+    let down = |v: usize| (v * height / 720).min(height);
+    let (x0, x1, y0, y1) = (across(x), across(x + w), down(y), down(y + h));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let rows = (y0..y1).flat_map(|row| &rgb[(row * width + x0) * 3..(row * width + x1) * 3]);
+    Some((x1 - x0, y1 - y0, rows.copied().collect()))
+}
+
 pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
     let command = Command::parse_line(line)?;
     let command_changes_guide = matches!(command, Command::GuideOpen(_));
@@ -84,9 +98,12 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
             c.touch(id, false, x, y);
         }
         Command::ReleaseAll => sh.release_all(),
-        Command::Frame => {
+        Command::Frame { region } => {
             let f = frame()?;
-            return image(f.width, f.height, f.rgb());
+            let Some(region) = region else { return image(f.width, f.height, f.rgb()) };
+            let (w, h, rgb) =
+                part(f.width, f.height, f.rgb(), region).ok_or_else(|| anyhow!("nothing in that region"))?;
+            return image(w, h, &rgb);
         }
         Command::Thumb { region } => {
             let f = frame()?;
@@ -282,6 +299,9 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         Command::MacroStatus { lines } => {
             return text(format!("ok {}", sh.runner.lock().unwrap().status_json(lines)));
         }
+        Command::MacroRead { .. } | Command::MacroSave { .. } | Command::MacroDelete(_) | Command::MacroTest { .. } => {
+            return write_macros(command, sh).await;
+        }
         Command::GuideContext => return text(format!("ok {}", sh.guide.lock().unwrap().context_json())),
         Command::GuideOpen(url) => sh.guide.lock().unwrap().open_url(&url, 0.0).map_err(|e| anyhow!(e))?,
         Command::GuideSearch(words) => {
@@ -339,6 +359,28 @@ pub(crate) async fn handle(line: &str, sh: &Arc<Shared>) -> Result<Reply> {
         repaint(sh);
     }
     text("ok")
+}
+
+/// What is done with macros an AI writes. The window goes on meanwhile: a trial takes minutes.
+#[cfg(feature = "ai-chat")]
+async fn write_macros(command: Command, sh: &Arc<Shared>) -> Result<Reply> {
+    use crate::macros::{keep::Kept, port::Desk, watch::Watches};
+    let sh = sh.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        let game = sh.guide.lock().unwrap().profile().map(|p| p.id.clone());
+        let stop = || sh.ended.load(Ordering::Acquire) || sh.leave.load(Ordering::Acquire);
+        let (kept, watches) = (Kept::now(), Watches::usual());
+        let desk = Desk { kept, watches, runner: &sh.runner, changed: &|r| r.reload(), game, stop: &stop };
+        let answer = desk.answer(&command);
+        repaint(&sh);
+        answer
+    });
+    text(format!("ok {}", answer.await??))
+}
+
+#[cfg(not(feature = "ai-chat"))]
+async fn write_macros(_: Command, _: &Arc<Shared>) -> Result<Reply> {
+    bail!("this PsConnector was built without AI Chat, which these commands are part of")
 }
 
 /// The current game's documents, once they are read. The guide is not held meanwhile: the window draws it.
@@ -517,4 +559,28 @@ async fn latency_probe(
         "all_ms": times.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>(),
     })
     .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part;
+
+    #[test]
+    fn a_region_means_the_same_at_every_size() {
+        // each pixel says where it is
+        let screen = |w: usize, h: usize| -> Vec<u8> {
+            (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x * 128 / w) as u8, (y * 72 / h) as u8, 0])).collect()
+        };
+        for (w, h) in [(640, 360), (1280, 720), (1920, 1080)] {
+            let (pw, ph, rgb) = part(w, h, &screen(w, h), [320, 180, 640, 360]).unwrap();
+            assert_eq!((pw, ph, rgb.len()), (w / 2, h / 2, w * h / 4 * 3));
+            assert_eq!(rgb[..3], [32, 18, 0]);
+            assert_eq!(rgb[rgb.len() - 3..], [95, 53, 0]);
+        }
+        let all = screen(1280, 720);
+        assert_eq!(part(1280, 720, &all, [1200, 700, 500, 500]).unwrap().0, 80);
+        assert_eq!(part(1280, 720, &all, [0, 0, u32::MAX, u32::MAX]).unwrap().2, all);
+        assert!(part(1280, 720, &all, [1280, 0, 10, 10]).is_none());
+        assert!(part(1280, 720, &all, [5, 5, 0, 10]).is_none());
+    }
 }

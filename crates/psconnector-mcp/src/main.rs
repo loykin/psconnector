@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! claude mcp add psconnector -- /path/to/psconnector-mcp                # screen, OSD, macro status only
-//! claude mcp add psconnector -- /path/to/psconnector-mcp --allow-input  # plus buttons, sticks, running macros, rest mode
+//! claude mcp add psconnector -- /path/to/psconnector-mcp --allow-input  # plus buttons, sticks, running and writing macros, rest mode
 //! ```
 //! Options: `--port 8650` (psconnector-view command port), `--host 192.168.x.x` (for wake-up; defaults to the
 //! console psconnector-view connected to last)
@@ -34,9 +34,13 @@ const INSTRUCTIONS: &str = "Tools to see a PS5 Remote Play screen and control it
 - Sticks: which=left|right, x and y in -1.0..1.0 (up is negative). With duration, the stick is held that long and then centered.
 - Input is sent in order; psconnector-view encrypts and sends everything from one place. release_all releases everything at once.
 - Macros (the list in the psconnector-view bar) can be handled with macro_list / macro_run (with optional time limit, rest mode afterwards, start time) / macro_stop / macro_status.
+- Writing a macro, a Python script that reads the screen and presses buttons, when the user asks for one: macro_read without a name says how one is written; macro_save keeps it, macro_test tries it against a recording of the game without touching the PS5, macro_delete deletes it. You change and delete only macros an AI made; the user's own you can read.
 - Settings: settings lists every setting of psconnector-view with its value and what it can be; settings_set changes them and keeps them. Change only what the user asked for, and say what it was before.
 - Guide panel (beside the stream): guide_context says the game and the place as the panel knows them; guide_suggest_game suggests which game is played (the player confirms it; only the player chooses the game); guide_set_place records where the player is; guide_open / guide_search show a page there; the current game's bookmarks (guide_bookmarks, guide_bookmark_add, guide_bookmark_remove) and Markdown documents in its Notes tab (guide_docs, guide_doc_read, guide_doc_write, guide_doc_append, guide_doc_check; headings, lists, - [ ] checklists, links) are yours to read and add to.
 - psconnector-view must be running (it owns the PS5 connection).";
+
+/// How long a macro's trial may take, with what is installed for it
+const TRIAL: Duration = Duration::from_secs(900);
 
 /// Connection to the psconnector-view command port (connects on first use, reconnects after errors)
 struct Port {
@@ -68,10 +72,14 @@ impl Port {
 
     /// Sends one command and returns what follows 'ok'
     async fn call(&self, command: &Command) -> Result<String> {
+        self.call_within(command, Duration::from_secs(10)).await
+    }
+
+    async fn call_within(&self, command: &Command, wait: Duration) -> Result<String> {
         self.with(async |r, w| {
             w.write_all(command.to_line().as_bytes()).await?;
             let mut line = String::new();
-            tokio::time::timeout(Duration::from_secs(10), r.read_line(&mut line))
+            tokio::time::timeout(wait, r.read_line(&mut line))
                 .await
                 .map_err(|_| anyhow!("timed out waiting for psconnector-view"))??;
             Ok(psconnector_protocol::parse_reply(&line).map_err(|e| anyhow!(e))?.to_string())
@@ -81,7 +89,7 @@ impl Port {
 
     async fn frame(&self) -> Result<(usize, usize, Vec<u8>)> {
         self.with(async |r, w| {
-            w.write_all(Command::Frame.to_line().as_bytes()).await?;
+            w.write_all(Command::Frame { region: None }.to_line().as_bytes()).await?;
             let mut line = String::new();
             r.read_line(&mut line).await?;
             let (w_, h_, n) = psconnector_protocol::parse_image_header(&line).map_err(|e| anyhow!(e))?;
@@ -182,12 +190,56 @@ struct RunArgs {
     after: Option<String>,
     /// Start later instead of now: local "HH:MM" (today, or tomorrow if past) or "+MINUTES".
     at: Option<String>,
+    /// For the options macro_list gives for it: each key with its value, e.g. {"count": 10}. Defaults where omitted.
+    values: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct StatusArgs {
     /// Number of macro output lines to include. Default 10
     lines: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MacroReadArgs {
+    /// Macro name as macro_list gives it. Omit for how a macro is written and what a script can call.
+    name: Option<String>,
+    /// One of its files, such as main.py or data/screens/01 start.png. Omit for its macro.json and the files' names.
+    file: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MacroSaveArgs {
+    /// A few words, in the user's language
+    name: String,
+    /// The whole main.py, 64 KB at most
+    script: String,
+    /// One sentence on what it does. Omit to leave it as it is.
+    about: Option<String>,
+    /// What is installed for it, such as ["text", "text-kor"]. Omit to leave it as it is.
+    needs: Option<Vec<String>>,
+    /// Minutes it may run unless the user sets another limit; 0 for none. Omit to leave it as it is.
+    limit_min: Option<u32>,
+    /// What the user chooses before a run, read with ps.option(key): numbers {"key", "label", "min", "max", "default"},
+    /// lists {"key", "label", "choices": ["a", "b"]} or switches {"key", "label", "default": false}. An empty list takes
+    /// them away; omit to leave them.
+    options: Option<Vec<serde_json::Map<String, serde_json::Value>>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MacroNameArgs {
+    /// Macro name as macro_list gives it
+    name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MacroTestArgs {
+    /// Macro name as macro_list gives it
+    name: String,
+    /// The recording's number. Omit for the newest of the current game.
+    recording: Option<u64>,
+    /// For the options macro_list gives for it: each key with its value, e.g. {"count": 10}. Defaults where omitted.
+    values: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -310,7 +362,7 @@ impl Psconnector {
     fn need_input(&self) -> Result<()> {
         if !self.allow_input {
             bail!(
-                "input tools are disabled; register psconnector-mcp with --allow-input to use buttons, sticks and macro_run"
+                "input tools are disabled; register psconnector-mcp with --allow-input to use buttons and sticks, and to run, save or delete macros"
             );
         }
         Ok(())
@@ -400,18 +452,25 @@ impl Psconnector {
         ok_text("shown")
     }
 
-    #[tool(description = "Lists the macros registered in psconnector-view.")]
+    #[tool(
+        description = "Lists the macros registered in psconnector-view. by_ai says which ones an AI made, which are those you may change."
+    )]
     async fn macro_list(&self) -> Result<CallToolResult, McpError> {
         let s = tri!(self.call(Command::Macros { reload: true }).await);
         ok_text(s)
     }
 
     #[tool(
-        description = "Runs a macro now, or schedules it with `at` (fails if one is already running). Optional run time limit and after-action (rest mode)."
+        description = "Runs a macro now, or schedules it with `at` (fails if one is already running). Optional run time limit, after-action (rest mode) and values for the macro's own options; what is set in the bar does not count."
     )]
     async fn macro_run(&self, Parameters(a): Parameters<RunArgs>) -> Result<CallToolResult, McpError> {
         tri!(self.need_input());
-        let options = RunOptions { limit_min: a.limit_min.map(f64::from), after: a.after, repeat: None };
+        let options = RunOptions {
+            limit_min: a.limit_min.map(f64::from),
+            after: a.after,
+            repeat: None,
+            values: a.values.unwrap_or_default(),
+        };
         let reply = tri!(self.call(Command::MacroRun { name: a.name.clone(), options, at: a.at }).await);
         ok_text(format!("{}: {reply}", a.name))
     }
@@ -470,6 +529,42 @@ impl Psconnector {
     #[tool(description = "Deletes a saved picture preset for good: only when the user asks for that one.")]
     async fn picture_preset_delete(&self, Parameters(a): Parameters<PresetArgs>) -> Result<CallToolResult, McpError> {
         ok_text(tri!(self.call(Command::PictureDelete(a.name)).await))
+    }
+
+    #[tool(
+        description = "Reads a macro: its macro.json and the names of its files, or one of them, pictures too. Without a name: how a macro is written. Read that before writing one, and a macro's main.py before changing it."
+    )]
+    async fn macro_read(&self, Parameters(a): Parameters<MacroReadArgs>) -> Result<CallToolResult, McpError> {
+        let command = Command::MacroRead { name: a.name.unwrap_or_default(), file: a.file };
+        Ok(tri!(with_picture(&tri!(self.call(command).await))))
+    }
+
+    #[tool(
+        description = "Saves a new macro, or changes one an AI made, only when the user asks for it. Give the whole script each time: it takes the place of the one before, which is not kept. It is not run."
+    )]
+    async fn macro_save(&self, Parameters(a): Parameters<MacroSaveArgs>) -> Result<CallToolResult, McpError> {
+        tri!(self.need_input());
+        let MacroSaveArgs { name, script, about, needs, limit_min, options } = a;
+        let options = options.map(|o| o.into_iter().map(serde_json::Value::Object).collect());
+        ok_text(tri!(self.call(Command::MacroSave { name, script, about, needs, limit_min, options }).await))
+    }
+
+    #[tool(
+        description = "Deletes a macro an AI made, with all its files (to the trash where there is one), only when the user asks for it. Not while a macro runs or is scheduled."
+    )]
+    async fn macro_delete(&self, Parameters(a): Parameters<MacroNameArgs>) -> Result<CallToolResult, McpError> {
+        tri!(self.need_input());
+        ok_text(tri!(self.call(Command::MacroDelete(a.name)).await))
+    }
+
+    #[tool(
+        description = "Runs the script of a macro an AI made with a recording as its screen. Nothing reaches the PS5. At each press of the recording the screen waits for the script to press the same. Tells the first press that differs, with the screen there, and what the script printed. Recordings are made by AI Chat in psconnector-view. Takes up to some minutes, longer when something is installed first."
+    )]
+    async fn macro_test(&self, Parameters(a): Parameters<MacroTestArgs>) -> Result<CallToolResult, McpError> {
+        // on a connection of its own: macro_stop and the others do not wait for it
+        let port = Port { port: self.port.port, conn: Mutex::new(None) };
+        let command = Command::MacroTest { name: a.name, recording: a.recording, values: a.values.unwrap_or_default() };
+        Ok(tri!(with_picture(&tri!(port.call_within(&command, TRIAL).await))))
     }
 
     #[tool(
@@ -605,6 +700,19 @@ impl ServerHandler for Psconnector {
     }
 }
 
+/// A reply whose `png` is shown as a picture.
+fn with_picture(reply: &str) -> Result<CallToolResult> {
+    let mut v: serde_json::Value = serde_json::from_str(reply)?;
+    let png = v.as_object_mut().and_then(|o| o.remove("png"));
+    // the guide is a text to read
+    let text = v["guide"].as_str().map_or_else(|| v.to_string(), str::to_owned);
+    let mut shown = vec![ContentBlock::text(text)];
+    if let Some(png) = png.as_ref().and_then(|p| p.as_str()) {
+        shown.push(ContentBlock::image(png, "image/png"));
+    }
+    Ok(CallToolResult::success(shown))
+}
+
 /// The settings of one group in what psconnector-view listed; all of them without one.
 fn only_group(all: &str, group: &str) -> Result<String> {
     let all: Vec<serde_json::Value> = serde_json::from_str(all)?;
@@ -666,15 +774,69 @@ mod tests {
         assert!(only_group(all, "video").is_err());
     }
 
+    fn server(port: u16, allow_input: bool) -> Psconnector {
+        let port = Arc::new(Port { port, conn: Mutex::new(None) });
+        Psconnector { port, allow_input, host: None, tool_router: Psconnector::tool_router() }
+    }
+
+    /// A window that gives `reply` to each line, and the lines it got.
+    async fn window(reply: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let (port, got) = (listener.local_addr().unwrap().port(), Arc::new(Mutex::new(Vec::new())));
+        let lines = got.clone();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let lines = lines.clone();
+                tokio::spawn(async move {
+                    let (r, mut w) = sock.into_split();
+                    let mut r = BufReader::new(r).lines();
+                    while let Ok(Some(line)) = r.next_line().await {
+                        lines.lock().await.push(line);
+                        w.write_all(reply.as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        (port, got)
+    }
+
+    #[tokio::test]
+    async fn macros_are_written_only_with_the_input_permission() {
+        let (port, got) = window("ok {\"name\":\"Carve\"}\n").await;
+        let save = || {
+            let (name, script) = ("Carve".into(), "print(1)\n".into());
+            Parameters(MacroSaveArgs { name, script, about: None, needs: None, limit_min: Some(5), options: None })
+        };
+        let delete = || Parameters(MacroNameArgs { name: "Carve".into() });
+        let locked = server(port, false);
+        for r in [locked.macro_save(save()).await, locked.macro_delete(delete()).await] {
+            assert!(format!("{r:?}").contains("--allow-input"));
+        }
+        assert!(got.lock().await.is_empty(), "nothing was sent");
+        let open = server(port, true);
+        for r in [open.macro_save(save()).await, open.macro_delete(delete()).await] {
+            assert_ne!(r.unwrap().is_error, Some(true));
+        }
+        let got: Vec<_> = got.lock().await.iter().map(|l| Command::parse_line(l).unwrap()).collect();
+        let Command::MacroSave { script, limit_min: Some(5), needs: None, .. } = &got[0] else { panic!("{got:?}") };
+        assert_eq!((script.as_str(), &got[1]), ("print(1)\n", &Command::MacroDelete("Carve".into())));
+    }
+
+    #[tokio::test]
+    async fn a_trial_shows_where_it_ended() {
+        let (port, got) = window("ok {\"passed\":false,\"at\":1.5,\"png\":\"QUJD\"}\n").await;
+        let args = MacroTestArgs { name: "Carve".into(), recording: None, values: None };
+        let shown = server(port, false).macro_test(Parameters(args)).await.unwrap();
+        let shown = serde_json::to_value(shown).unwrap();
+        assert_eq!(shown["content"][0]["text"], r#"{"at":1.5,"passed":false}"#);
+        assert_eq!((&shown["content"][1]["type"], &shown["content"][1]["data"]), (&"image".into(), &"QUJD".into()));
+        assert_eq!(*got.lock().await, [r#"{"macro_test":"Carve"}"#]);
+    }
+
     /// Input stays locked however a folder is asked for.
     #[tokio::test]
     async fn a_folder_needs_the_input_permission() {
-        let server = Psconnector {
-            port: Arc::new(Port { port: 1, conn: Mutex::new(None) }),
-            allow_input: false,
-            host: None,
-            tool_router: Psconnector::tool_router(),
-        };
+        let server = server(1, false);
         let changes = serde_json::json!({"folders.macros": "/tmp"}).as_object().unwrap().clone();
         let r = server.settings_set(Parameters(SettingsSetArgs { changes })).await.unwrap();
         assert!(format!("{r:?}").contains("--allow-input"));

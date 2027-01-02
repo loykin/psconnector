@@ -2,6 +2,7 @@
 //! command line program in a guest. [`providers`] has a folder for each AI, with what only that one does. What is
 //! left here is the same for all of them.
 mod ai;
+pub(crate) mod card;
 mod cli;
 mod controller;
 pub(crate) mod install;
@@ -9,6 +10,7 @@ pub(crate) mod login;
 pub(crate) mod notes;
 mod providers;
 pub(crate) mod tools;
+mod writer;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

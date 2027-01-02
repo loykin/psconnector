@@ -181,6 +181,60 @@ impl Take {
         (self.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0
     }
 
+    /// For one that starts when this does
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn into_events(self) -> Vec<Value> {
+        self.events
+    }
+
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            events: Vec::new(),
+            checkpoints: Vec::new(),
+            held: Vec::new(),
+            touching: Vec::new(),
+            ended: None,
+        }
+    }
+
+    fn button(&mut self, b: Button, down: bool) {
+        let at = self.now();
+        self.events.push(json!({"t": at, "b": b.name(), "a": if down { "press" } else { "release" }}));
+        self.held.retain(|h| *h != b);
+        if down {
+            self.held.push(b);
+        }
+    }
+
+    fn stick(&mut self, right: bool, x: f32, y: f32) {
+        let at = self.now();
+        let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+        self.events.push(json!({"t": at, "s": if right { "right" } else { "left" }, "x": r(x), "y": r(y)}));
+    }
+
+    fn touch(&mut self, id: u8, down: bool, x: u16, y: u16) {
+        let at = self.now();
+        self.events.push(json!({"t": at, "touch": id, "down": down, "x": x, "y": y}));
+        self.touching.retain(|(i, ..)| *i != id);
+        if down {
+            self.touching.push((id, x, y));
+        }
+    }
+
+    /// Whatever is still held is released at the end, so a replay never leaves it pressed.
+    fn end(mut self) -> Self {
+        let at = self.now();
+        for b in std::mem::take(&mut self.held) {
+            self.events.push(json!({"t": at, "b": b.name(), "a": "release"}));
+        }
+        for (id, x, y) in std::mem::take(&mut self.touching) {
+            self.events.push(json!({"t": at, "touch": id, "down": false, "x": x, "y": y}));
+        }
+        self.ended = Some(at);
+        self
+    }
+
     fn add_checkpoint(&mut self, f: &Frame) {
         let t = self.now();
         let index = self.checkpoints.len();
@@ -193,6 +247,8 @@ impl Take {
 #[derive(Default)]
 pub(crate) struct Recorder {
     take: Mutex<Option<Take>>,
+    /// What AI Chat records, beside one of the player's in the bar. It also has what an AI presses
+    watch: Mutex<Option<Take>>,
     moves: AtomicU64,
 }
 
@@ -213,15 +269,35 @@ impl Recorder {
 
     /// Starts recording. Checkpoints are only those marked with [`Recorder::checkpoint`].
     pub(crate) fn start(&self) {
-        let take = Take {
-            started: Instant::now(),
-            events: Vec::new(),
-            checkpoints: Vec::new(),
-            held: Vec::new(),
-            touching: Vec::new(),
-            ended: None,
-        };
-        *self.take.lock().unwrap() = Some(take);
+        *self.take.lock().unwrap() = Some(Take::new());
+    }
+
+    /// Starts AI Chat's own recording.
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn watch(&self) {
+        *self.watch.lock().unwrap() = Some(Take::new());
+    }
+
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn watched(&self) -> Option<Take> {
+        self.watch.lock().unwrap().take().map(Take::end)
+    }
+
+    /// An AI pressed or let go of a button for the player.
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn sent_button(&self, b: Button, down: bool) {
+        self.watch.lock().unwrap().iter_mut().for_each(|t| t.button(b, down));
+    }
+
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    pub(crate) fn sent_stick(&self, right: bool, x: f32, y: f32) {
+        self.watch.lock().unwrap().iter_mut().for_each(|t| t.stick(right, x, y));
+    }
+
+    fn each(&self, add: impl Fn(&mut Take)) {
+        for take in [&self.take, &self.watch] {
+            take.lock().unwrap().iter_mut().for_each(&add);
+        }
     }
 
     pub(crate) fn recording(&self) -> bool {
@@ -241,48 +317,21 @@ impl Recorder {
 
     pub(crate) fn button(&self, b: Button, down: bool) {
         self.moved(down);
-        if let Some(t) = self.take.lock().unwrap().as_mut() {
-            let at = t.now();
-            t.events.push(json!({"t": at, "b": b.name(), "a": if down { "press" } else { "release" }}));
-            t.held.retain(|h| *h != b);
-            if down {
-                t.held.push(b);
-            }
-        }
+        self.each(|t| t.button(b, down));
     }
 
     pub(crate) fn stick(&self, right: bool, x: f32, y: f32) {
         self.moved(x.hypot(y) > MOVED);
-        if let Some(t) = self.take.lock().unwrap().as_mut() {
-            let at = t.now();
-            let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
-            t.events.push(json!({"t": at, "s": if right { "right" } else { "left" }, "x": r(x), "y": r(y)}));
-        }
+        self.each(|t| t.stick(right, x, y));
     }
 
     pub(crate) fn touch(&self, id: u8, down: bool, x: u16, y: u16) {
-        if let Some(t) = self.take.lock().unwrap().as_mut() {
-            let at = t.now();
-            t.events.push(json!({"t": at, "touch": id, "down": down, "x": x, "y": y}));
-            t.touching.retain(|(i, ..)| *i != id);
-            if down {
-                t.touching.push((id, x, y));
-            }
-        }
+        self.each(|t| t.touch(id, down, x, y));
     }
 
-    /// Stops recording. Whatever is still held is released at the end, so a replay never leaves it pressed.
+    /// Stops recording.
     pub(crate) fn stop(&self) -> Option<Take> {
-        let mut take = self.take.lock().unwrap().take()?;
-        let at = take.now();
-        for b in std::mem::take(&mut take.held) {
-            take.events.push(json!({"t": at, "b": b.name(), "a": "release"}));
-        }
-        for (id, x, y) in std::mem::take(&mut take.touching) {
-            take.events.push(json!({"t": at, "touch": id, "down": false, "x": x, "y": y}));
-        }
-        take.ended = Some(at);
-        Some(take)
+        self.take.lock().unwrap().take().map(Take::end)
     }
 }
 

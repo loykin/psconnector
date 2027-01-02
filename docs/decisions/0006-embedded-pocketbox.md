@@ -348,6 +348,8 @@ to the host turn and tool call so a replay cannot create a second note.
 
 ### Creating macros from chat
 
+[0007](0007-macros-by-ai.md) replaces this section.
+
 When the player asks for a macro, the agent can inspect the screen through MCP, ask for a
 demonstration or use a recording the player selects. A single frame cannot establish a sequence
 of inputs or the time a load takes. Ask about missing steps and mark unverified assumptions.

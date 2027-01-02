@@ -114,6 +114,9 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** keep the AI off the controller until the player turns on the controller button beside the eye, and let go at
   once when they touch their own controller, press Stop or turn it off. Say in the chat when it was used.
   The button is filled with the warning colour while on (`icon_toggle_strong`), unlike the eye.
+- **Do** ask before an AI runs or deletes a macro, each time, with a card over the chat's input (`chat_view::asks`), where it is in view
+  wherever the chat is scrolled to. It says what the macro is and how long it may run from the macro itself, never in
+  the AI's words, and a line over the game says that it asks. No answer is a no.
 - **Do** keep a fact's source for the place: the player's wins over an AI's, and a place an AI reports
   replaces the player's only after five minutes (`guide::context::PLACE_HOLD`).
 
@@ -131,9 +134,9 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 ## Components and look
 
-- **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `section_label`, `caption`,
+- **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `stepper`, `section_label`, `caption`,
   `toggle_button` and `icon_toggle` for what opens a panel (lit while it is open),
-  `icon_button`, `icon_menu`, `icon_primary`, `chip`, `chat_question`, `chat_speaker`, `chat_step`, `chat_scroll`, `chat_composer`, `chip_removable`, `list`, `item_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
+  `icon_button`, `icon_menu`, `text_menu`, `icon_primary`, `chip`, `chat_question`, `chat_speaker`, `chat_step`, `chat_scroll`, `chat_composer`, `chip_removable`, `list`, `item_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
   tokens). Its tokens come from `design/tokens.json`; the web pages use the same
   file (checked by the `web_tokens_are_generated_from_the_same_file` test).
 - **Don't** draw a one-off widget or colour; add the variant to `theme.rs`.

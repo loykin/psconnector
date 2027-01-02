@@ -1,10 +1,12 @@
 //! AI Chat of the current game. The conversation is the game's and lives on its [`Shelf`]; this draws it and
 //! asks. Page text stays in this panel until Send.
+use crate::macros::keep::Kept;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::chat_view::{self, Action, Answer, Can, ChatRow, Composer, Install, SignIn, Step, Turn};
+use super::chat_view::{self, Action, Answer, Asks, Can, ChatRow, Composer, Install, SignIn, Step, Turn};
 use super::{Duration, Instant, Receiver, channel, egui, site, theme};
+use crate::agent::card::{Card, Wants};
 use crate::agent::tools::{May, Tools};
 use crate::agent::{
     Access, Failure, Model, Opened, Provider, Question, Stop,
@@ -56,8 +58,13 @@ pub(super) struct Chat {
     listing: bool,
     /// The chat asked about before it is deleted, and its title
     deleting: Option<(Option<u64>, String)>,
+    /// The card whose script is shown
+    viewing: Option<Arc<Card>>,
     /// Settings being given back, on a thread of their own: they need the guide, which is held while this draws
     undoing: Option<Receiver<Result<(), String>>>,
+    /// The macros folder of a test
+    #[cfg(test)]
+    kept: Option<Kept>,
 }
 
 /// What is known of an AI.
@@ -111,7 +118,10 @@ impl Chat {
             open_note: None,
             listing: false,
             deleting: None,
+            viewing: None,
             undoing: None,
+            #[cfg(test)]
+            kept: None,
         }
     }
 
@@ -201,6 +211,14 @@ impl Chat {
         self.follow();
     }
 
+    fn kept(&self) -> Kept {
+        #[cfg(test)]
+        if let Some(kept) = &self.kept {
+            return kept.clone();
+        }
+        Kept::now()
+    }
+
     /// Takes over what changed on the shelf: an answer, or a note ticked or renamed since.
     fn follow(&mut self) {
         let Some(shelf) = &self.shelf else { return };
@@ -209,7 +227,7 @@ impl Chat {
             return;
         }
         self.shown = Some(now);
-        let docs = Docs::on(shelf.clone());
+        let (docs, kept) = (Docs::on(shelf.clone()), self.kept());
         let mut old = std::mem::take(&mut self.turns);
         for said in shelf.talk().turns {
             let drawn = old.iter().position(|(n, _)| *n == said.n).map(|i| old.swap_remove(i).1.view);
@@ -218,6 +236,14 @@ impl Chat {
                 Did::Played => Some(Step::Played),
                 Did::Read(name) => Some(Step::Read(name)),
                 // a note deleted since has nothing to open
+                Did::ReadMacro(name) => Some(Step::ReadMacro(name)),
+                Did::SavedMacro(name) => Some(Step::SavedMacro(name)),
+                Did::Watched => Some(Step::Watched),
+                Did::Installed(what) => Some(Step::Installed(what)),
+                Did::Tested(name, passed) => Some(Step::Tested(name, passed)),
+                Did::Ran(name) => Some(Step::Ran(name)),
+                Did::StoppedMacro(name) => Some(Step::StoppedMacro(name)),
+                Did::DeletedMacro(name) => Some(Step::DeletedMacro(name)),
                 Did::Wrote(name) => docs.read(&name).ok().map(|body| Step::Wrote(name, body)),
             });
             let set = said
@@ -230,6 +256,7 @@ impl Chat {
                 steps: steps.chain(set).collect(),
                 undo_settings: !said.settings.is_empty(),
                 undo: shelf.undoable(said.n),
+                undo_macros: said.macros.iter().filter(|m| kept.undoable(m)).map(|m| m.name.clone()).collect(),
                 state: match said.reply {
                     Reply::Working => Answer::Working(shelf.saying()),
                     Reply::Done(text) => Answer::Done(text),
@@ -499,6 +526,7 @@ impl Chat {
                     action = chat_view::unavailable(ui, &why);
                     ui.add_space(theme::size::GAP_SMALL);
                 }
+                action = self.card(ui).or(action.take());
                 action = self.bottom(ui).or(action.take());
             },
         );
@@ -570,6 +598,43 @@ impl Chat {
                 shelf.delete_chat(*id);
             }
             self.deleting = None;
+        }
+    }
+
+    /// What the AI waits for the player to approve.
+    fn card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        let Some(card) = self.shelf.as_ref().and_then(|s| s.card()) else {
+            self.viewing = None;
+            return None;
+        };
+        let deletes = matches!(card.wants, Wants::Delete);
+        let action = chat_view::asks(
+            ui,
+            &Asks {
+                title: &card.title(),
+                about: &card.about(),
+                yes: if deletes { "Delete" } else { "Run" },
+                deletes,
+                script: card.runs.as_deref(),
+                viewing: self.viewing.as_ref().is_some_and(|v| Arc::ptr_eq(v, &card)),
+            },
+        );
+        ui.add_space(theme::size::GAP_SMALL);
+        // answered here, for the card that was drawn
+        match action {
+            Some(Action::Approve(yes)) => {
+                card.answer(yes);
+                if let Some(shelf) = &self.shelf {
+                    shelf.take_card(&card);
+                }
+                None
+            }
+            Some(Action::ViewScript) => {
+                self.viewing =
+                    if self.viewing.take().is_some_and(|v| Arc::ptr_eq(&v, &card)) { None } else { Some(card) };
+                None
+            }
+            other => other,
         }
     }
 
@@ -713,6 +778,18 @@ impl Chat {
                     self.error = shelf.undo(*n, &name).err();
                 }
             }
+            Action::UndoMacro(i, name) => {
+                if let (Some(shelf), Some((n, _))) = (self.shelf.clone(), self.turns.get(i)) {
+                    let saved = shelf.talk().turns.into_iter().find(|t| t.n == *n).map(|t| t.macros);
+                    let saved = saved.unwrap_or_default().into_iter().find(|m| m.name == name);
+                    self.error = saved.and_then(|m| self.kept().undo(&m).err());
+                    // one that changed since has nothing left to undo
+                    shelf.macro_undone(*n, &name);
+                    if let Some(sh) = self.session.upgrade() {
+                        sh.runner.lock().unwrap().reload();
+                    }
+                }
+            }
             Action::UndoSettings(i) => {
                 if let (Some(shelf), Some((n, _))) = (self.shelf.clone(), self.turns.get(i)) {
                     let (n, session, (tx, rx)) = (*n, self.session.clone(), channel());
@@ -761,6 +838,8 @@ impl Chat {
                 }
             }
             Action::CancelSignIn => self.login = None,
+            // answered where the card is drawn
+            Action::Approve(_) | Action::ViewScript => {}
         }
     }
 }
@@ -1193,6 +1272,84 @@ mod tests {
         assert!(h.query_by_label_contains("Undo changes").is_none());
         assert!(shelf.undo(n, "Plan").is_err());
         assert_eq!(docs.read("Plan").unwrap(), "the player's");
+    }
+
+    #[test]
+    fn a_macro_changed_by_the_ai_is_given_back_from_the_chat() {
+        use crate::macros::keep::Draft;
+        use egui_kittest::kittest::Queryable;
+        let root = std::env::temp_dir().join(format!("psconnector-chat-macro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let kept = Kept::at(&root);
+        let save = |script| {
+            kept.save(&Draft {
+                name: "Lap",
+                about: None,
+                script,
+                needs: None,
+                limit_min: None,
+                options: None,
+                files: Vec::new(),
+            })
+            .unwrap()
+        };
+        let mut h = panel(chat());
+        h.state_mut().kept = Some(kept.clone());
+        let shelf = h.state().shelf.clone().unwrap();
+        let n = said(h.state(), codex(), "Make it", Ok("Done."));
+        shelf.macro_saved(n, save("one"));
+        shelf.did(n, Did::SavedMacro("Lap".into()));
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Saved the macro Lap").is_some());
+        assert!(h.query_by_label_contains("Undo changes").is_none(), "a new one is deleted from the bar");
+        let n = said(h.state(), codex(), "Change it", Ok("Done."));
+        shelf.macro_saved(n, save("two"));
+        shelf.macro_saved(n, save("three"));
+        h.run_steps(3);
+        h.get_by_label_contains("Undo changes to the macro Lap").click();
+        h.run_steps(3);
+        assert_eq!(kept.read("Lap", Some("main.py")).unwrap(), "one");
+        assert!(h.query_by_label_contains("Undo changes").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_card_waits_for_the_player_and_goes_with_stop() {
+        use crate::macros::{Plan, macro_def};
+        use egui_kittest::kittest::Queryable;
+        let mut h = panel(chat());
+        let shelf = h.state().shelf.clone().unwrap();
+        let (n, _) = shelf.ask("Codex", "Try it").unwrap();
+        let of = || macro_def(&serde_json::json!({"cmd": "farm.py", "by": "ai"}), Some("Lap"), None).unwrap();
+        let put = |wants: Wants| {
+            let card = Arc::new(Card::new(wants, of(), Some("print('lap')".into())));
+            assert!(shelf.put_card(n, &card));
+            card
+        };
+        let card = put(Wants::Run(Plan::default()));
+        h.run_steps(3);
+        assert!(h.query_by_label("Run Lap?").is_some() && h.query_by_label_contains("No time limit").is_some());
+        assert!(h.query_by_label("print('lap')").is_none());
+        h.get_by_label("View script").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("print('lap')").is_some());
+        // the next card starts closed, whatever the last one showed
+        h.get_by_label("Run").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Run Lap?").is_none() && shelf.card().is_none());
+        assert_eq!(card.answered(), Some(true));
+        let card = put(Wants::Delete);
+        h.run_steps(3);
+        assert!(h.query_by_label("Delete Lap?").is_some() && h.query_by_label("Hide script").is_none());
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert_eq!(card.answered(), Some(false));
+        let card = put(Wants::Delete);
+        h.run_steps(3);
+        h.get_by_label_contains("Stop").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Delete Lap?").is_none() && card.answered().is_none());
+        assert!(!shelf.put_card(n, &card), "nobody waits any more");
     }
 
     #[test]

@@ -107,7 +107,7 @@ example.
 claude mcp add psconnector -- /path/to/psconnector-mcp --allow-input
 ```
 
-Without `--allow-input`, it refuses to press buttons, start macros, or wake the PS5 and put it in rest mode. The
+Without `--allow-input`, it refuses to press buttons, start, save or delete macros, or wake the PS5 and put it in rest mode. The
 tools are listed in [docs/reference/mcp.md](docs/reference/mcp.md).
 
 ## Build

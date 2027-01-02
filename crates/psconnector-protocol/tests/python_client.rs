@@ -27,7 +27,8 @@ fn python_client_lines() {
         (r#"{"standby": true}"#, Command::Standby),
         (r#"{"status": true}"#, Command::Status),
         (r#"{"stop": true}"#, Command::Stop),
-        (r#"{"frame": true}"#, Command::Frame),
+        (r#"{"frame": true}"#, Command::Frame { region: None }),
+        (r#"{"frame": [10, 20, 300, 40]}"#, Command::Frame { region: Some([10, 20, 300, 40]) }),
     ];
     for (line, want) in cases {
         assert_eq!(Command::parse_line(line), Ok(want), "{line}");

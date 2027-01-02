@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use crate::macros::{Adding, After, MacroDef, Plan, Runner, hms};
+use crate::macros::{Adding, After, MacroDef, Plan, Runner, hms, options};
 use crate::ui::theme::{self, Tone, icon};
 use crate::ui::viewer::bar;
 use crate::ui::viewer::picture_panel::preset_row;
@@ -17,6 +17,8 @@ use crate::video::presets::Shown;
 /// Example data for the components; nothing here is real.
 pub(crate) struct Gallery {
     runner: Runner,
+    /// Its macro has options of its own
+    optional: Runner,
     /// A folder that is not a macro yet was chosen in this one
     adding: Runner,
     address: String,
@@ -40,6 +42,13 @@ pub(crate) enum Page {
 
 impl Gallery {
     pub(crate) fn new() -> Self {
+        let options = serde_json::json!([
+            {"key": "apples", "label": "Apples", "max": 99, "default": 10},
+            {"key": "pears", "label": "Pears", "max": 99},
+            {"key": "basket", "label": "Basket", "choices": ["Small", "Large"]},
+            {"key": "careful", "label": "Careful", "default": true},
+        ]);
+        let options = options::read(&options).expect("an example");
         let example = |name: &str, recording: bool| MacroDef {
             name: name.into(),
             dir: None,
@@ -47,14 +56,24 @@ impl Gallery {
             cwd: None,
             env: Vec::new(),
             recording: recording.then(|| "recording.json".into()),
-            plan: Plan { limit_min: 30, after: After::Nothing, repeat: 0 },
+            script: None,
+            by_ai: false,
+            options: if recording { Vec::new() } else { options.clone() },
+            plan: Plan {
+                limit_min: 30,
+                values: if recording { Default::default() } else { options::defaults(&options) },
+                ..Plan::default()
+            },
         };
         let runner =
             Runner::new(Ok(vec![example("Example recording", true), example("Example macro", false)]), Vec::new(), 0);
+        let mut optional = Runner::new(Ok(vec![example("Example macro", false)]), Vec::new(), 0);
+        optional.select(0);
         let mut adding = Runner::new(Ok(Vec::new()), Vec::new(), 0);
         adding.adding = Some(Adding { dir: "my-farm".into(), cmd: Some(String::new()), error: None });
         Self {
             runner,
+            optional,
             adding,
             address: "192.0.2.10".into(),
             recording_name: "Recording 11-17 20:15".into(),
@@ -304,6 +323,12 @@ impl Gallery {
                     state(ui, "Idle: combo with Run, options, summary, Record");
                     ui.horizontal(|ui| {
                         bar::macro_widget(ui, &mut self.runner, true);
+                    });
+                    state(ui, "A macro with options of its own: their button, and what it opens");
+                    ui.push_id("optional", |ui| {
+                        ui.horizontal(|ui| bar::macro_widget(ui, &mut self.optional, true));
+                        let of = self.optional.macros.iter().flatten().next().map(|m| m.options.clone());
+                        bar::option_rows(ui, &of.unwrap_or_default(), &mut self.optional.plan.values);
                     });
                     state(ui, "Adding a folder that has no macro.json");
                     ui.horizontal(|ui| {

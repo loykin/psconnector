@@ -172,6 +172,17 @@ pub fn add_number_font(fonts: &mut egui::FontDefinitions) {
     fonts.families.insert(egui::FontFamily::Name(NUMBERS.into()), family);
 }
 
+/// The family for programs to read: letters of one width. The system's font goes before it in egui's own family for that.
+const CODE: &str = "code";
+
+pub fn add_code_font(fonts: &mut egui::FontDefinitions) {
+    let mut family = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    if fonts.font_data.contains_key("Hack") {
+        family.insert(0, "Hack".into());
+    }
+    fonts.families.insert(egui::FontFamily::Name(CODE.into()), family);
+}
+
 /// A label for text with numbers that change. Digits of one width keep its words in place, and it keeps the width of
 /// `longest`, so what is beside it on the row does not move either.
 pub fn steady_label(ui: &mut Ui, text: &str, longest: &str, size: f32) -> Response {
@@ -410,6 +421,15 @@ pub fn icon_menu(
 ) -> Response {
     let b = icon_only(tokens(ui), glyph, false);
     unpadded(ui, |ui| menu(ui, b, close, body)).on_hover_text(tooltip)
+}
+
+/// An outlined button with text that opens a menu: what is set there, where it has to be seen. `name` is all of
+/// it where `text` is cut.
+pub fn text_menu(ui: &mut Ui, text: &str, name: &str, body: impl FnOnce(&mut Ui)) -> Response {
+    let t = tokens(ui);
+    let text = RichText::new(format!("{text}  {}", icon::CARET_DOWN)).color(t.text);
+    let b = sized(egui::Button::new(text), size::CONTROL).fill(t.surface).stroke(Stroke::new(1.0, t.border));
+    named(menu(ui, b, egui::PopupCloseBehavior::CloseOnClickOutside, body), name)
 }
 
 fn menu(
@@ -666,6 +686,34 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     *value != before
 }
 
+/// A whole number to set by clicks: the number, which can also be dragged or typed, − and +, +10 where there is room
+/// for it, and back to the lowest. `name` tells its buttons from those of another.
+pub fn stepper(ui: &mut Ui, name: &str, value: &mut i64, min: i64, max: i64) -> bool {
+    let t = tokens(ui);
+    let before = *value;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = size::GAP_SMALL;
+        let number = egui::DragValue::new(value).range(min..=max).speed(0.2);
+        ui.add_sized([size::CONTROL * 1.6, size::CONTROL], number).on_hover_text("Drag or type");
+        let mut button = |text: &str, to: i64, about: &str| {
+            let b = sized(egui::Button::new(text), size::CONTROL)
+                .fill(t.surface)
+                .stroke(Stroke::new(1.0, t.border))
+                .min_size(egui::vec2(size::CONTROL, size::CONTROL));
+            if named(ui.add(b), &format!("{name}: {about}")).clicked() {
+                *value = to.clamp(min, max);
+            }
+        };
+        button("-", before - 1, "one less");
+        button("+", before + 1, "one more");
+        if max - min >= 20 {
+            button("+10", before + 10, "ten more");
+        }
+        button(&min.to_string(), min, &format!("back to {min}"));
+    });
+    *value != before
+}
+
 // ---- small pieces ----
 
 pub enum Tone {
@@ -867,6 +915,27 @@ pub fn card<R>(ui: &mut Ui, title: &str, description: Option<&str>, body: impl F
             body(ui)
         })
         .inner
+}
+
+/// A program to read, in its own scroll area: long lines wrap, as panels are narrow.
+pub fn code_view(ui: &mut Ui, id: &str, text: &str) {
+    const HEIGHT: f32 = 220.0;
+    const BESIDE_BAR: i8 = (size::SCROLL_BAR + size::SCROLL_GAP) as i8;
+    let t = tokens(ui);
+    let font = egui::FontId::new(size::CAPTION, egui::FontFamily::Name(CODE.into()));
+    egui::Frame::new()
+        .fill(t.raised)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(size::RADIUS))
+        .inner_margin(Margin::same(size::GAP as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical().id_salt(id).max_height(HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(Margin { right: BESIDE_BAR, ..Margin::ZERO }).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).font(font)).wrap().selectable(true));
+                });
+            });
+        });
 }
 
 /// Where a step of a guided setup stands.

@@ -20,6 +20,22 @@ pub(crate) enum Step {
     /// Changed a setting: its name, and what it was and is
     #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
     Set(String),
+    /// Looked at how a macro works
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    ReadMacro(String),
+    SavedMacro(String),
+    /// Recorded the screen and what was pressed
+    Watched,
+    /// For macros
+    Installed(String),
+    /// Tried a macro against a recording, and whether it did the same
+    Tested(String, bool),
+    /// Started a macro
+    Ran(String),
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    StoppedMacro(String),
+    #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
+    DeletedMacro(String),
 }
 
 /// A question and its answer. The conversation is the game's: `by` says which AI gave this answer.
@@ -31,6 +47,8 @@ pub(crate) struct Turn {
     pub(crate) undo: Vec<String>,
     /// It changed settings, which can be given back
     pub(crate) undo_settings: bool,
+    /// The macros it changed that can be given back what they had
+    pub(crate) undo_macros: Vec<String>,
     pub(crate) state: Answer,
     pub(crate) view: MarkdownView,
 }
@@ -90,9 +108,26 @@ pub(crate) enum Action {
     /// Give a note back what it had before the AI changed it for this question
     Undo(usize, String),
     UndoSettings(usize),
+    UndoMacro(usize, String),
+    /// The answer to the card
+    Approve(bool),
+    /// Shows or hides what would run
+    ViewScript,
     /// Download the AI's program, or a newer one
     Install,
     CancelInstall,
+}
+
+/// Something the AI may do only with the player's yes.
+pub(crate) struct Asks<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) about: &'a str,
+    /// What the yes is called, and whether something is lost by it
+    pub(crate) yes: &'a str,
+    pub(crate) deletes: bool,
+    /// What runs, and whether it is shown
+    pub(crate) script: Option<&'a str>,
+    pub(crate) viewing: bool,
 }
 
 /// Where signing in is.
@@ -179,6 +214,17 @@ pub(crate) fn conversation<'a>(
                     theme::chat_step(ui, icon::NOTE, &format!("Saved {name}"))
                 }
                 Step::Wrote(..) => {}
+                Step::ReadMacro(name) => theme::chat_step(ui, icon::CODE, &format!("Read the macro {name}")),
+                Step::SavedMacro(name) => theme::chat_step(ui, icon::CODE, &format!("Saved the macro {name}")),
+                Step::Watched => theme::chat_step(ui, icon::RECORD, "Recorded the screen and the controller"),
+                Step::Installed(what) => theme::chat_step(ui, icon::SAVE, &format!("Installed {what} for macros")),
+                Step::Tested(name, passed) => {
+                    let how = if *passed { "passed" } else { "not right yet" };
+                    theme::chat_step(ui, icon::CHECK, &format!("Tested the macro {name}: {how}"))
+                }
+                Step::Ran(name) => theme::chat_step(ui, icon::GAME_CONTROLLER, &format!("Started the macro {name}")),
+                Step::StoppedMacro(name) => theme::chat_step(ui, icon::STOP, &format!("Stopped the macro {name}")),
+                Step::DeletedMacro(name) => theme::chat_step(ui, icon::TRASH, &format!("Deleted the macro {name}")),
                 Step::Set(what) => theme::chat_step(ui, icon::SLIDERS, what),
             }
         }
@@ -234,6 +280,12 @@ pub(crate) fn conversation<'a>(
         for name in turn.undo.iter().filter(|_| !matches!(turn.state, Answer::Working(_))) {
             if theme::toggle_button(ui, icon::UNDO, &format!("Undo changes to {name}"), false).clicked() {
                 action = Some(Action::Undo(i, name.clone()));
+            }
+        }
+        for name in turn.undo_macros.iter().filter(|_| !matches!(turn.state, Answer::Working(_))) {
+            let label = format!("Undo changes to the macro {name}");
+            if theme::toggle_button(ui, icon::UNDO, &label, false).clicked() {
+                action = Some(Action::UndoMacro(i, name.clone()));
             }
         }
     }
@@ -411,6 +463,31 @@ pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Ac
         });
     });
     (action, input.expect("the composer draws its input"))
+}
+
+/// Asks the player, over the composer: it is in view wherever the conversation is scrolled to.
+pub(crate) fn asks(ui: &mut Ui, a: &Asks<'_>) -> Option<Action> {
+    let mut action = None;
+    theme::card(ui, a.title, Some(a.about), |ui| {
+        if let Some(script) = a.script.filter(|_| a.viewing) {
+            theme::code_view(ui, "script", script);
+            ui.add_space(theme::size::GAP_SMALL);
+        }
+        ui.horizontal_wrapped(|ui| {
+            let yes = if a.deletes { theme::destructive(ui, true, a.yes) } else { theme::primary(ui, true, a.yes) };
+            if yes.clicked() {
+                action = Some(Action::Approve(true));
+            }
+            let view = if a.viewing { "Hide script" } else { "View script" };
+            if a.script.is_some() && theme::ghost(ui, true, view).clicked() {
+                action = Some(Action::ViewScript);
+            }
+            if theme::ghost(ui, true, "Cancel").clicked() {
+                action = Some(Action::Approve(false));
+            }
+        });
+    });
+    action
 }
 
 /// In place of the composer while the chosen AI has no account signed in; the conversation stays above it.

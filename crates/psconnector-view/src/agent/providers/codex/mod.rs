@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::agent::ai::{Answer, Failure, Model};
 use crate::agent::cli::{LoginPage, Program, Release, bridge, last_error, sorted};
-use crate::agent::tools::TOOLS;
+use crate::agent::tools::{TOOL_TAKES, TOOLS};
 
 pub(in crate::agent) struct Codex;
 
@@ -172,7 +172,7 @@ fn tools() -> String {
     let [command, args @ ..] = bridge::relay();
     let approved = TOOLS.map(|t| format!(r#"{t}={{approval_mode="approve"}}"#)).join(",");
     format!(
-        r#"mcp_servers.ps5={{command={command:?},args={args:?},required=true,startup_timeout_sec=40,enabled_tools={:?},tools={{{approved}}}}}"#,
+        r#"mcp_servers.ps5={{command={command:?},args={args:?},required=true,startup_timeout_sec=40,tool_timeout_sec={TOOL_TAKES},enabled_tools={:?},tools={{{approved}}}}}"#,
         TOOLS
     )
 }

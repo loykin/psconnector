@@ -120,9 +120,11 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `icon_toggle` | the same, on `accent_soft` while what it stands for is on (star, pin, Settings) |
 | `icon_toggle_strong` | the same, filled with `warning` while on, for what the player should not forget is on (the AI may use the controller) |
 | `icon_menu` | the same, opening a menu (⋯, macro options) |
+| `text_menu` | an outlined button that says what is set and opens a menu to change it (a macro's own options) |
 | `steady_label` | text with numbers that change while it shows (frame rate, clocks): a font whose digits all have the same width (Ubuntu, which comes with egui), and the label keeps the width of its longest text |
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
+| `stepper` | a whole number set by clicks: the number, − and +, +10, back to the lowest (a macro's options) |
 | `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
 | `level_title` | where the user is, with ← to the level above (the game, a note) |
 | `list` | the rows of a list, straight on the panel and as wide as the fields around them, with no lines between them (games, pages, bookmarks, notes) |
@@ -138,6 +140,7 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `chat_composer` | the chat's input (`chat_input`) and its row of actions on one `raised` surface |
 | `chat_scroll` | a `panel_scroll` that follows the newest answer until the player scrolls up |
 | `chat_step` | what the AI did on the way to its answer (looked at the screen, read a note), as a quiet line |
+| `code_view` | a program to read before it runs (View script on the card that asks): letters of one width (Hack, which comes with egui), long lines wrapped, in its own scroll area |
 | `chip_removable` | something attached to an input, with × at its end (the guide page) |
 | `chip` | a suggested question as a pill; a click fills the input |
 | `icon_primary` | the main action as a round `form`-sized icon (send) |
@@ -160,7 +163,7 @@ Every state of the macro widget below is drawn in the gallery (Macro widget sect
 - Order: **Guide** · divider · caption with controller, its battery and stream · divider · **macro widget** · (right) sound · **Settings** · **⋯**.
 - Everything is `control` (28) tall on the `surface` fill.
 - The macro widget is one control whose contents follow its state:
-  - **idle**: combo joined to a Run end button (`accent`), options popover, summary caption, Record;
+  - **idle**: combo joined to a Run end button (`accent`), options popover, summary caption, Record. A macro with options of its own has a button for them after Run (`text_menu`), with only those in its popover: it says what is chosen, or all there is while nothing was changed. It goes when another macro is chosen. The options popover is the same for every macro;
   - **running**: a strip with an `accent` border on `accent_soft`, a status dot, name, times and a Stop end button (`danger`); the last log line follows in `faint`;
   - **recording**: the same strip in `danger` / `danger_soft`, with Checkpoint and Stop;
   - **saving a recording**: a name field, Save (`primary`) and Discard (`ghost`).

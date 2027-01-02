@@ -1,8 +1,22 @@
 //! The macro runner: macro folders, run time limits, schedules and the after-action.
-//! Recording the local pad as a macro is in [`record`], playing it back in [`replay`].
+//! Recording the local pad as a macro is in [`record`], playing it back in [`replay`]. `script` runs a script in
+//! Pocketbox (ADR 0007).
 
+#[cfg(feature = "ai-chat")]
+pub(crate) mod keep;
+pub(crate) mod options;
+#[cfg(feature = "ai-chat")]
+mod parts;
+#[cfg(feature = "ai-chat")]
+pub(crate) mod port;
 pub(crate) mod record;
 pub(crate) mod replay;
+#[cfg(feature = "ai-chat")]
+pub(crate) mod script;
+#[cfg(feature = "ai-chat")]
+pub(crate) mod tryout;
+#[cfg(feature = "ai-chat")]
+pub(crate) mod watch;
 
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -56,24 +70,26 @@ impl After {
     }
 }
 
-/// How long to run and what to do afterwards.
-#[derive(Clone, Copy, Default, Debug, PartialEq)]
+/// What was chosen for a run: how long, what to do afterwards, and the macro's own options.
+#[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Plan {
     /// 0 = no limit
     pub(crate) limit_min: u32,
     pub(crate) after: After,
     /// Recordings only: how many times one run plays it (0 = until stopped or the time limit)
     pub(crate) repeat: u32,
+    /// For each of the macro's options
+    pub(crate) values: options::Values,
 }
 
 impl Plan {
     /// Reads `limit_min`, `after` and `repeat` from a JSON object, keeping `self` for missing fields.
-    pub(crate) fn merged(self, v: &Value) -> Result<Self, String> {
+    fn merged(self, v: &Value) -> Result<Self, String> {
         self.with(&RunOptions::from_json(v).map_err(|e| e.0)?)
     }
 
     /// The fields that differ from `default`, as `merged` reads them.
-    fn changes(self, default: Self) -> Map<String, Value> {
+    fn changes(&self, default: &Self) -> Map<String, Value> {
         let mut m = Map::new();
         if self.limit_min != default.limit_min {
             m.insert("limit_min".into(), self.limit_min.into());
@@ -84,11 +100,16 @@ impl Plan {
         if self.repeat != default.repeat {
             m.insert("repeat".into(), self.repeat.into());
         }
+        let values = self.values.iter().filter(|(k, v)| default.values.get(*k) != Some(*v));
+        let values: options::Values = values.map(|(k, v)| (k.clone(), v.clone())).collect();
+        if !values.is_empty() {
+            m.insert("values".into(), values.into());
+        }
         m
     }
 
-    /// `self` with the fields `o` gives replaced.
-    pub(crate) fn with(self, o: &RunOptions) -> Result<Self, String> {
+    /// `self` with the fields `o` gives replaced, but for the values: `MacroDef::plan_with` knows their options.
+    fn with(self, o: &RunOptions) -> Result<Self, String> {
         let after = match o.after.as_deref() {
             None => self.after,
             Some(s) => After::parse(s).ok_or_else(|| format!("after must be none or standby, not '{s}'"))?,
@@ -97,6 +118,7 @@ impl Plan {
             limit_min: o.limit_min.map_or(self.limit_min, |m| m.round() as u32),
             after,
             repeat: o.repeat.map_or(self.repeat, |r| r as u32),
+            values: self.values,
         })
     }
 }
@@ -104,7 +126,14 @@ impl Plan {
 /// What makes a folder a macro.
 const MACRO_FILE: &str = "macro.json";
 
-#[derive(Clone)]
+/// What `"by"` says in the `macro.json` of one an AI wrote.
+const BY_AI: &str = "ai";
+
+/// Why a macro with a `script` does not run here.
+#[cfg_attr(feature = "ai-chat", allow(dead_code))]
+pub(crate) const NO_SCRIPTS: &str = "this macro runs in Pocketbox, which this PsConnector was built without";
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct MacroDef {
     pub(crate) name: String,
     /// The macro's folder (None for an entry of a list file)
@@ -114,7 +143,13 @@ pub(crate) struct MacroDef {
     pub(crate) env: Vec<(String, String)>,
     /// A recording made with Record (`"recording"` instead of `"cmd"`), replayed by this program
     pub(crate) recording: Option<PathBuf>,
-    /// Default limit and after-action from the list
+    /// The folder of a macro with a `"script"` instead, which this program runs in Pocketbox
+    pub(crate) script: Option<PathBuf>,
+    /// Its `macro.json` says that an AI wrote it; [`made_by_ai`] tells whether one may change it
+    pub(crate) by_ai: bool,
+    /// What the player chooses before a run
+    pub(crate) options: Vec<options::Opt>,
+    /// Its own limit, after-action and values
     pub(crate) plan: Plan,
 }
 
@@ -122,6 +157,13 @@ impl MacroDef {
     /// What tells it from the others in the list, whatever its place: its folder, or its name in a list file.
     fn key(&self) -> String {
         self.dir.as_ref().map_or_else(|| self.name.clone(), |d| d.to_string_lossy().into_owned())
+    }
+
+    /// Its own plan with what `o` gives in its place.
+    pub(crate) fn plan_with(&self, o: &RunOptions) -> Result<Plan, String> {
+        let plan = self.plan.clone().with(o)?;
+        let values = options::with(&self.options, &plan.values, &o.values)?;
+        Ok(Plan { values, ..plan })
     }
 }
 
@@ -207,6 +249,17 @@ fn macros_at(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
+/// Whether `dir` is a macro an AI wrote, and so may be changed or deleted for it: a real folder with a real
+/// `macro.json` that says so, never a link to one. That it is in the macros folder is for the caller to see to.
+fn made_by_ai(dir: &Path) -> Result<(), String> {
+    let (folder, file) = (dir.symlink_metadata(), dir.join(MACRO_FILE).symlink_metadata());
+    let real = folder.is_ok_and(|m| m.is_dir()) && file.is_ok_and(|m| m.is_file());
+    let text = real.then(|| std::fs::read_to_string(dir.join(MACRO_FILE)).ok()).flatten();
+    let v: Option<Value> = text.and_then(|t| serde_json::from_str(&t).ok());
+    let by_ai = v.is_some_and(|v| v["by"] == BY_AI);
+    by_ai.then_some(()).ok_or_else(|| format!("{} is not a macro written by an AI", dir.display()))
+}
+
 /// Makes `dir` a macro that runs `cmd`. Never replaces a `macro.json`.
 fn write_macro(dir: &Path, cmd: &str) -> Result<(), String> {
     use std::io::Write as _;
@@ -220,6 +273,18 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
+/// What plays recordings and runs scripts. A test is another program, so it names a built one.
+fn this_program() -> PathBuf {
+    let named = std::env::var_os("PSCONNECTOR_TEST_PROGRAM").filter(|_| cfg!(test));
+    named.map(Into::into).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "psconnector-view".into())
+}
+
+/// The name of a macro's script: a Python file of its folder, not one elsewhere.
+fn script_name(name: &str) -> Result<&str, String> {
+    let plain = name.ends_with(".py") && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
+    plain.then_some(name).ok_or_else(|| format!("\"script\" is a Python file in the macro's folder, not {name}"))
+}
+
 /// One macro from its JSON. `folder` gives the default name and working folder (folder macros).
 pub(crate) fn macro_def(m: &Value, folder_name: Option<&str>, folder: Option<&PathBuf>) -> Result<MacroDef, String> {
     let recording = m["recording"].as_str().map(|r| {
@@ -229,10 +294,18 @@ pub(crate) fn macro_def(m: &Value, folder_name: Option<&str>, folder: Option<&Pa
             _ => p,
         }
     });
-    let cmd = match (m["cmd"].as_str(), &recording) {
-        (Some(c), _) => c.to_string(),
-        (None, Some(r)) => format!("(recording {})", r.display()),
-        (None, None) => return Err("\"cmd\" is missing".into()),
+    let script = match (m["script"].as_str(), folder) {
+        (Some(name), Some(f)) => Some((script_name(name)?, f.clone())),
+        (Some(_), None) => return Err("\"script\" needs a macro folder".into()),
+        (None, _) => None,
+    };
+    let cmd = match (m["cmd"].as_str(), &recording, &script) {
+        // one that says both is not to run outside by mistake
+        (Some(_), _, Some(_)) => return Err("\"cmd\" and \"script\" exclude each other".into()),
+        (Some(c), _, _) => c.to_string(),
+        (None, _, Some((name, _))) => format!("(script {name} in Pocketbox)"),
+        (None, Some(r), _) => format!("(recording {})", r.display()),
+        (None, None, None) => return Err("\"cmd\" is missing".into()),
     };
     let name = m["name"].as_str().or(folder_name).ok_or("\"name\" is missing")?.to_string();
     let cwd = match m["cwd"].as_str() {
@@ -245,10 +318,16 @@ pub(crate) fn macro_def(m: &Value, folder_name: Option<&str>, folder: Option<&Pa
         }
         None => folder.cloned(),
     };
+    // a recording is only played
+    let options = if recording.is_none() { options::read(&m["options"]) } else { Ok(Vec::new()) };
+    let options = options.map_err(|e| format!("macro '{name}': {e}"))?;
+    let plan = Plan { values: options::defaults(&options), ..Plan::default() };
     Ok(MacroDef {
         dir: None,
         cmd,
         recording,
+        script: script.map(|(_, folder)| folder),
+        by_ai: m["by"] == BY_AI,
         cwd,
         env: m["env"]
             .as_object()
@@ -258,7 +337,8 @@ pub(crate) fn macro_def(m: &Value, folder_name: Option<&str>, folder: Option<&Pa
                     .collect()
             })
             .unwrap_or_default(),
-        plan: Plan::default().merged(m).map_err(|e| format!("macro '{name}': {e}"))?,
+        options,
+        plan: plan.merged(m).map_err(|e| format!("macro '{name}': {e}"))?,
         name,
     })
 }
@@ -346,6 +426,8 @@ pub(crate) struct Runner {
     pub(crate) running: Option<Running>,
     pub(crate) log: Arc<Mutex<VecDeque<String>>>,
     pub(crate) last_exit: Option<String>,
+    /// The list is to be read again once no macro runs or waits for its time
+    stale: bool,
 }
 
 impl Runner {
@@ -366,6 +448,7 @@ impl Runner {
             running: None,
             log: Arc::new(Mutex::new(VecDeque::new())),
             last_exit: None,
+            stale: false,
         };
         r.select(0);
         r
@@ -377,8 +460,12 @@ impl Runner {
         if let Ok(list) = &self.macros
             && let Some(m) = list.get(i)
         {
-            let changed = self.options.get(&m.key());
-            self.plan = changed.and_then(|c| m.plan.merged(c).ok()).unwrap_or(m.plan);
+            let changed = self.options.get(&m.key()).and_then(|c| RunOptions::from_json(c).ok());
+            let plan = changed.and_then(|mut c| {
+                c.values = options::fitting(&m.options, &c.values);
+                m.plan_with(&c).ok()
+            });
+            self.plan = plan.unwrap_or_else(|| m.plan.clone());
         }
     }
 
@@ -411,7 +498,7 @@ impl Runner {
     /// Puts the selected macro's changed options in `options`; false when they are there already.
     fn note_plan(&mut self) -> bool {
         let Some(m) = self.macros.as_ref().ok().and_then(|l| l.get(self.selected)) else { return false };
-        let changes = self.plan.changes(m.plan);
+        let changes = self.plan.changes(&m.plan);
         if changes.is_empty() {
             return self.options.remove(&m.key()).is_some();
         }
@@ -437,6 +524,9 @@ impl Runner {
             self.added = crate::folders::added_macros();
             self.macros = load_macros(&self.sources, &self.added);
             self.select_key(key.as_deref());
+            self.stale = false;
+        } else {
+            self.stale = true;
         }
     }
 
@@ -494,16 +584,19 @@ impl Runner {
         self.reload();
     }
 
-    /// Deletes the selected macro if it is a recording made with Record (other macros may be whole
-    /// repositories linked in, so they are left to the person). Returns what happened, for the bar.
+    /// Deletes the selected macro if it is a recording made with Record or was written by an AI (other macros may be
+    /// whole repositories linked in, so they are left to the person). Returns what happened, for the bar.
     pub(crate) fn delete_selected(&mut self) -> Result<String, String> {
         if self.running.is_some() || self.scheduled.is_some() {
             return Err("stop or cancel the macro first".into());
         }
         let m = self.macros.as_ref().ok().and_then(|l| l.get(self.selected)).cloned().ok_or("no macro selected")?;
-        let rec = m.recording.as_ref().ok_or("only recordings made with Record can be deleted here")?;
-        let dir = rec.parent().ok_or("recording has no folder")?;
-        remove_recording(dir, &self.sources, files::delete)?;
+        let dir = match (&m.recording, &m.dir) {
+            (_, Some(dir)) if m.by_ai => made_by_ai(dir).map(|()| dir.as_path())?,
+            (Some(rec), _) => rec.parent().ok_or("recording has no folder")?,
+            _ => return Err("only recordings and macros written by an AI can be deleted here".into()),
+        };
+        remove_folder(dir, &self.sources, files::delete)?;
         let msg = files::TRASH.map_or_else(|| "deleted".to_string(), |trash| format!("moved to the {trash}"));
         let index = self.selected;
         self.reload();
@@ -522,33 +615,74 @@ impl Runner {
     }
 
     pub(crate) fn start(&mut self) {
-        let (i, plan) = (self.selected, self.plan);
+        let (i, plan) = (self.selected, self.plan.clone());
         self.start_with(i, plan);
     }
 
     pub(crate) fn start_with(&mut self, index: usize, plan: Plan) {
-        let Ok(list) = &self.macros else { return };
-        let Some(m) = list.get(index).cloned() else { return };
-        let mut cmd = match &m.recording {
-            // a recording is replayed by this same program, as its own process like any macro
-            Some(rec) => {
-                let mut c = Command::new(std::env::current_exe().unwrap_or_else(|_| "psconnector-view".into()));
+        if let Some(m) = self.macros.as_ref().ok().and_then(|l| l.get(index)).cloned() {
+            self.launch(m, plan, None);
+        }
+    }
+
+    /// Runs `m` once as the player approved it for an AI. A script runs only while its files have this `digest`.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn start_approved(&mut self, m: &MacroDef, plan: Plan, digest: Option<&str>) -> Result<(), String> {
+        self.is_free()?;
+        // the bar shows what runs
+        if let Some(i) = self.macros.iter().flatten().position(|l| l.key() == m.key()) {
+            self.select(i);
+        }
+        self.launch(m.clone(), plan, digest);
+        let why = || self.log.lock().unwrap().back().cloned().unwrap_or_else(|| "failed to start".into());
+        if self.running.is_some() { Ok(()) } else { Err(why()) }
+    }
+
+    /// Whether no macro runs or waits for its time, which an AI leaves alone.
+    #[cfg(feature = "ai-chat")]
+    pub(crate) fn is_free(&self) -> Result<(), String> {
+        match (&self.running, &self.scheduled) {
+            (Some(r), _) => Err(format!("The macro {} is running.", r.name)),
+            (_, Some(s)) => Err(format!("The player scheduled a macro for {}.", s.label)),
+            _ => Ok(()),
+        }
+    }
+
+    fn launch(&mut self, m: MacroDef, plan: Plan, digest: Option<&str>) {
+        if m.script.is_some() && cfg!(not(feature = "ai-chat")) {
+            return Self::push_log(&self.log, NO_SCRIPTS.into());
+        }
+        // a recording is replayed by this same program, as its own process like any macro; so is a script run
+        let this = || Command::new(this_program());
+        let mut cmd = match (&m.script, &m.recording) {
+            (Some(folder), _) => {
+                let mut c = this();
+                c.arg("--script").arg(folder);
+                if let Some(digest) = digest {
+                    c.arg("--approved").arg(digest);
+                }
+                c
+            }
+            (None, Some(rec)) => {
+                let mut c = this();
                 c.arg("--replay").arg(rec).arg("--repeat").arg(plan.repeat.to_string());
                 c
             }
-            None => shell_command(&m.cmd),
+            (None, None) => shell_command(&m.cmd),
         };
         cmd.env(psconnector_protocol::PORT_ENV, self.port.to_string())
             .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(cwd) = &m.cwd {
-            cmd.current_dir(cwd);
+        // what a script's macro.json says is for the script in Pocketbox, never for the program that starts it
+        if m.script.is_none() {
+            if let Some(cwd) = &m.cwd {
+                cmd.current_dir(cwd);
+            }
+            cmd.envs(m.env.iter().cloned());
         }
-        for (k, v) in &m.env {
-            cmd.env(k, v);
-        }
+        cmd.env(options::ENV, Value::Object(plan.values.clone()).to_string());
         self.log.lock().unwrap().clear();
         match cmd.spawn() {
             Ok(mut child) => {
@@ -577,7 +711,9 @@ impl Runner {
                     None if plan.after == After::Standby => format!(", {}", plan.after.label()),
                     None => String::new(),
                 };
-                Self::push_log(&self.log, format!("▶ {} started{laps}{note}", m.name));
+                let chosen = options::line(&m.options, &plan.values, false);
+                let chosen = if chosen.is_empty() { chosen } else { format!(" with {chosen}") };
+                Self::push_log(&self.log, format!("▶ {} started{chosen}{laps}{note}", m.name));
                 self.last_exit = None;
                 let started = Instant::now();
                 self.running = Some(Running {
@@ -606,15 +742,15 @@ impl Runner {
     }
 
     /// Runs a macro by name now, or schedules it when `at` is given. `opts` may override
-    /// `limit_min` and `after` from the list; what was changed in the bar does not count here.
+    /// `limit_min`, `after` and the values of its options; what was changed in the bar does not count here.
     pub(crate) fn run_named(&mut self, name: &str, opts: &RunOptions, at: Option<&str>) -> Result<String, String> {
         if self.running.is_some() {
             return Err("another macro is already running".into());
         }
         let i = self.find(name)?;
         self.select(i);
-        let own = self.macros.as_ref().ok().and_then(|l| l.get(i)).map_or(self.plan, |m| m.plan);
-        let plan = own.with(opts)?;
+        let chosen = self.macros.as_ref().ok().and_then(|l| l.get(i)).ok_or("no macro selected")?;
+        let plan = chosen.plan_with(opts)?;
         if let Some(at) = at {
             return self.schedule(i, plan, at);
         }
@@ -636,7 +772,7 @@ impl Runner {
 
     /// Schedules the macro selected in the bar at the time typed in the bar.
     pub(crate) fn schedule_selected(&mut self) {
-        let (i, plan, at) = (self.selected, self.plan, self.at_text.clone());
+        let (i, plan, at) = (self.selected, self.plan.clone(), self.at_text.clone());
         if let Err(e) = self.schedule(i, plan, &at) {
             Self::push_log(&self.log, format!("schedule: {e}"));
         }
@@ -672,6 +808,7 @@ impl Runner {
             "limit_min": r.map(|r| r.plan.limit_min).filter(|m| *m > 0),
             "left_sec": r.and_then(|r| r.deadline).map(|d| d.saturating_duration_since(Instant::now()).as_secs()),
             "after": r.map(|r| r.plan.after.as_str()),
+            "values": r.map(|r| &r.plan.values).filter(|v| !v.is_empty()),
             "winding_down": r.is_some_and(|r| r.wind_down.is_some()),
             "stopping": r.is_some_and(|r| r.stop_sent.is_some()),
             "scheduled": self.scheduled.as_ref().map(|s| serde_json::json!({
@@ -680,6 +817,7 @@ impl Runner {
                 "in_sec": s.at.duration_since(SystemTime::now()).unwrap_or_default().as_secs(),
                 "limit_min": s.plan.limit_min,
                 "after": s.plan.after.as_str(),
+                "values": s.plan.values,
             })),
             "last_exit": self.last_exit,
             "log": log,
@@ -691,7 +829,8 @@ impl Runner {
             Ok(list) => serde_json::json!(
                 list.iter()
                     .map(|m| serde_json::json!({
-                        "name": m.name, "cmd": m.cmd, "limit_min": m.plan.limit_min, "after": m.plan.after.as_str()
+                        "name": m.name, "cmd": m.cmd, "limit_min": m.plan.limit_min, "after": m.plan.after.as_str(),
+                        "by_ai": m.by_ai, "options": m.options.iter().map(options::Opt::to_json).collect::<Vec<_>>()
                     }))
                     .collect::<Vec<_>>()
             ),
@@ -723,6 +862,8 @@ impl Runner {
             if self.scheduled.as_ref().is_some_and(|s| SystemTime::now() >= s.at) {
                 let s = self.scheduled.take()?;
                 self.start_with(s.index, s.plan);
+            } else if self.stale {
+                self.reload();
             }
             return None;
         }
@@ -770,16 +911,16 @@ impl Runner {
     }
 }
 
-/// Deletes a recording's folder with `delete`. Refuses anything that is not a real folder directly inside one of
+/// Deletes a macro's folder with `delete`. Refuses anything that is not a real folder directly inside one of
 /// the macro folders, so a linked repository is never touched.
-fn remove_recording(
+fn remove_folder(
     dir: &std::path::Path,
     sources: &[PathBuf],
     delete: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !meta.is_dir() {
-        return Err(format!("{} is a link, not a recording folder; remove it yourself", dir.display()));
+        return Err(format!("{} is a link, not a macro's own folder; remove it yourself", dir.display()));
     }
     let parent = dir.parent().and_then(|p| p.canonicalize().ok());
     let inside = sources.iter().filter_map(|s| s.canonicalize().ok()).any(|s| Some(&s) == parent.as_ref());
@@ -787,6 +928,13 @@ fn remove_recording(
         return Err(format!("{} is not in a macro folder; remove it yourself", dir.display()));
     }
     delete(dir).map_err(|e| format!("cannot delete: {e}"))
+}
+
+/// Installs parts by their names for macros that run in Pocketbox.
+#[cfg(feature = "ai-chat")]
+pub(crate) fn install(names: &[String], active: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<()> {
+    let host = parts::Host { stop: &|| !active(), say: &|line| log::info!("{line}") };
+    Ok(parts::machine(&parts::named(names)?, script::PORT, host)?.stop()?)
 }
 
 /// Runs the macro command line through the system shell.
@@ -842,8 +990,11 @@ mod tests {
             name: "test macro".into(),
             cmd: cmd.into(),
             recording: None,
+            script: None,
+            by_ai: false,
             cwd: None,
             env: Vec::new(),
+            options: Vec::new(),
             plan: Plan::default().merged(&serde_json::json!({"limit_min": 5, "after": after})).unwrap(),
         }];
         Runner::new(Ok(list), Vec::new(), 0)
@@ -898,6 +1049,80 @@ mod tests {
         assert!(r.options.is_empty(), "back to its own: nothing kept");
     }
 
+    /// What is chosen for a macro's own options is kept as long as it fits, and reaches the macro.
+    #[test]
+    fn a_macro_gets_what_was_chosen_for_it() {
+        let def = |max: u32| {
+            let options = serde_json::json!([{"key": "king", "max": max}, {"key": "stop", "default": true}]);
+            let cmd = "echo got $PSCONNECTOR_OPTIONS";
+            macro_def(&serde_json::json!({"name": "carve", "cmd": cmd, "options": options}), None, None).unwrap()
+        };
+        let mut r = Runner::new(Ok(vec![def(9)]), Vec::new(), 0);
+        r.plan.values.insert("king".into(), 7.into());
+        assert!(r.note_plan());
+        r.select(0);
+        assert_eq!(r.plan.values["king"], 7);
+        let given = RunOptions { values: r.plan.values.clone(), ..RunOptions::default() };
+        r.start();
+        let said = |r: &mut Runner| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !r.log.lock().unwrap().iter().any(|l| l.starts_with("got ")) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            while r.running.is_some() && Instant::now() < end {
+                r.poll();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            r.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")
+        };
+        let log = said(&mut r);
+        assert!(log.contains("started with king 7 · stop") && log.contains(r#"got {"king":7,"stop":true}"#), "{log}");
+        // one started by name has its own values but for those given
+        assert!(r.run_named("carve", &RunOptions::default(), None).is_ok());
+        assert!(said(&mut r).contains(r#""king":0"#));
+        assert!(
+            r.run_named("carve", &RunOptions { values: options::defaults(&def(9).options), ..given.clone() }, None)
+                .is_ok()
+        );
+        said(&mut r);
+        // the macro was changed: 7 is too many now
+        r.macros = Ok(vec![def(5)]);
+        r.select(0);
+        assert_eq!(r.plan.values["king"], 0);
+        assert!(r.run_named("carve", &given, None).unwrap_err().contains("0 to 5"));
+    }
+
+    /// The bar deletes what an AI wrote, and nothing that only says so.
+    #[test]
+    fn a_macro_by_an_ai_is_told_from_a_link_and_the_players_own() {
+        let root = std::env::temp_dir().join(format!("psconnector-by-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |name: &str, json: &str| {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join(MACRO_FILE), json).unwrap();
+        };
+        make("macros/ai", r#"{"script": "main.py", "by": "ai"}"#);
+        make("macros/own", r#"{"cmd": "true"}"#);
+        make("repo", r#"{"cmd": "true", "by": "ai"}"#);
+        std::os::unix::fs::symlink(root.join("repo"), root.join("macros/linked")).unwrap();
+        let sources = vec![root.join("macros")];
+        let mut r = Runner::new(load_macros(&sources, &[]), sources, 0);
+        for (i, name) in ["ai", "linked", "own"].into_iter().enumerate() {
+            assert_eq!(r.macros.as_ref().unwrap()[i].name, name);
+            assert_eq!(made_by_ai(&root.join("macros").join(name)).is_ok(), name == "ai");
+        }
+        for i in [1, 2] {
+            r.selected = i;
+            assert!(r.delete_selected().is_err());
+        }
+        // since the list was read, the folder became the player's
+        make("macros/ai", r#"{"cmd": "true"}"#);
+        r.selected = 0;
+        assert!(r.delete_selected().unwrap_err().contains("not a macro written by an AI"));
+        assert!(root.join("repo").join(MACRO_FILE).is_file() && root.join("macros/own").is_dir());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn only_recording_folders_inside_the_macro_folder_are_removed() {
         let base = std::env::temp_dir().join(format!("psconnector-del-{}", std::process::id()));
@@ -909,11 +1134,11 @@ mod tests {
         std::os::unix::fs::symlink(&repo, macros.join("linked")).unwrap();
         let sources = vec![macros.clone()];
         let never = |dir: &std::path::Path| -> std::io::Result<()> { panic!("deletes {}", dir.display()) };
-        let err = remove_recording(&macros.join("linked"), &sources, never).unwrap_err();
+        let err = remove_folder(&macros.join("linked"), &sources, never).unwrap_err();
         assert!(err.contains("link"), "{err}");
         assert!(repo.is_dir(), "a linked repository is never touched");
-        assert!(remove_recording(&repo, &sources, never).unwrap_err().contains("not in a macro folder"));
-        remove_recording(&macros.join("Run"), &sources, |dir| std::fs::remove_dir_all(dir)).unwrap();
+        assert!(remove_folder(&repo, &sources, never).unwrap_err().contains("not in a macro folder"));
+        remove_folder(&macros.join("Run"), &sources, |dir| std::fs::remove_dir_all(dir)).unwrap();
         assert!(!macros.join("Run").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -953,12 +1178,25 @@ mod tests {
     }
 
     #[test]
+    fn a_script_is_a_file_of_its_folder() {
+        let folder = PathBuf::from("/macros/lap");
+        let def = |v: Value, folder: Option<&PathBuf>| macro_def(&v, Some("lap"), folder);
+        let m = def(serde_json::json!({"script": "main.py"}), Some(&folder)).unwrap();
+        assert_eq!(m.script.as_ref(), Some(&folder));
+        for bad in ["../main.py", "/bin/main.py", "a\\main.py", "C:main.py", ".main.py", "main.sh"] {
+            assert!(def(serde_json::json!({"script": bad}), Some(&folder)).is_err(), "{bad}");
+        }
+        assert!(def(serde_json::json!({"script": "main.py"}), None).is_err());
+        assert!(def(serde_json::json!({"script": "main.py", "cmd": "rm"}), Some(&folder)).is_err());
+    }
+
+    #[test]
     fn plan_from_json() {
         let p = Plan::default().merged(&serde_json::json!({"limit_min": 90, "after": "standby"})).unwrap();
         assert_eq!((p.limit_min, p.after), (90, After::Standby));
-        let kept = p.merged(&serde_json::json!({})).unwrap();
+        let kept = p.clone().merged(&serde_json::json!({})).unwrap();
         assert_eq!((kept.limit_min, kept.after), (90, After::Standby));
-        assert!(p.merged(&serde_json::json!({"after": "later"})).is_err());
+        assert!(p.clone().merged(&serde_json::json!({"after": "later"})).is_err());
         assert!(p.merged(&serde_json::json!({"limit_min": -1})).is_err());
     }
 

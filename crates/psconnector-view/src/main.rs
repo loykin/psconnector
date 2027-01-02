@@ -23,7 +23,7 @@
 //! Commands: `{"button":"cross","action":"tap|press|release","hold":0.08}` `{"stick":"left","x":0,"y":-1}`
 //! `{"touch":0,"down":true,"x":960,"y":540}` (a finger on the touchpad, 1920×1080; `down:false` lifts it)
 //! `{"swipe":[x0,y0,x1,y1],"ms":300}` (a finger moved across the touchpad; returns when done)
-//! `{"release_all":true}` `{"snap":"path.png"}` `{"screen_snap":"path.png"}` `{"frame":true}`
+//! `{"release_all":true}` `{"snap":"path.png"}` `{"screen_snap":"path.png"}` `{"frame":true}` (or `[x,y,w,h]`)
 //! `{"play":"recording.json"}` `{"stop":true}` `{"thumb":[x0,y0,x1,y1]}` (the screen at checkpoint size: reply
 //! `ok WIDTH HEIGHT BYTES` and the RGB bytes, like `frame`)
 //! `{"status":true}` `{"osd":"text"}` `{"standby":true}` `{"ocr":[x,y,w,h],"scale":2}` (reply `ok ["line", ...]`)
@@ -70,6 +70,10 @@ fn main() -> anyhow::Result<()> {
         cli::Mode::LoginWindow => ui::login_window::run(),
         cli::Mode::Gallery => ui::gallery::run(),
         cli::Mode::Replay { path, repeat } => macros::replay::run(&path, repeat),
+        #[cfg(feature = "ai-chat")]
+        cli::Mode::Script { folder, approved } => macros::script::run(&folder, approved.as_deref()),
+        #[cfg(not(feature = "ai-chat"))]
+        cli::Mode::Script { folder, .. } => anyhow::bail!("{}: {}", folder.display(), macros::NO_SCRIPTS),
         cli::Mode::Window(args) => {
             env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
             let Some(only) = instance::only(app::come_forward)? else {

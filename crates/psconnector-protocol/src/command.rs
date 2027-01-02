@@ -63,10 +63,12 @@ pub struct RunOptions {
     pub after: Option<String>,
     /// Recordings: plays per run, 0 = until stopped
     pub repeat: Option<u64>,
+    /// For the macro's own options, by key (checked by the macro runner)
+    pub values: Map<String, Value>,
 }
 
 impl RunOptions {
-    /// Reads `limit_min`, `after` and `repeat` from an object; missing (or null) fields stay `None`.
+    /// Reads `limit_min`, `after`, `repeat` and `values` from an object; missing (or null) fields stay `None`.
     pub fn from_json(v: &Value) -> Result<Self, BadCommand> {
         let limit_min = match &v["limit_min"] {
             Value::Null => None,
@@ -82,7 +84,7 @@ impl RunOptions {
                 None => return bad("repeat must be a whole number (0 = until stopped)"),
             },
         };
-        Ok(Self { limit_min, after: v["after"].as_str().map(str::to_string), repeat })
+        Ok(Self { limit_min, after: v["after"].as_str().map(str::to_string), repeat, values: values(v.get("values"))? })
     }
 
     fn write(&self, m: &mut Map<String, Value>) {
@@ -95,6 +97,17 @@ impl RunOptions {
         if let Some(v) = self.repeat {
             m.insert("repeat".into(), v.into());
         }
+        if !self.values.is_empty() {
+            m.insert("values".into(), self.values.clone().into());
+        }
+    }
+}
+
+fn values(v: Option<&Value>) -> Result<Map<String, Value>, BadCommand> {
+    match v {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(values)) => Ok(values.clone()),
+        _ => bad("values must be an object of an option's key and its value"),
     }
 }
 
@@ -121,8 +134,9 @@ pub enum Command {
     Swipe { from: (f64, f64), to: (f64, f64), ms: f64 },
     /// `{"release_all":true}`
     ReleaseAll,
-    /// `{"frame":true}`: reply `ok W H BYTES` and then the RGB bytes
-    Frame,
+    /// `{"frame":true}`: reply `ok W H BYTES` and then the RGB bytes. `{"frame":[x,y,w,h]}`: only that part, in
+    /// 1280 × 720 coordinates whatever the stream's size, in the stream's own pixels
+    Frame { region: Option<[u32; 4]> },
     /// `{"thumb":[x0,y0,x1,y1]}` (fractions; `true` = whole frame): the screen at checkpoint size, like `frame`
     Thumb { region: Option<[f64; 4]> },
     /// `{"ocr":[x,y,w,h],"scale":2}`: reply `ok ["line", ...]`
@@ -174,6 +188,26 @@ pub enum Command {
     MacroStop,
     /// `{"macro_status":true,"lines":10}`: reply `ok {JSON}`
     MacroStatus { lines: usize },
+    /// `{"macro_read":"name","file":"main.py"}`: reply `ok {"file","text"}`, or `{"file","png"}` in Base64 for a
+    /// picture; without `file` `ok {"macro.json","files","other_files"}`. `{"macro_read":""}`: reply `ok {"guide"}`,
+    /// how a macro is written
+    MacroRead { name: String, file: Option<String> },
+    /// `{"macro_save":"name","script":"Python","about":"...","needs":["text"],"limit_min":30,"options":[...]}`: makes a
+    /// macro, or changes one an AI made; what is left out stays. Reply `ok {"name","new"}`
+    MacroSave {
+        name: String,
+        script: String,
+        about: Option<String>,
+        needs: Option<Vec<String>>,
+        limit_min: Option<u32>,
+        options: Option<Value>,
+    },
+    /// `{"macro_delete":"name"}`: one an AI made, to the trash. Reply `ok {"name","deleted"}`
+    MacroDelete(String),
+    /// `{"macro_test":"name","recording":3,"values":{"count":2}}`: tries an AI's macro against a recording of the current game (the newest
+    /// if not given); nothing reaches the PS5, and the reply comes when it ended:
+    /// `ok {"passed","result","printed","recording"}`, with `at` and `png` (the screen there) if it did not pass
+    MacroTest { name: String, recording: Option<u64>, values: Map<String, Value> },
     /// `{"guide_context":true}`: reply `ok {JSON}`, what the guide panel knows (game, place, page, notes)
     GuideContext,
     /// `{"guide_open":"https://..."}`: opens a web address in the guide panel
@@ -253,7 +287,12 @@ impl Command {
             return Ok(Self::ReleaseAll);
         }
         if has("frame") {
-            return Ok(Self::Frame);
+            let region = match numbers(&m["frame"]).iter().map(|v| v.max(0.0) as u32).collect::<Vec<_>>()[..] {
+                [x, y, w, h] => Some([x, y, w, h]),
+                [] => None,
+                _ => return bad("frame region must be [x, y, w, h]"),
+            };
+            return Ok(Self::Frame { region });
         }
         if has("thumb") {
             let region = match numbers(&m["thumb"])[..] {
@@ -368,6 +407,33 @@ impl Command {
         if has("macro_status") {
             return Ok(Self::MacroStatus { lines: m["lines"].as_u64().unwrap_or(10) as usize });
         }
+        if let Some(name) = string("macro_read") {
+            return Ok(Self::MacroRead { name, file: string("file") });
+        }
+        if let Some(name) = string("macro_save") {
+            let Some(script) = string("script") else { return bad("macro_save needs script, the whole of it") };
+            let given = |key: &str| m.get(key).filter(|v| !v.is_null()).cloned();
+            let needs = given("needs").map(serde_json::from_value).transpose();
+            let limit_min = given("limit_min").map(serde_json::from_value).transpose();
+            return Ok(Self::MacroSave {
+                name,
+                script,
+                about: string("about"),
+                needs: needs.map_err(|_| BadCommand("needs must be a list of names".into()))?,
+                limit_min: limit_min.map_err(|_| BadCommand("limit_min must be a whole number of minutes".into()))?,
+                options: given("options"),
+            });
+        }
+        if let Some(name) = string("macro_delete") {
+            return Ok(Self::MacroDelete(name));
+        }
+        if let Some(name) = string("macro_test") {
+            let recording = match m.get("recording").filter(|v| !v.is_null()) {
+                Some(v) => Some(v.as_u64().ok_or_else(|| BadCommand("recording must be a number".into()))?),
+                None => None,
+            };
+            return Ok(Self::MacroTest { name, recording, values: values(m.get("values"))? });
+        }
         let confidence = || m["confidence"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32;
         if has("guide_context") {
             return Ok(Self::GuideContext);
@@ -426,7 +492,8 @@ impl Command {
             Self::Touch { id, down, x, y } => json!({"touch": id, "down": down, "x": x, "y": y}),
             Self::Swipe { from, to, ms } => json!({"swipe": [from.0, from.1, to.0, to.1], "ms": ms}),
             Self::ReleaseAll => json!({"release_all": true}),
-            Self::Frame => json!({"frame": true}),
+            Self::Frame { region: None } => json!({"frame": true}),
+            Self::Frame { region: Some(r) } => json!({"frame": r}),
             Self::Thumb { region: Some(r) } => json!({"thumb": r}),
             Self::Thumb { region: None } => json!({"thumb": true}),
             Self::Ocr { region, scale } => match region {
@@ -473,6 +540,32 @@ impl Command {
             Self::ShouldStop => json!({"should_stop": true}),
             Self::MacroStop => json!({"macro_stop": true}),
             Self::MacroStatus { lines } => json!({"macro_status": true, "lines": lines}),
+            Self::MacroRead { name, file } => match file {
+                Some(file) => json!({"macro_read": name, "file": file}),
+                None => json!({"macro_read": name}),
+            },
+            Self::MacroSave { name, script, about, needs, limit_min, options } => {
+                let mut v = json!({"macro_save": name, "script": script});
+                let given = [
+                    ("about", about.as_ref().map(|a| json!(a))),
+                    ("needs", needs.as_ref().map(|n| json!(n))),
+                    ("limit_min", limit_min.map(|l| json!(l))),
+                    ("options", options.clone()),
+                ];
+                given.into_iter().filter_map(|(k, x)| Some((k, x?))).for_each(|(k, x)| v[k] = x);
+                v
+            }
+            Self::MacroDelete(name) => json!({"macro_delete": name}),
+            Self::MacroTest { name, recording, values } => {
+                let mut v = json!({"macro_test": name});
+                if let Some(n) = recording {
+                    v["recording"] = json!(n);
+                }
+                if !values.is_empty() {
+                    v["values"] = json!(values);
+                }
+                v
+            }
             Self::GuideContext => json!({"guide_context": true}),
             Self::GuideOpen(url) => json!({"guide_open": url}),
             Self::GuideSearch(words) => json!({"guide_search": words}),
@@ -508,6 +601,10 @@ mod tests {
         Command::parse(&v)
     }
 
+    fn count() -> Map<String, Value> {
+        json!({"count": 2, "kind": "a"}).as_object().unwrap().clone()
+    }
+
     #[test]
     fn every_command_reads_back_as_itself() {
         let all = [
@@ -520,7 +617,8 @@ mod tests {
             Command::Swipe { from: (100.0, 200.0), to: (1800.0, 200.0), ms: 300.0 },
             Command::ReleaseAll,
             Command::LatencyProbe { button: Button::Right, back: Button::Left, count: 12 },
-            Command::Frame,
+            Command::Frame { region: None },
+            Command::Frame { region: Some([10, 20, 300, 40]) },
             Command::Thumb { region: Some([0.0, 0.5, 1.0, 1.0]) },
             Command::Thumb { region: None },
             Command::Ocr { region: OcrRegion::Pixels([10, 20, 300, 40]), scale: 2.0 },
@@ -539,7 +637,12 @@ mod tests {
             Command::Macros { reload: false },
             Command::MacroRun {
                 name: "lap".into(),
-                options: RunOptions { limit_min: Some(60.0), after: Some("standby".into()), repeat: Some(3) },
+                options: RunOptions {
+                    limit_min: Some(60.0),
+                    after: Some("standby".into()),
+                    repeat: Some(3),
+                    values: count(),
+                },
                 at: Some("23:00".into()),
             },
             Command::MacroRun { name: "lap".into(), options: RunOptions::default(), at: None },
@@ -559,6 +662,27 @@ mod tests {
             Command::ShouldStop,
             Command::MacroStop,
             Command::MacroStatus { lines: 25 },
+            Command::MacroRead { name: "".into(), file: None },
+            Command::MacroRead { name: "Carve".into(), file: Some("main.py".into()) },
+            Command::MacroSave {
+                name: "Carve".into(),
+                script: "a = 1\nprint(a)\n".into(),
+                about: Some("Carves".into()),
+                needs: Some(vec!["text".into()]),
+                limit_min: Some(0),
+                options: Some(json!([{"key": "count", "max": 9}])),
+            },
+            Command::MacroSave {
+                name: "a".into(),
+                script: "b".into(),
+                about: None,
+                needs: None,
+                limit_min: None,
+                options: None,
+            },
+            Command::MacroDelete("Carve".into()),
+            Command::MacroTest { name: "Carve".into(), recording: Some(3), values: count() },
+            Command::MacroTest { name: "Carve".into(), recording: None, values: Map::new() },
             Command::GuideContext,
             Command::GuideOpen("https://guide.test/a".into()),
             Command::GuideSearch("boss".into()),
@@ -632,6 +756,13 @@ mod tests {
         assert_eq!(err(json!({"ocr": [1, 2], "rel": true})), "ocr with rel needs [x0, y0, x1, y1] fractions");
         assert_eq!(err(json!({"video_codec": "vp9"})), "video_codec must be h264, h265 or h265-hdr");
         assert_eq!(err(json!({"macro_run": "x", "limit_min": "soon"})), "limit_min must be a number of minutes");
+        assert_eq!(err(json!({"macro_save": "x"})), "macro_save needs script, the whole of it");
+        assert_eq!(err(json!({"macro_save": "x", "script": "a", "needs": "text"})), "needs must be a list of names");
+        assert_eq!(
+            err(json!({"macro_save": "x", "script": "a", "limit_min": -1})),
+            "limit_min must be a whole number of minutes"
+        );
+        assert_eq!(err(json!({"macro_test": "x", "recording": "last"})), "recording must be a number");
         assert!(err(json!({"settings": "all"})).starts_with("settings must be"));
         assert_eq!(err(json!({"jump": true})), "unknown command");
         assert_eq!(Command::parse_line("{").unwrap_err().0, "not JSON");

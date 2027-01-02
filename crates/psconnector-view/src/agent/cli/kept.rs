@@ -149,6 +149,21 @@ mod tests {
     #[test]
     #[ignore = "requires an embedded Pocketbox guest"]
     fn one_machine_stays_on_until_psconnector_closes() {
+        // quit permanently stops all providers and the keeper. Give this test its own process
+        // so it cannot stop a neighbouring test or take over its machines.
+        const CHILD: &str = "PSCONNECTOR_TEST_QUIT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let thread = std::thread::current();
+            let name = thread.name().expect("the test harness names its test threads");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", name])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "shutdown test failed: {status}");
+            assert!(!crate::agent::Stop::default().is_set());
+            return;
+        }
         // as if each AI had answered, the last one last
         for cli in PROGRAMS {
             let vm = Machine::plain().memory(256).cpus(1).start().unwrap();
