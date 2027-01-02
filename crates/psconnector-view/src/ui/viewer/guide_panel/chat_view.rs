@@ -420,7 +420,7 @@ pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Ac
                         if !has {
                             continue;
                         }
-                        if ui.add_enabled(c.ready, egui::Button::new(text)).clicked() {
+                        if theme::menu_item(ui, c.ready, &text).clicked() {
                             action = Some(chosen);
                             ui.close();
                         }

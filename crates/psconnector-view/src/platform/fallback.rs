@@ -23,6 +23,9 @@ pub(super) fn hide_pointer_until_moved() {}
 
 pub(super) fn set_text_input(_on: bool) {}
 
+#[allow(dead_code)] // Windows has its own
+pub(super) fn watch_outside_presses(_pressed: impl Fn() + Send + Sync + 'static) {}
+
 pub(super) fn frame_drawn(_seq: u64, _age: Duration) {}
 
 pub(super) fn take_present_times() -> Vec<f32> {

@@ -27,6 +27,8 @@ pub(crate) struct Gallery {
     after: After,
     picture_open: bool,
     slider: f32,
+    minutes: u32,
+    checked: bool,
     note: String,
     draft: String,
     /// Which page shows: the components, or AI Chat in each of its states
@@ -81,6 +83,8 @@ impl Gallery {
             after: After::Nothing,
             picture_open: true,
             slider: 0.0,
+            minutes: 30,
+            checked: true,
             draft: String::new(),
             page: Page::Components,
             chat: ai_chat::Screens::new(),
@@ -219,14 +223,7 @@ impl Gallery {
                     }
                     theme::section_label(ui, "Adjust");
                     for name in ["Brightness", "Shadows", "Highlights", "Contrast", "Saturation", "Warmth"] {
-                        ui.horizontal(|ui| {
-                            ui.label(name);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(theme::caption(ui, format!("{:+.2}", self.slider)));
-                            });
-                        });
-                        ui.spacing_mut().slider_width = ui.available_width();
-                        ui.add(egui::Slider::new(&mut self.slider, -1.0..=1.0).show_value(false));
+                        theme::slider(ui, name, &mut self.slider, -1.0..=1.0, true);
                     }
                 },
             );
@@ -273,7 +270,7 @@ impl Gallery {
                         theme::icon_button(ui, icon::SLIDERS, "Options");
                         theme::icon_toggle(ui, icon::STAR, "Keep", false);
                         theme::icon_toggle(ui, icon::STAR, "Keep", true);
-                        theme::icon_menu(ui, icon::MORE, "Menu", egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        theme::icon_menu(ui, icon::MORE, "Menu", |ui| {
                             ui.label("A menu");
                         });
                         theme::vsep(ui);
@@ -281,6 +278,38 @@ impl Gallery {
                         if theme::toggle_button(ui, icon::PICTURE, "Picture", self.picture_open).clicked() {
                             self.picture_open = !self.picture_open;
                         }
+                    });
+                });
+                section(ui, "Controls", |ui| {
+                    ui.horizontal(|ui| {
+                        let chosen = if self.codec == 0 { "One" } else { "Another" };
+                        theme::select(ui, "gallery_select", chosen, 140.0, |ui| {
+                            for (i, name) in [(0, "One"), (1, "Another")] {
+                                if theme::menu_choice(ui, self.codec == i, name).clicked() {
+                                    self.codec = i;
+                                }
+                            }
+                        });
+                        theme::text_menu(ui, "Apples 10", "Apples 10", |ui| {
+                            ui.label("A menu");
+                        });
+                        theme::compact_menu(ui, "Save", 72.0, |ui| {
+                            theme::menu_item(ui, true, "A row");
+                            theme::menu_item(ui, false, "A row that is off");
+                            theme::menu_item_danger(ui, "A row that ends something");
+                        });
+                        theme::compact(ui, true, "Compact", 0.0);
+                        theme::compact_ghost(ui, true, "Compact ghost");
+                        theme::link(ui, "Link");
+                    });
+                    ui.horizontal(|ui| {
+                        theme::number(ui, &mut self.minutes, 0..=90, 1.0, |n| format!("{n} minutes"));
+                        let mut n = self.minutes.into();
+                        if theme::stepper(ui, "Minutes", &mut n, 0, 90) {
+                            self.minutes = n as u32;
+                        }
+                        theme::checkbox(ui, true, &mut self.checked, "A setting");
+                        theme::checkbox(ui, false, &mut false, "One that is off here");
                     });
                 });
                 section(ui, "Inputs", |ui| {
@@ -439,7 +468,7 @@ mod tests {
 
     fn harness(dark: bool, page: Page) -> Harness<'static, Gallery> {
         let size = match page {
-            Page::Components => egui::vec2(1380.0, 1480.0),
+            Page::Components => egui::vec2(1380.0, 1780.0),
             Page::AiChat => ai_chat::SIZE,
         };
         Harness::builder()

@@ -6,6 +6,7 @@ mod guide_page;
 mod guide_window;
 mod metal;
 mod metalfx;
+mod outside_press;
 mod present_time;
 mod text_input;
 mod trash;
@@ -22,6 +23,7 @@ pub(super) use display::{current_headroom, hide_pointer_until_moved, potential_h
 pub(super) use drawables::set_fullscreen;
 pub(crate) use metal::MetalFrames as NativeFrames;
 pub(crate) use metalfx::UPSCALERS;
+pub(super) use outside_press::watch_outside_presses;
 pub(super) use present_time::{frame_drawn, take as take_present_times};
 
 pub(super) use text_input::set_text_input;

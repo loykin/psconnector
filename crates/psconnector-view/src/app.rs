@@ -90,6 +90,8 @@ pub(crate) fn run(args: Args, only: &crate::instance::Only) -> Result<()> {
             let _ = UI_CTX.set(cc.egui_ctx.clone());
             setup_fonts(&cc.egui_ctx);
             theme::apply(&cc.egui_ctx);
+            let ctx = cc.egui_ctx.clone();
+            crate::platform::outside_press::watch(move || theme::pressed_outside(&ctx));
             // a macro to run starts by itself; otherwise the start screen waits, so the stream can be picked
             let resume_last = launch.autorun.is_some();
             let setup = setup::Setup::new(handle.clone(), launch.stream_pick(launch.quality), host, resume_last);

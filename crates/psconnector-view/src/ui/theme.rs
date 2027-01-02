@@ -109,6 +109,57 @@ pub fn apply(ctx: &egui::Context) {
         });
     }
     ctx.set_theme(look());
+    // once, however often this runs
+    ctx.add_plugin(MenusClose::default());
+}
+
+/// A mouse button went down where the app's windows get no event for it: closes what is open.
+pub fn pressed_outside(ctx: &egui::Context) {
+    let windows: Vec<_> = ctx.input(|i| i.raw.viewports.keys().copied().collect());
+    for id in windows {
+        ctx.data_mut(|d| d.insert_temp(outside_id(id), true));
+        ctx.request_repaint_of(id);
+    }
+}
+
+fn outside_id(window: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("pressed_outside", window))
+}
+
+/// Closes an open menu or list where egui leaves it open. egui closes one on a click elsewhere, and a press that is
+/// held for a moment or moves a little is not a click to it; nor does it close one when another window comes to the
+/// front, or for a press on the title bar or the menu bar, which it does not hear of.
+#[derive(Default)]
+struct MenusClose {
+    /// The button went down beside an open menu
+    pressed_beside: bool,
+}
+
+impl egui::Plugin for MenusClose {
+    fn debug_name(&self) -> &'static str {
+        "menus_close"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        let (pressed, released, click, pos, left) = ctx.input(|i| {
+            let p = &i.pointer;
+            let left = i.events.contains(&egui::Event::WindowFocused(false));
+            (p.any_pressed(), p.any_released(), p.any_click(), p.press_origin(), left)
+        });
+        if pressed {
+            // menus, and the lists that open from them, are in front of all else
+            let beside = |pos| ctx.layer_id_at(pos).is_none_or(|l| l.order < egui::Order::Foreground);
+            self.pressed_beside = egui::Popup::is_any_open(ctx) && pos.is_some_and(beside);
+        }
+        let id = outside_id(ctx.viewport_id());
+        let outside = ctx.data_mut(|d| d.remove_temp::<bool>(id)).is_some();
+        // a real click is left to egui: it may just have opened the next menu
+        if left || outside || (released && !click && self.pressed_beside) {
+            egui::Popup::close_all(ctx);
+        }
+        self.pressed_beside &= !released;
+    }
 }
 
 const LOOK_KEY: &str = "theme";
@@ -331,6 +382,122 @@ pub fn destructive(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.add_enabled(enabled, sized(b, size::FORM))
 }
 
+/// An outlined button as tall as the controls beside it, `width` wide at least.
+pub fn compact(ui: &mut Ui, enabled: bool, text: &str, width: f32) -> Response {
+    ui.add_enabled(enabled, compact_button(text, width))
+}
+
+fn compact_button(text: &str, width: f32) -> egui::Button<'_> {
+    egui::Button::new(text).min_size(egui::vec2(width, size::CONTROL))
+}
+
+/// [`ghost`], as tall as the controls beside it.
+pub fn compact_ghost(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    ui.add_enabled(enabled, compact_button(text, 0.0).frame_when_inactive(false))
+}
+
+/// A small action in a line of text or beside a label.
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    ui.add(egui::Button::new(RichText::new(text).size(size::CAPTION).color(tokens(ui).accent_text)).frame(false))
+}
+
+// ---- controls joined in a row ----
+
+fn end_radius(left: bool) -> CornerRadius {
+    let r = size::RADIUS;
+    if left { CornerRadius { nw: r, sw: r, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: r, se: r } }
+}
+
+/// Draws the left part of a joined control: round at its left end only.
+pub fn joined_start(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            v.corner_radius = end_radius(true);
+        }
+        body(ui);
+    });
+}
+
+/// An icon on a filled square as the right end of a joined control.
+pub fn end_button(ui: &mut Ui, glyph: &str, fill: Color32, enabled: bool) -> Response {
+    let b = egui::Button::new(RichText::new(glyph).size(14.0).color(Color32::WHITE))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(end_radius(false))
+        .min_size(egui::vec2(30.0, size::CONTROL));
+    ui.add_enabled(enabled, b)
+}
+
+/// Text as the right end of a joined control.
+pub fn end_ghost(ui: &mut Ui, text: &str) -> Response {
+    ui.add(compact_button(text, 0.0).frame_when_inactive(false).corner_radius(end_radius(false)))
+}
+
+/// A framed strip that says what is going on, with what ends it at its right end.
+pub fn state_strip<R>(ui: &mut Ui, fill: Color32, stroke: Color32, body: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(size::RADIUS))
+        .inner_margin(Margin { left: 10, right: 0, top: 0, bottom: 0 })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = size::GAP;
+                body(ui)
+            })
+            .inner
+        })
+        .inner
+}
+
+// ---- values ----
+
+/// A box that shows what is chosen and opens the list to choose from (`menu_choice` rows). Text too long for `width`
+/// is cut.
+pub fn select(ui: &mut Ui, id: &str, chosen: &str, width: f32, body: impl FnOnce(&mut Ui)) -> Response {
+    let list = egui::ComboBox::from_id_salt(id).selected_text(chosen).width(width).truncate();
+    list.show_ui(ui, body).response
+}
+
+/// A number to drag or type; `text` is how it shows, `speed` how much a point of dragging changes it.
+pub fn number(
+    ui: &mut Ui,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    speed: f64,
+    text: impl Fn(u32) -> String,
+) -> Response {
+    ui.add(egui::DragValue::new(value).range(range).speed(speed).custom_formatter(|v, _| text(v as u32)))
+}
+
+/// A slider over the whole width, under its name and its value. With `signed` the value has its sign.
+pub fn slider(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    signed: bool,
+) -> Response {
+    let muted = tokens(ui).muted;
+    ui.horizontal(|ui| {
+        ui.label(name);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = if signed { format!("{value:+.2}") } else { format!("{value:.2}") };
+            ui.label(RichText::new(text).color(muted));
+        });
+    });
+    ui.spacing_mut().slider_width = ui.available_width();
+    ui.add(egui::Slider::new(value, range).show_value(false))
+}
+
+/// A setting that is on or off, by its name.
+pub fn checkbox(ui: &mut Ui, enabled: bool, on: &mut bool, text: &str) -> Response {
+    ui.add_enabled(enabled, egui::Checkbox::new(on, text))
+}
+
+// ---- asking ----
+
 /// Asks before something is deleted, over the whole window: one question, `action` or Cancel. Escape and a click
 /// beside it cancel. Some(true) is a yes; None while it is open.
 pub fn confirm(ctx: &egui::Context, question: &str, about: &str, action: &str) -> Option<bool> {
@@ -411,35 +578,39 @@ pub fn icon_toggle_strong(ui: &mut Ui, glyph: &str, tooltip: &str, on: bool) -> 
     unpadded(ui, |ui| ui.add(b)).on_hover_text(tooltip)
 }
 
-/// An icon-only button that opens a menu. `close` says which clicks close it.
-pub fn icon_menu(
-    ui: &mut Ui,
-    glyph: &str,
-    tooltip: &str,
-    close: egui::PopupCloseBehavior,
-    body: impl FnOnce(&mut Ui),
-) -> Response {
+/// An icon-only button that opens a menu. As with every menu here, a press beside it closes it, and a row in it with
+/// `ui.close()`.
+pub fn icon_menu(ui: &mut Ui, glyph: &str, tooltip: &str, body: impl FnOnce(&mut Ui)) -> Response {
     let b = icon_only(tokens(ui), glyph, false);
-    unpadded(ui, |ui| menu(ui, b, close, body)).on_hover_text(tooltip)
+    unpadded(ui, |ui| menu(ui, b, body)).on_hover_text(tooltip)
 }
 
 /// An outlined button with text that opens a menu: what is set there, where it has to be seen. `name` is all of
 /// it where `text` is cut.
 pub fn text_menu(ui: &mut Ui, text: &str, name: &str, body: impl FnOnce(&mut Ui)) -> Response {
-    let t = tokens(ui);
-    let text = RichText::new(format!("{text}  {}", icon::CARET_DOWN)).color(t.text);
-    let b = sized(egui::Button::new(text), size::CONTROL).fill(t.surface).stroke(Stroke::new(1.0, t.border));
-    named(menu(ui, b, egui::PopupCloseBehavior::CloseOnClickOutside, body), name)
+    named(compact_menu(ui, &format!("{text}  {}", icon::CARET_DOWN), 0.0, body), name)
 }
 
-fn menu(
-    ui: &mut Ui,
-    button: egui::Button<'_>,
-    close: egui::PopupCloseBehavior,
-    body: impl FnOnce(&mut Ui),
-) -> Response {
+/// A [`compact`] button that opens a menu.
+pub fn compact_menu(ui: &mut Ui, text: &str, width: f32, body: impl FnOnce(&mut Ui)) -> Response {
+    menu(ui, compact_button(text, width), body)
+}
+
+fn menu(ui: &mut Ui, button: egui::Button<'_>, body: impl FnOnce(&mut Ui)) -> Response {
+    let close = egui::PopupCloseBehavior::CloseOnClickOutside;
     let config = egui::containers::menu::MenuConfig::new().close_behavior(close);
     egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, body).0
+}
+
+/// A row of a menu that does something (`menu_choice` picks one of several).
+pub fn menu_item(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    ui.add_enabled(enabled, egui::Button::new(text).frame_when_inactive(false))
+}
+
+/// A row of a menu for what is lost or interrupted by it.
+pub fn menu_item_danger(ui: &mut Ui, text: &str) -> Response {
+    let text = RichText::new(text).color(tokens(ui).danger_text);
+    ui.add(egui::Button::new(text).frame_when_inactive(false))
 }
 
 /// A suggestion as a small pill that a click takes (a question to start from).
@@ -479,7 +650,7 @@ pub fn chip_menu(ui: &mut Ui, text: &str, body: impl FnOnce(&mut Ui)) -> Respons
         .fill(t.hover)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(size::PANEL_RADIUS));
-    menu(ui, b, egui::PopupCloseBehavior::CloseOnClickOutside, body)
+    menu(ui, b, body)
 }
 
 /// Between two rows, so a hovered one does not touch the chosen one beside it
@@ -977,6 +1148,40 @@ pub fn step(ui: &mut Ui, number: usize, title: &str, state: Step, body: impl FnO
 
 #[cfg(test)]
 mod tests {
+    /// Each control is made once, here: a screen that builds its own is missed by the next change to all of them.
+    #[test]
+    fn screens_use_the_shared_controls() {
+        const OWN: [&str; 12] = [
+            "Button::new",
+            "ComboBox::",
+            "DragValue::",
+            "Slider::new",
+            "Checkbox::",
+            "MenuButton::",
+            "TextEdit::singleline",
+            "TextEdit::multiline",
+            "ui.button(",
+            "ui.small_button(",
+            "ui.checkbox(",
+            "ui.selectable_label(",
+        ];
+        let mut folders = vec![std::path::PathBuf::from("src")];
+        let mut found = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("ui/theme.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let lines = text.lines().enumerate().filter(|(_, l)| OWN.iter().any(|own| l.contains(own)));
+                    found.extend(lines.map(|(n, l)| format!("{}:{}: {}", path.display(), n + 1, l.trim())));
+                }
+            }
+        }
+        assert!(found.is_empty(), "use ui/theme.rs, or add what is missing there:\n{}", found.join("\n"));
+    }
+
     /// A clock beside counts, with the system's font loaded as in the app.
     #[test]
     fn numbers_that_change_keep_their_width() {

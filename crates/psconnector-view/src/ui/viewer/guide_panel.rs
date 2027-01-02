@@ -150,11 +150,6 @@ fn ago(secs: u64) -> String {
     }
 }
 
-/// A ⋯ menu that stays open while something in it is typed.
-fn icon_menu(ui: &mut egui::Ui, glyph: &str, tooltip: &str, body: impl FnOnce(&mut egui::Ui)) {
-    theme::icon_menu(ui, glyph, tooltip, egui::PopupCloseBehavior::CloseOnClickOutside, body);
-}
-
 /// The guide's own window (detached): its title, by which the platform finds it to move the page in.
 const WINDOW_TITLE: &str = "PsConnector Guide";
 
@@ -741,7 +736,7 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
             r.on_hover_text(format!("Seen {}", ago(place.age().as_secs())));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            icon_menu(ui, icon::MORE, "More", |ui| {
+            theme::icon_menu(ui, icon::MORE, "More", |ui| {
                 ui.set_min_width(220.0);
                 #[cfg(feature = "ai-chat")]
                 if p.tab == Tab::Chat {
@@ -750,13 +745,13 @@ fn game_line(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide) {
                 if p.tab == Tab::Guide
                     && let Some(view) = p.view.as_mut().filter(|_| !p.home && g.page.is_some())
                 {
-                    if ui.button("Reload page").clicked() {
+                    if theme::menu_item(ui, true, "Reload page").clicked() {
                         view.navigate(Nav::Reload);
                         ui.close();
                     }
                     ui.separator();
                 }
-                if ui.button("Settings…").clicked() {
+                if theme::menu_item(ui, true, "Settings…").clicked() {
                     p.open_settings = true;
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     ui.close();
@@ -929,11 +924,8 @@ fn guide_tab(ui: &mut egui::Ui, area: egui::Rect, p: &mut GuidePanel, g: &mut Gu
             let height = theme::size::CONTROL;
             if rect.bottom() - ui.cursor().min.y > height * 2.0 {
                 let button = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - height), rect.max);
-                if ui
-                    .new_child(egui::UiBuilder::new().max_rect(button))
-                    .add_sized(button.size(), egui::Button::new("Ask AI"))
-                    .clicked()
-                {
+                let mut foot = ui.new_child(egui::UiBuilder::new().max_rect(button));
+                if theme::compact(&mut foot, true, "Ask AI", button.width()).clicked() {
                     p.chat.attach(url, view.excerpt());
                     p.tab = Tab::Chat;
                     p.page_rect = None;
@@ -1020,30 +1012,30 @@ fn bookmarks_list(ui: &mut egui::Ui, p: &mut GuidePanel, g: &mut Guide, open: &m
             }
             let row = theme::Row { glyph: icon::STAR, name: &b.title, detail: site(&b.url), ..Default::default() };
             let row = theme::list_row(ui, row, |ui| {
-                icon_menu(ui, icon::MORE, "Rename, move or remove", |ui| {
+                theme::icon_menu(ui, icon::MORE, "Rename, move or remove", |ui| {
                     ui.set_min_width(180.0);
                     let mut change = None;
-                    if ui.button("Rename").clicked() {
+                    if theme::menu_item(ui, true, "Rename").clicked() {
                         p.rename = Some((i, b.title.clone()));
                         p.focus_rename = true;
                         ui.close();
                     }
-                    if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
+                    if theme::menu_item(ui, i > 0, "Move up").clicked() {
                         change = Some(-1);
                     }
-                    if ui.add_enabled(i + 1 < items.len(), egui::Button::new("Move down")).clicked() {
+                    if theme::menu_item(ui, i + 1 < items.len(), "Move down").clicked() {
                         change = Some(1);
                     }
                     if let Some(by) = change {
                         let _ = g.edit_bookmarks(|bm| bm.shift(i, by));
                         ui.close();
                     }
-                    if ui.add_enabled(items.len() > 1, egui::Button::new("Sort all by name")).clicked() {
+                    if theme::menu_item(ui, items.len() > 1, "Sort all by name").clicked() {
                         let _ = g.edit_bookmarks(|bm| bm.sort_by_name());
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Remove").clicked() {
+                    if theme::menu_item(ui, true, "Remove").clicked() {
                         let _ = g.edit_bookmarks(|bm| bm.remove(&b.url));
                         ui.close();
                     }

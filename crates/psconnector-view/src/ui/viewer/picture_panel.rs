@@ -15,7 +15,6 @@ use super::Viewer;
 impl Viewer {
     /// The picture controls (the settings panel's Picture section).
     pub(crate) fn picture_section(&mut self, ui: &mut egui::Ui) {
-        let t = theme::tokens(ui);
         let mut p = *self.shared.picture.lock().unwrap();
         let before = p;
         let mut chosen = false;
@@ -76,11 +75,7 @@ impl Viewer {
                 ui.horizontal(|ui| {
                     theme::section_label(ui, "Adjust");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let reset = egui::Button::new(
-                            egui::RichText::new("Reset all").size(theme::size::CAPTION).color(t.accent_text),
-                        )
-                        .frame(false);
-                        if ui.add(reset).clicked() {
+                        if theme::link(ui, "Reset all").clicked() {
                             p = picture::Picture::default();
                             self.shared.set_video_range(VideoRange::Auto);
                             self.shared.picture_base.lock().unwrap().preset = Some(presets::ORIGINAL.into());
@@ -98,14 +93,7 @@ impl Viewer {
                 ];
                 for (name, value, range, hint) in sliders {
                     ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(name);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(format!("{value:+.2}")).color(t.muted));
-                        });
-                    });
-                    ui.spacing_mut().slider_width = ui.available_width();
-                    let r = ui.add(egui::Slider::new(value, range).show_value(false));
+                    let r = theme::slider(ui, name, value, range, true);
                     if !hint.is_empty() {
                         r.on_hover_text(hint);
                     }
@@ -148,45 +136,32 @@ pub(crate) fn preset_row(
             Shown::Edited(n) => format!("{n} · edited"),
             Shown::Custom => "Custom".into(),
         };
-        egui::ComboBox::from_id_salt("picture_preset")
-            .selected_text(text)
-            .width(ui.available_width() - SAVE - theme::size::CONTROL - 2.0 * gap)
-            .truncate()
-            .show_ui(ui, |ui| {
-                for preset in presets {
-                    if theme::menu_choice(ui, shown.name() == Some(&preset.name), &preset.name).clicked() {
-                        action = Some(PresetAction::Choose(preset.clone()));
-                    }
+        let width = ui.available_width() - SAVE - theme::size::CONTROL - 2.0 * gap;
+        theme::select(ui, "picture_preset", &text, width, |ui| {
+            for preset in presets {
+                if theme::menu_choice(ui, shown.name() == Some(&preset.name), &preset.name).clicked() {
+                    action = Some(PresetAction::Choose(preset.clone()));
                 }
-            });
-        let save = egui::Button::new(format!("{}  Save", icon::SAVE)).min_size(egui::vec2(SAVE, theme::size::CONTROL));
+            }
+        });
+        let save = format!("{}  Save", icon::SAVE);
         if let Shown::Edited(n) = shown {
-            if ui.add(save).on_hover_text(format!("Save the changes to \"{n}\"")).clicked() {
+            if theme::compact(ui, true, &save, SAVE).on_hover_text(format!("Save the changes to \"{n}\"")).clicked() {
                 action = Some(PresetAction::Save(n.clone()));
             }
         } else {
-            let config =
-                egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            egui::containers::menu::MenuButton::from_button(save).config(config).ui(ui, |ui| {
-                save_as(ui, name, &mut action);
-            });
+            theme::compact_menu(ui, &save, SAVE, |ui| save_as(ui, name, &mut action));
         }
-        theme::icon_menu(
-            ui,
-            icon::MORE,
-            "Save as a new preset, delete",
-            egui::PopupCloseBehavior::CloseOnClickOutside,
-            |ui| {
-                save_as(ui, name, &mut action);
-                if let Some(n) = shown.name().filter(|n| *n != presets::ORIGINAL) {
-                    ui.separator();
-                    if theme::ghost(ui, true, &format!("{}  Delete \"{n}\"", icon::TRASH)).clicked() {
-                        action = Some(PresetAction::Delete(n.to_string()));
-                        ui.close();
-                    }
+        theme::icon_menu(ui, icon::MORE, "Save as a new preset, delete", |ui| {
+            save_as(ui, name, &mut action);
+            if let Some(n) = shown.name().filter(|n| *n != presets::ORIGINAL) {
+                ui.separator();
+                if theme::ghost(ui, true, &format!("{}  Delete \"{n}\"", icon::TRASH)).clicked() {
+                    action = Some(PresetAction::Delete(n.to_string()));
+                    ui.close();
                 }
-            },
-        );
+            }
+        });
     });
     action
 }

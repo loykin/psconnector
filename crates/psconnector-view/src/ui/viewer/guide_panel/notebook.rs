@@ -1,6 +1,6 @@
 //! The notebook owns the selection and an index of each game's Markdown files.
 //! The draft stays separate from the file until Save, including across game changes.
-use super::{Edited, ago, icon_menu, name_row};
+use super::{Edited, ago, name_row};
 use crate::guide::{
     Guide,
     docs::{Docs, Draft, NotebookState, Ready, tick},
@@ -170,9 +170,9 @@ impl Notebook {
     fn list(&mut self, ui: &mut Ui, docs: &Docs) {
         let row = egui::vec2(ui.available_width(), theme::size::FORM);
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            icon_menu(ui, icon::MORE, "More", |ui| {
+            theme::icon_menu(ui, icon::MORE, "More", |ui| {
                 if let Some(folder) = docs.folder() {
-                    if ui.button("Open notes folder").clicked() {
+                    if theme::menu_item(ui, true, "Open notes folder").clicked() {
                         let result = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|_| {
                             crate::platform::desktop::open_url(&folder.to_string_lossy()).map_err(|e| e.to_string())
                         });
@@ -186,7 +186,7 @@ impl Notebook {
                     ui.label(theme::caption(ui, "No folder dialog on this system."));
                     return;
                 }
-                if ui.button("Import .md files…").clicked() {
+                if theme::menu_item(ui, true, "Import .md files…").clicked() {
                     self.transfer(docs, |docs, from| {
                         docs.import(from).map(|n| match n {
                             0 => "No new notes in that folder.".into(),
@@ -196,7 +196,7 @@ impl Notebook {
                     });
                     ui.close();
                 }
-                if ui.add_enabled(!self.files.is_empty(), egui::Button::new("Export all as .md…")).clicked() {
+                if theme::menu_item(ui, !self.files.is_empty(), "Export all as .md…").clicked() {
                     self.transfer(docs, |docs, to| docs.export(to, None).map(|n| format!("{n} exported.")));
                     ui.close();
                 }
@@ -338,11 +338,11 @@ impl Notebook {
                 None => {}
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                icon_menu(ui, icon::MORE, "More", |ui| {
+                theme::icon_menu(ui, icon::MORE, "More", |ui| {
                     ui.set_min_width(180.0);
                     if docs.folder().is_none()
                         && crate::platform::desktop::FOLDER_DIALOG
-                        && ui.button("Export as .md…").clicked()
+                        && theme::menu_item(ui, true, "Export as .md…").clicked()
                     {
                         let name = name.clone();
                         self.transfer(docs, move |docs, to| {
@@ -350,7 +350,7 @@ impl Notebook {
                         });
                         ui.close();
                     }
-                    if ui.button("Delete").clicked() {
+                    if theme::menu_item(ui, true, "Delete").clicked() {
                         self.deleting = true;
                         ui.close();
                     }

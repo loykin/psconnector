@@ -360,7 +360,7 @@ impl Chat {
         for (text, can, action) in
             [("New chat", !self.turns.is_empty(), Action::New), ("All chats", any, Action::Chats(true))]
         {
-            if ui.add_enabled(idle && can, egui::Button::new(text)).clicked() {
+            if theme::menu_item(ui, idle && can, text).clicked() {
                 self.act(action);
                 ui.close();
             }

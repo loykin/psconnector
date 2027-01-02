@@ -730,21 +730,15 @@ impl Setup {
                                 && let Some(id) = c.host_id.clone()
                             {
                                 let name = c.name.clone();
-                                let button = egui::Button::new(egui::RichText::new(theme::icon::MORE).size(16.0))
-                                    .frame_when_inactive(false)
-                                    .min_size(egui::vec2(theme::size::FORM, theme::size::FORM));
-                                egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
-                                    if ui
-                                        .add_enabled(
-                                            idle,
-                                            egui::Button::new(format!("{}  Forget this PS5", theme::icon::TRASH)),
-                                        )
+                                theme::icon_menu(ui, theme::icon::MORE, "More", |ui| {
+                                    if theme::menu_item(ui, idle, &format!("{}  Forget this PS5", theme::icon::TRASH))
                                         .on_hover_text("Remove this console's pairing from this computer")
                                         .clicked()
                                     {
                                         *action = Some(Box::new(move |s: &mut Self| {
                                             s.confirm = Some(Confirm::Forget { host_id: id, name })
                                         }));
+                                        ui.close();
                                     }
                                 });
                             }

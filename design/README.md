@@ -124,6 +124,14 @@ Each state colour comes as a trio: the solid colour (`danger`) for fills and dot
 | `steady_label` | text with numbers that change while it shows (frame rate, clocks): a font whose digits all have the same width (Ubuntu, which comes with egui), and the label keeps the width of its longest text |
 | `toggle_button` | icon + label that opens something; `accent_soft` while it is open (Picture) |
 | `segmented` | one of 2–4 options as joined buttons (Codec, Range, When done) |
+| `select` | what is chosen, and the list to choose from (macro, preset) |
+| `number` | a number to drag or type (Stop after) |
+| `slider` | name and value over a slider of the whole width |
+| `checkbox` | a setting that is on or off |
+| `menu_item`, `menu_item_danger` | a row of a menu that does something, and one that ends or loses something |
+| `compact`, `compact_menu`, `compact_ghost` | buttons 28 tall, beside other controls (Save, Record) |
+| `link` | a small action beside a label (Reset all) |
+| `state_strip`, `joined_start`, `end_button`, `end_ghost` | a strip that says what goes on, and the ends of joined controls |
 | `stepper` | a whole number set by clicks: the number, − and +, +10, back to the lowest (a macro's options) |
 | `nav_item` | one entry of a section list (Settings); the chosen one on `accent_soft` |
 | `level_title` | where the user is, with ← to the level above (the game, a note) |

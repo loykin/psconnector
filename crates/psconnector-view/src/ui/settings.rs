@@ -262,7 +262,7 @@ fn controller(ui: &mut egui::Ui, pad: &Pad) {
 fn guide(ui: &mut egui::Ui) {
     theme::section_label(ui, "When you choose a game");
     let mut open = crate::guide::open_on_game();
-    if ui.checkbox(&mut open, "Open its last page at once").changed() {
+    if theme::checkbox(ui, true, &mut open, "Open its last page at once").changed() {
         crate::guide::set_open_on_game(open);
     }
     ui.label(theme::caption(ui, "Off: its start page shows first. Nothing else is loaded until you search or click."));
@@ -518,7 +518,6 @@ fn stream_section(
 
 /// How the stream is scaled to the window (one setting for every game, kept between runs).
 fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
-    let t = theme::tokens(ui);
     let mut u = gpu.upscale();
     let before = u;
     let mut save = false;
@@ -526,7 +525,7 @@ fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
     if psconnector::super_resolution_available() {
         let applies = plan.decode.ai_upscale;
         theme::section_label(ui, "AI upscaling");
-        save |= ui.add_enabled(applies, egui::Checkbox::new(&mut u.ai, "Make 720p streams 1080p")).changed();
+        save |= theme::checkbox(ui, applies, &mut u.ai, "Make 720p streams 1080p").changed();
         let note = match (u.ai, applies) {
             (_, false) => "Only for 720p SDR streams. Pick 720p and SDR under Stream to use it.",
             (true, true) => "In use: Apple's super resolution model makes this 720p stream 1080p. About 3 ms a frame.",
@@ -555,14 +554,7 @@ fn display(ui: &mut egui::Ui, gpu: &GpuVideo, stream: Stream) {
         ui.label(theme::caption(ui, &hint));
         if u.mode.sharpens() {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label("Sharpness");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{:.2}", u.sharpness)).color(t.muted).monospace());
-                });
-            });
-            ui.spacing_mut().slider_width = ui.available_width();
-            let r = ui.add(egui::Slider::new(&mut u.sharpness, 0.0..=1.0).show_value(false));
+            let r = theme::slider(ui, "Sharpness", &mut u.sharpness, 0.0..=1.0, false);
             // saved once the slider is let go, not on every step of a drag
             save |= r.drag_stopped() || (r.changed() && !r.dragged());
             r.on_hover_text("Strong sharpening also brings out compression noise");

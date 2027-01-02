@@ -4,6 +4,7 @@ mod display;
 mod guide_page;
 mod guide_window;
 mod output;
+mod outside_press;
 mod recycle_bin;
 mod shared_frames;
 
@@ -23,6 +24,7 @@ pub(super) use display::{current_headroom, potential_headroom};
 pub(super) use guide_page::Page;
 pub(super) use guide_window::{NativeWindow, reparent as reparent_guide, window_named, window_of};
 pub(super) use output::connect_output;
+pub(super) use outside_press::watch_outside_presses;
 pub(super) use recycle_bin::move_to_trash;
 pub(crate) use shared_frames::SharedFrames as NativeFrames;
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (textures shared between Direct3D 11 and 12)";

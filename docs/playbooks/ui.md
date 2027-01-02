@@ -134,12 +134,15 @@ Every control has one home, chosen by **how often it is used and whether its eff
 
 ## Components and look
 
-- **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `stepper`, `section_label`, `caption`,
+- **Do** build with `ui/theme.rs` (`side_panel`, `nav_item`, `segmented`, `select`, `number`, `stepper`, `slider`, `checkbox`, `menu_item`, `menu_item_danger`, `compact`, `compact_menu`, `compact_ghost`, `link`, `state_strip`, `end_button`, `section_label`, `caption`,
   `toggle_button` and `icon_toggle` for what opens a panel (lit while it is open),
   `icon_button`, `icon_menu`, `text_menu`, `icon_primary`, `chip`, `chat_question`, `chat_speaker`, `chat_step`, `chat_scroll`, `chat_composer`, `chip_removable`, `list`, `item_card`, `list_row`, `choice_row`, `chip_menu`, `progress`, `text_area`, `panel_scroll`, the colour
   tokens). Its tokens come from `design/tokens.json`; the web pages use the same
   file (checked by the `web_tokens_are_generated_from_the_same_file` test).
-- **Don't** draw a one-off widget or colour; add the variant to `theme.rs`.
+- **Don't** draw a one-off widget or colour; add the variant to `theme.rs`. A screen never makes an egui button, list,
+  number, slider, checkbox, menu or text field itself: the test `screens_use_the_shared_controls` fails on one.
+- Menus and lists close on any press beside them, also on the title bar, the menu bar and in another app, (`MenusClose`, for all of
+  them at once). Don't add closing to a single menu.
 - **Don't** put a border around a row to click: an outlined box reads as a text field. Put
   `list_row`s in one `list`. Don't draw lines between them: a hovered or chosen row fills with round corners,
   as every other control does, and a straight line beside it doesn't fit. Don't box the list either: inside a card its rows

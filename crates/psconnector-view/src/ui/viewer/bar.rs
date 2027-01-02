@@ -16,6 +16,8 @@ use super::{RecSave, Viewer};
 
 /// Characters beside Run of what was chosen for the macro; the rest is in the tooltip
 const SUMMARY: usize = 40;
+/// Width of a list to choose from
+const LIST: f32 = 180.0;
 /// Height in the menu for the macro's own options
 const OWN_OPTIONS: f32 = 320.0;
 
@@ -169,29 +171,30 @@ impl Viewer {
 
     /// Actions on the session (no settings: those are in Settings).
     fn more_menu(&self, ui: &mut egui::Ui, r: &mut Runner) {
-        let t = theme::tokens(ui);
-        theme::icon_menu(ui, icon::MORE, "More", egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        theme::icon_menu(ui, icon::MORE, "More", |ui| {
             ui.set_min_width(200.0);
-            if ui
-                .button(format!("{}  Full screen", icon::FULLSCREEN))
+            if theme::menu_item(ui, true, &format!("{}  Full screen", icon::FULLSCREEN))
                 .on_hover_text("⌃⌘F or F11, or double-click the picture; Esc leaves it")
                 .clicked()
             {
                 super::set_fullscreen(ui.ctx(), true);
+                ui.close();
             }
-            if ui.button(format!("{}  Reload macro list", icon::RELOAD)).clicked() {
+            if theme::menu_item(ui, true, &format!("{}  Reload macro list", icon::RELOAD)).clicked() {
                 r.reload();
+                ui.close();
             }
             ui.separator();
-            if ui
-                .button(format!("{}  Disconnect", icon::DISCONNECT))
+            if theme::menu_item(ui, true, &format!("{}  Disconnect", icon::DISCONNECT))
                 .on_hover_text("Close the connection and go back to the start screen")
                 .clicked()
             {
                 self.shared.leave.store(true, Ordering::SeqCst);
             }
-            let rest = egui::RichText::new(format!("{}  Rest mode", icon::POWER)).color(t.danger_text);
-            if ui.button(rest).on_hover_text("Put the PS5 into rest mode (this also disconnects)").clicked() {
+            if theme::menu_item_danger(ui, &format!("{}  Rest mode", icon::POWER))
+                .on_hover_text("Put the PS5 into rest mode (this also disconnects)")
+                .clicked()
+            {
                 r.stop();
                 self.shared.client().standby();
                 self.shared.leave.store(true, Ordering::SeqCst);
@@ -214,48 +217,6 @@ fn battery_icon(b: Battery) -> &'static str {
 /// The pad reports steps of ten, so the lowest is "under 10%", not empty.
 fn battery_level(b: Battery) -> String {
     if b.percent < 10 { "under 10%".into() } else { format!("{}%", b.percent) }
-}
-
-/// Corner radius for the left or right end of a joined control.
-fn end_radius(left: bool) -> egui::CornerRadius {
-    let r = theme::size::RADIUS;
-    if left {
-        egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }
-    } else {
-        egui::CornerRadius { nw: 0, sw: 0, ne: r, se: r }
-    }
-}
-
-/// A square button at the right end of a joined control.
-fn end_button(ui: &mut egui::Ui, glyph: &str, fill: egui::Color32, enabled: bool) -> egui::Response {
-    let b = egui::Button::new(egui::RichText::new(glyph).size(14.0).color(egui::Color32::WHITE))
-        .fill(fill)
-        .stroke(egui::Stroke::NONE)
-        .corner_radius(end_radius(false))
-        .min_size(egui::vec2(30.0, theme::size::CONTROL));
-    ui.add_enabled(enabled, b)
-}
-
-/// A framed strip for the running and scheduled states of the macro widget.
-fn state_strip<R>(
-    ui: &mut egui::Ui,
-    fill: egui::Color32,
-    stroke: egui::Color32,
-    body: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, stroke))
-        .corner_radius(egui::CornerRadius::same(theme::size::RADIUS))
-        .inner_margin(egui::Margin { left: 10, right: 0, top: 0, bottom: 0 })
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                body(ui)
-            })
-            .inner
-        })
-        .inner
 }
 
 /// One widget for macros, like an IDE's run widget: what it shows depends on whether a macro is running,
@@ -306,39 +267,31 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
     let has = !names.is_empty();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.scope(|ui| {
-            let w = &mut ui.visuals_mut().widgets;
-            for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-                v.corner_radius = end_radius(true);
-            }
+        theme::joined_start(ui, |ui| {
             let mut selected = r.selected;
-            let combo = egui::ComboBox::from_id_salt("macro")
-                .selected_text(names.get(selected).cloned().unwrap_or_else(|| "no macros".into()))
-                .width(180.0)
-                .show_ui(ui, |ui| {
-                    for (i, n) in names.iter().enumerate() {
-                        if theme::menu_choice(ui, selected == i, n).clicked() {
-                            selected = i;
-                        }
+            let shown = names.get(selected).map_or("no macros", |n| n.as_str());
+            let combo = theme::select(ui, "macro", shown, LIST, |ui| {
+                for (i, n) in names.iter().enumerate() {
+                    if theme::menu_choice(ui, selected == i, n).clicked() {
+                        selected = i;
                     }
-                    if desktop::FOLDER_DIALOG {
-                        if has {
-                            ui.separator();
-                        }
-                        let add = ui
-                            .button(format!("{}  Add macro…", icon::PLUS))
-                            .on_hover_text("Choose a macro's folder. It stays where it is.");
-                        if add.clicked() {
-                            let (to, ctx) = (r.chosen.clone(), ui.ctx().clone());
-                            desktop::choose_folder(&crate::cli::home(), move |dir| {
-                                *to.lock().unwrap() = Some(dir);
-                                ctx.request_repaint();
-                            });
-                            ui.close();
-                        }
+                }
+                if desktop::FOLDER_DIALOG {
+                    if has {
+                        ui.separator();
                     }
-                })
-                .response;
+                    let add = theme::menu_item(ui, true, &format!("{}  Add macro…", icon::PLUS))
+                        .on_hover_text("Choose a macro's folder. It stays where it is.");
+                    if add.clicked() {
+                        let (to, ctx) = (r.chosen.clone(), ui.ctx().clone());
+                        desktop::choose_folder(&crate::cli::home(), move |dir| {
+                            *to.lock().unwrap() = Some(dir);
+                            ctx.request_repaint();
+                        });
+                        ui.close();
+                    }
+                }
+            });
             if let Err(e) = &r.macros {
                 combo.on_hover_text(e.clone());
             }
@@ -346,7 +299,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 r.choose(selected);
             }
         });
-        if end_button(ui, icon::PLAY, t.accent, has).on_hover_text("Run the macro now").clicked() {
+        if theme::end_button(ui, icon::PLAY, t.accent, has).on_hover_text("Run the macro now").clicked() {
             r.start();
         }
     });
@@ -382,20 +335,18 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         egui::Grid::new("macro_options").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
             if recording {
                 ui.label("Repeat");
-                ui.add(egui::DragValue::new(&mut r.plan.repeat).range(0..=100_000).speed(0.2).custom_formatter(
-                    |v, _| {
-                        if v < 1.0 { "until stopped".into() } else { format!("{v:.0} times") }
-                    },
-                ))
+                theme::number(ui, &mut r.plan.repeat, 0..=100_000, 0.2, |n| match n {
+                    0 => "until stopped".into(),
+                    n => format!("{n} times"),
+                })
                 .on_hover_text("How many times the recording plays. Drag or type; 0 = until you stop it");
                 ui.end_row();
             }
             ui.label("Stop after");
-            ui.add(
-                egui::DragValue::new(&mut r.plan.limit_min)
-                    .range(0..=24 * 60)
-                    .custom_formatter(|v, _| if v < 1.0 { "never".into() } else { format!("{v:.0} minutes") }),
-            )
+            theme::number(ui, &mut r.plan.limit_min, 0..=24 * 60, 1.0, |n| match n {
+                0 => "never".into(),
+                n => format!("{n} minutes"),
+            })
             .on_hover_text(
                 "A time limit in minutes. Drag or type; 0 = never. When it is reached, a macro that checks \
                  ps.should_stop() (recordings do, after each lap) gets 2 minutes to finish; others are stopped \
@@ -410,7 +361,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
                 ui.add(theme::field(&mut r.at_text, theme::size::CONTROL).hint_text("HH:MM").desired_width(64.0))
                     .on_hover_text("HH:MM (today, or tomorrow if already past) or +MINUTES");
                 let can = has && !r.at_text.trim().is_empty();
-                if ui.add_enabled(can, egui::Button::new(format!("{}  Schedule", icon::CLOCK))).clicked() {
+                if theme::compact_ghost(ui, can, &format!("{}  Schedule", icon::CLOCK)).clicked() {
                     r.schedule_selected();
                     ui.close();
                 }
@@ -422,8 +373,8 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         ui.label(theme::caption(ui, run_summary(&r.plan, recording)));
         if r.selected_added().is_some() {
             ui.separator();
-            let remove = egui::Button::new(format!("{}  Remove from the list", icon::CLOSE)).frame_when_inactive(false);
-            if ui.add(remove).on_hover_text("Its folder and files stay where they are").clicked() {
+            let remove = theme::menu_item(ui, true, &format!("{}  Remove from the list", icon::CLOSE));
+            if remove.on_hover_text("Its folder and files stay where they are").clicked() {
                 r.remove_selected();
                 ui.close();
             }
@@ -440,7 +391,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         }
     };
     let about = "Repeat, time limit, what to do afterwards, start time";
-    theme::icon_menu(ui, icon::SLIDERS, about, egui::PopupCloseBehavior::CloseOnClickOutside, menu);
+    theme::icon_menu(ui, icon::SLIDERS, about, menu);
     // the settings that change what ▶ does stay visible without opening the menu
     let mut summary = Vec::new();
     if recording {
@@ -456,13 +407,7 @@ pub(crate) fn macro_widget(ui: &mut egui::Ui, r: &mut Runner, has_pad: bool) -> 
         ui.label(theme::caption(ui, summary.join(" · "))).on_hover_text(run_summary(&r.plan, recording));
     }
     theme::vsep(ui);
-    let rec = ui
-        .add_enabled(
-            has_pad,
-            egui::Button::new(format!("{}  Record", icon::RECORD))
-                .frame_when_inactive(false)
-                .min_size(egui::vec2(0.0, theme::size::CONTROL)),
-        )
+    let rec = theme::compact_ghost(ui, has_pad, &format!("{}  Record", icon::RECORD))
         .on_hover_text(
             "Record what you do with the controller as a new macro. Mark checkpoints while recording (C) \
              where the replay should wait for the screen.",
@@ -497,7 +442,7 @@ pub(crate) fn option_rows(ui: &mut egui::Ui, own: &[options::Opt], values: &mut 
                     if all.len() <= 4 && all.iter().map(|c| c.chars().count()).sum::<usize>() <= 24 {
                         theme::segmented(ui, &mut i, &choices);
                     } else {
-                        egui::ComboBox::from_id_salt(&o.key).selected_text(&all[i]).width(180.0).show_ui(ui, |ui| {
+                        theme::select(ui, &o.key, &all[i], LIST, |ui| {
                             for (n, c) in choices {
                                 if theme::menu_choice(ui, i == n, c).clicked() {
                                     i = n;
@@ -545,16 +490,14 @@ pub(crate) fn adding_row(ui: &mut egui::Ui, r: &mut Runner) {
 
 /// Delete for a recording or a macro by an AI, with a second click to confirm.
 fn delete_macro(ui: &mut egui::Ui, r: &mut Runner, what: &str) {
-    let t = theme::tokens(ui);
     let id = ui.scope_id().with("delete_macro_confirm");
     let name = r.macros.as_ref().ok().and_then(|l| l.get(r.selected)).map(|m| m.name.clone()).unwrap_or_default();
     // the confirmation belongs to one macro: picking another one cancels it
     let confirming = ui.data(|d| d.get_temp::<String>(id)).is_some_and(|n| n == name);
     ui.separator();
     if !confirming {
-        let b = egui::Button::new(egui::RichText::new(format!("{}  Delete {what}", icon::TRASH)).color(t.danger_text))
-            .frame_when_inactive(false);
-        if ui.add(b).clicked() {
+        // the menu stays for the question
+        if theme::menu_item_danger(ui, &format!("{}  Delete {what}", icon::TRASH)).clicked() {
             ui.data_mut(|d| d.insert_temp(id, name));
         }
         return;
@@ -577,11 +520,11 @@ fn delete_macro(ui: &mut egui::Ui, r: &mut Runner, what: &str) {
 /// A macro running: dot, name, times and Stop; then the macro's last log line. True when Stop was pressed.
 pub(crate) fn running_strip(ui: &mut egui::Ui, name: &str, times: &str, last_line: &str) -> bool {
     let t = theme::tokens(ui);
-    let stop = state_strip(ui, t.accent_soft, t.accent, |ui| {
+    let stop = theme::state_strip(ui, t.accent_soft, t.accent, |ui| {
         theme::status_dot(ui, t.success);
         ui.label(name);
         theme::steady_label(ui, times, times, theme::size::BODY);
-        end_button(ui, icon::STOP, t.danger, true).on_hover_text("Stop the macro").clicked()
+        theme::end_button(ui, icon::STOP, t.danger, true).on_hover_text("Stop the macro").clicked()
     });
     ui.add_space(6.0);
     ui.add(egui::Label::new(egui::RichText::new(last_line).size(theme::size::CAPTION).color(t.faint)).truncate());
@@ -591,38 +534,29 @@ pub(crate) fn running_strip(ui: &mut egui::Ui, name: &str, times: &str, last_lin
 /// A run waiting for its start time. True when Cancel was pressed.
 pub(crate) fn scheduled_strip(ui: &mut egui::Ui, label: &str, wait: &str) -> bool {
     let t = theme::tokens(ui);
-    state_strip(ui, egui::Color32::TRANSPARENT, t.faint, |ui| {
+    theme::state_strip(ui, egui::Color32::TRANSPARENT, t.faint, |ui| {
         ui.label(egui::RichText::new(icon::CLOCK).color(t.muted));
         ui.label(label);
         theme::steady_label(ui, wait, wait, theme::size::BODY);
-        let b = egui::Button::new("Cancel")
-            .frame_when_inactive(false)
-            .corner_radius(end_radius(false))
-            .min_size(egui::vec2(0.0, theme::size::CONTROL));
-        ui.add(b).clicked()
+        theme::end_ghost(ui, "Cancel").clicked()
     })
 }
 
 /// Recording the pad: time, counts, Checkpoint and Stop. Returns (checkpoint, stop) pressed.
 pub(crate) fn recording_strip(ui: &mut egui::Ui, info: &str) -> (bool, bool) {
     let t = theme::tokens(ui);
-    state_strip(ui, t.danger_soft, t.danger, |ui| {
+    theme::state_strip(ui, t.danger_soft, t.danger, |ui| {
         theme::status_dot(ui, t.danger);
         ui.label("Recording");
         // the counts grow by a digit or two
         theme::steady_label(ui, info, &format!("{info}00"), theme::size::BODY);
-        let mark = ui
-            .add(
-                egui::Button::new(format!("{}  Checkpoint", icon::FLAG))
-                    .frame_when_inactive(false)
-                    .min_size(egui::vec2(0.0, theme::size::CONTROL)),
-            )
+        let mark = theme::compact_ghost(ui, true, &format!("{}  Checkpoint", icon::FLAG))
             .on_hover_text(
                 "Press when the screen shows something the replay should wait for (a menu, the end of a \
                  load, a place). The replay waits here until the screen looks like this again. Key: C",
             )
             .clicked();
-        (mark, end_button(ui, icon::STOP, t.danger, true).on_hover_text("Stop recording").clicked())
+        (mark, theme::end_button(ui, icon::STOP, t.danger, true).on_hover_text("Stop recording").clicked())
     })
 }
 
@@ -778,6 +712,67 @@ mod tests {
         *h.state_mut() = Runner::new(Ok(vec![plain]), Vec::new(), 0);
         h.run_steps(3);
         assert!(h.query_by_label_contains("물 5").is_none() && h.query_by_label(icon::SLIDERS).is_some());
+    }
+
+    /// However the player clicks beside an open menu, it closes; a press that starts in it does not close it.
+    #[test]
+    fn a_menu_closes_on_any_press_beside_it() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let empty = egui::pos2(600.0, 400.0);
+        for (what, menu, at, steps, drift, closes) in [
+            ("a click", "earth 0", empty, 1, 0.0, true),
+            ("a long press", "earth 0", empty, 60, 0.0, true),
+            ("a press that moves", "earth 0", empty, 2, 12.0, true),
+            ("a long press, common menu", icon::SLIDERS, empty, 60, 0.0, true),
+            ("a long press on its button", "earth 0", egui::pos2(260.0, 22.0), 60, 0.0, true),
+            ("another window", "earth 0", empty, 0, 0.0, true),
+            ("the title bar", "earth 0", empty, 0, 1.0, true),
+            ("a number dragged in it out of it", "earth 0", egui::pos2(0.0, 0.0), 2, 400.0, false),
+        ] {
+            let def = serde_json::json!({"name": "m", "cmd": "x", "options": [{"key": "earth", "max": 99}]});
+            let r = Runner::new(Ok(vec![crate::macros::macro_def(&def, None, None).unwrap()]), Vec::new(), 0);
+            let mut h =
+                Harness::builder().with_size(egui::vec2(760.0, 560.0)).with_accessibility_check(false).build_ui_state(
+                    |ui, r: &mut Runner| {
+                        crate::app::setup_fonts(ui.ctx());
+                        theme::apply(ui.ctx());
+                        ui.interact(ui.max_rect(), ui.scope_id().with("video"), egui::Sense::click());
+                        ui.horizontal(|ui| macro_widget(ui, r, true));
+                    },
+                    r,
+                );
+            h.run_steps(3);
+            h.get_by_label(menu).click();
+            h.run_steps(4);
+            assert!(egui::Popup::is_any_open(&h.ctx), "{what}");
+            let at = if closes {
+                at
+            } else {
+                h.get_by_label("earth: one less").rect().left_center() - egui::vec2(20.0, 0.0)
+            };
+            if steps == 0 && drift > 0.0 {
+                theme::pressed_outside(&h.ctx);
+            } else if steps == 0 {
+                h.event(egui::Event::WindowFocused(false));
+            } else {
+                let button = |pos, pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                h.event(egui::Event::PointerMoved(at));
+                h.step();
+                h.event(button(at, true));
+                h.run_steps(steps);
+                let to = at + egui::vec2(drift, 0.0);
+                h.event(egui::Event::PointerMoved(to));
+                h.step();
+                h.event(button(to, false));
+            }
+            h.run_steps(3);
+            assert_eq!(egui::Popup::is_any_open(&h.ctx), !closes, "{what}");
+        }
     }
 
     #[test]

@@ -210,6 +210,15 @@ pub(crate) mod gpu_upscale {
     pub(crate) use super::imp::UPSCALERS;
 }
 
+/// Mouse presses beside the window's content.
+pub(crate) mod outside_press {
+    /// Calls `pressed` whenever a button goes down where the window gets no event for it: on its title bar, on the
+    /// system's menu bar, in another app. Called once, on the window's thread.
+    pub(crate) fn watch(pressed: impl Fn() + Send + Sync + 'static) {
+        super::imp::watch_outside_presses(pressed)
+    }
+}
+
 /// Typing in the window's text fields.
 pub(crate) mod text_input {
     /// Keeps the system's input method (Korean, Japanese, Chinese) connected while a text field of the window
