@@ -492,6 +492,10 @@ pub(crate) fn spawn_supervisor(sh: Arc<Shared>, rt: tokio::runtime::Handle) {
         .expect("supervisor thread");
 }
 
+/// egui draws twice for `request_repaint`, and once for a request with any delay. Twice means that every video frame
+/// goes to the display again, and the next one waits behind it.
+const ONCE: Duration = Duration::from_nanos(1);
+
 /// Wakes egui as soon as the decoder publishes a frame. The outer loop follows a replacement Client after
 /// a quality change; the slow periodic repaint in Viewer remains for status text and other non-frame state.
 pub(crate) fn spawn_frame_repaint(sh: Arc<Shared>) {
@@ -503,7 +507,7 @@ pub(crate) fn spawn_frame_repaint(sh: Arc<Shared>) {
                 let mut frames = client.frames();
                 while !sh.ended.load(Ordering::SeqCst) && sh.rt.block_on(frames.changed()).is_ok() {
                     if let Some(ctx) = sh.ctx.get() {
-                        ctx.request_repaint();
+                        ctx.request_repaint_after(ONCE);
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -821,5 +825,25 @@ mod picture_watch_tests {
         let mut w = PictureWatch::new(t0);
         assert_eq!(w.stalled(t0 + Duration::from_secs(14)), None);
         assert!(w.stalled(t0 + FIRST_PICTURE).is_some());
+    }
+
+    #[test]
+    fn a_video_frame_is_drawn_once() {
+        let draws_after = |ask: fn(&egui::Context)| {
+            let ctx = egui::Context::default();
+            let draw = || {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+                out.textures_delta.clear();
+                out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+            };
+            // the first ones settle
+            for _ in 0..5 {
+                draw();
+            }
+            ask(&ctx);
+            (1..10).find(|_| draw() == Duration::MAX)
+        };
+        assert_eq!(draws_after(|c| c.request_repaint_after(ONCE)), Some(1));
+        assert_eq!(draws_after(|c| c.request_repaint()), Some(2), "if egui no longer does this, ONCE can go");
     }
 }

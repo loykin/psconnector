@@ -218,8 +218,25 @@ pub(crate) mod display {
         super::imp::frame_drawn(seq, age)
     }
 
-    /// Decoded-to-shown times (ms) since the last call (empty where the system cannot tell).
-    pub(crate) fn take_present_times() -> Vec<f32> {
+    /// What one video frame waited for after it was decoded, in ms, in this order.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct FrameWaits {
+        pub(crate) window: f32,
+        pub(crate) drawable: f32,
+        pub(crate) commands: f32,
+        pub(crate) gpu: f32,
+        pub(crate) display: f32,
+    }
+
+    impl FrameWaits {
+        /// From decoded to on screen.
+        pub(crate) fn total(&self) -> f32 {
+            self.window + self.drawable + self.commands + self.gpu + self.display
+        }
+    }
+
+    /// The frames shown since the last call (empty where the system cannot tell).
+    pub(crate) fn take_present_times() -> Vec<FrameWaits> {
         super::imp::take_present_times()
     }
 }

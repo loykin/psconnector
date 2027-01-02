@@ -13,6 +13,7 @@ use eframe::egui;
 use psconnector::Frame;
 
 use crate::macros::{Runner, record};
+use crate::platform::display::FrameWaits;
 use crate::session::QUIT;
 use crate::session::Shared;
 use crate::ui::theme;
@@ -312,13 +313,27 @@ impl Viewer {
                 }
                 let mut shown = crate::platform::display::take_present_times();
                 if !shown.is_empty() {
-                    shown.sort_by(f32::total_cmp);
-                    let at = |p: usize| shown[(shown.len() * p / 100).min(shown.len() - 1)];
+                    let middle = |wait: fn(&FrameWaits) -> f32| {
+                        let mut all: Vec<f32> = shown.iter().map(wait).collect();
+                        all.sort_by(f32::total_cmp);
+                        all[all.len() / 2]
+                    };
+                    log::info!(
+                        "window: of that, p50 each: until the window draws {:.1}, for a drawable {:.1}, to send the \
+                         commands {:.1}, until the GPU is done {:.1}, until the display shows it {:.1} ms",
+                        middle(|w| w.window),
+                        middle(|w| w.drawable),
+                        middle(|w| w.commands),
+                        middle(|w| w.gpu),
+                        middle(|w| w.display)
+                    );
+                    shown.sort_by(|a, b| a.total().total_cmp(&b.total()));
+                    let at = |p: usize| shown[(shown.len() * p / 100).min(shown.len() - 1)].total();
                     log::info!(
                         "window: decoded to on screen p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} frames)",
                         at(50),
                         at(95),
-                        shown[shown.len() - 1],
+                        at(100),
                         shown.len()
                     );
                 }

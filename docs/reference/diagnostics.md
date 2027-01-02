@@ -75,4 +75,5 @@ Environment variables for testing against a real console.
 | `PSCONNECTOR_DUMP_VIDEO=file` | Writes 4000 decrypted video units, for `PSCONNECTOR_FEC_DUMP=file cargo test -p psconnector --release real_capture -- --ignored` |
 | `PSCONNECTOR_AUDIO_FIXED=1` | Uses the old fixed audio buffer |
 | `PSCONNECTOR_DECODE_QOS=0` | Leaves the decode thread at the default priority (macOS) |
+| `PSCONNECTOR_MEASURE_PRESENT=1` | Logs what a video frame waits for from decoded to on screen (macOS) |
 | `PSCONNECTOR_HDR=0` or `1` | Forces the window's HDR off or on |

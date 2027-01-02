@@ -49,6 +49,13 @@ GPU supply/picture/upscale commands → window present`
   boundary it distinguishes. Record what it can falsify before collecting it; a pile of extra counters is not
   a diagnosis.
 
+## Drawing a frame in time
+
+- **Don't** ask egui for a repaint without a delay when a video frame comes: it draws twice then, and the next frame
+  waits behind the copy (`ONCE` in `session.rs`; 31-34 ms from decoded to on screen in a window, 17-20 ms without it).
+- **Do** see what a frame waits for with `PSCONNECTOR_MEASURE_PRESENT=1` before changing anything there. Apple's
+  `MTL_HUD_ENABLED=1` shows how often the window draws.
+
 ## Implementations
 
 - **Do** add an implementation as an entry in its list, not as a branch in the code that uses it

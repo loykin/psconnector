@@ -49,7 +49,7 @@ pub(super) fn watch_outside_presses(_pressed: impl Fn() + Send + Sync + 'static)
 
 pub(super) fn frame_drawn(_seq: u64, _age: Duration) {}
 
-pub(super) fn take_present_times() -> Vec<f32> {
+pub(super) fn take_present_times() -> Vec<crate::platform::display::FrameWaits> {
     Vec::new()
 }
 
