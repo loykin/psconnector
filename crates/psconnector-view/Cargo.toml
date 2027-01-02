@@ -76,8 +76,13 @@ wry = "0.57.1"
 # the guide's web view, for what wry has no call for (the versions wry uses)
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
-# the decoder's pictures on the window's Direct3D 12 device (the version wgpu uses), and the displays' HDR
+# the decoder's pictures on the window's Direct3D 12 device (the version wgpu uses), the displays' HDR, and an Xbox
+# Elite's paddles over Bluetooth
 windows = { version = "0.62.2", features = [
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Foundation_Collections",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",

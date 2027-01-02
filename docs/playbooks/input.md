@@ -45,6 +45,11 @@
 - **Do** hold `platform::hid::one_at_a_time` while listing or opening HID devices: hidapi has one list for the program.
 - A pad that is a keyboard too (an Xbox Elite on Bluetooth) needs the user's permission on macOS: `generic` has the
   system ask (`platform::hid::ask_to_read_keyboards`) and names the pad in `Pads::blocked`, which the window shows.
+- On Windows SDL gets no paddles of an Xbox Elite (XInput has none). `platform::hid::PaddleReader` reads them over
+  Bluetooth LE, which the pad has since its newer firmware (product 0B22; tried with 5.23), and writes only the switch
+  for their notifications. Only one program at a time can read them.
+- While a profile of the pad is on, its paddles press that profile's buttons and are not passed on, as in SDL. Settings
+  has one line on it (`Pads::advise`); don't add a second place to choose, or a display of the pad's state.
 - SDL writes to the pads it reads, as it does in every game that uses it (an Xbox pad's start, a DualShock 4's light).
   The DualSense is not among them.
 - **Do** tell USB from Bluetooth by `report::is_usb_input`. Windows fills a DualSense's short Bluetooth report up to 78

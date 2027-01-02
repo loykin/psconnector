@@ -52,10 +52,10 @@ fn control(b: SDL_GamepadButton, labels: &Labels) -> Control {
         other => {
             let name = match other {
                 // as Xbox numbers them
-                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 => "Paddle 1",
-                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2 => "Paddle 2",
-                SDL_GAMEPAD_BUTTON_LEFT_PADDLE1 => "Paddle 3",
-                SDL_GAMEPAD_BUTTON_LEFT_PADDLE2 => "Paddle 4",
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 => PADDLES[0],
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2 => PADDLES[1],
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE1 => PADDLES[2],
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE2 => PADDLES[3],
                 SDL_GAMEPAD_BUTTON_MISC1 => labels.extra(),
                 SDL_GamepadButton(n) => return Control::Other(format!("Extra {n}")),
             };
@@ -66,12 +66,19 @@ fn control(b: SDL_GamepadButton, labels: &Labels) -> Control {
 }
 
 const MICROSOFT: u16 = 0x045E;
+/// What the window calls an Xbox Elite.
+const XBOX_ELITE: &str = "Xbox Elite";
+const PADDLES: [&str; 4] = ["Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4"];
+
+fn paddle(i: usize) -> Control {
+    Control::Other(PADDLES[i].into())
+}
 
 /// What the window calls a pad: short, and the same on every system. The choice of buttons goes by it.
 fn pad_name(found: &Found) -> String {
     const ELITE: [u16; 4] = [0x02E3, 0x0B00, 0x0B05, 0x0B22];
     if found.vendor == MICROSOFT {
-        return if ELITE.contains(&found.product) { "Xbox Elite" } else { "Xbox" }.to_string();
+        return if ELITE.contains(&found.product) { XBOX_ELITE } else { "Xbox" }.to_string();
     }
     let name = found.name.trim().trim_start_matches("Nintendo ");
     let name = name.trim_end_matches(" Controller").trim_end_matches(" Wireless");
@@ -132,6 +139,7 @@ fn run(pads: &Arc<Pads>) {
         }
     };
     let mut connected: HashMap<sdl::Id, (String, Reader)> = HashMap::new();
+    let mut paddles: HashMap<sdl::Id, hid::PaddleReader> = HashMap::new();
     let (mut devices, mut changed, mut looks) = (sdl.devices_changed(), Instant::now(), 0);
     let (mut looked, mut asked) = (Instant::now(), false);
     loop {
@@ -173,6 +181,14 @@ fn run(pads: &Arc<Pads>) {
                             log::info!("game controller: {pad} ({}{layout})", found.name);
                             pads.connected(&pad, found.labels);
                             pads.has(&pad, extra_buttons(&found, &opened));
+                            if pad == XBOX_ELITE {
+                                if let Some(advice) = hid::XBOX_PADDLE_ADVICE {
+                                    pads.advise(&pad, advice);
+                                }
+                                if !opened.cable {
+                                    paddles.extend(hid::PaddleReader::start().map(|r| (id, r)));
+                                }
+                            }
                             connected.insert(id, (pad, Reader::new(raw_axes, found.labels)));
                         }
                         Err(e) => log::warn!("game controller {pad}: {e}"),
@@ -180,6 +196,7 @@ fn run(pads: &Arc<Pads>) {
                 }
                 Event::Disconnected => {
                     sdl.close(id);
+                    paddles.remove(&id);
                     if let Some((pad, _)) = connected.remove(&id) {
                         log::info!("game controller gone: {pad}");
                         pads.gone(&pad);
@@ -192,8 +209,19 @@ fn run(pads: &Arc<Pads>) {
                 }
             }
         }
+        for (id, reader) in &paddles {
+            let Some((pad, _)) = connected.get(id) else { continue };
+            while let Some(held) = reader.next() {
+                read_paddles(pads, pad, held);
+            }
+        }
         std::thread::sleep(if connected.is_empty() { EVERY_WITHOUT_PAD } else { EVERY });
     }
+}
+
+fn read_paddles(pads: &Pads, pad: &str, held: [bool; 4]) {
+    pads.has(pad, (0..PADDLES.len()).map(paddle));
+    pads.apply(pad, held.into_iter().enumerate().map(|(i, down)| Change::Button(paddle(i), down)));
 }
 
 /// Turns one pad's input into what all pads share.
@@ -293,6 +321,20 @@ mod tests {
         assert_eq!(extra_buttons(&found, &opened), paddles);
         opened.cable = true;
         assert_eq!(extra_buttons(&found, &opened).is_empty(), !hid::XBOX_PADDLES_ON_CABLE);
+    }
+
+    #[test]
+    fn paddles_read_apart_can_be_chosen_for() {
+        let (p, sent) = crate::input::pads::tests::pads(serde_json::json!({}));
+        p.connected(XBOX_ELITE, Labels::default());
+        read_paddles(&p, XBOX_ELITE, [false; 4]);
+        assert!((0..4).all(|i| p.controls(XBOX_ELITE).contains(&paddle(i))));
+        p.choose(XBOX_ELITE, &paddle(2), Some(Button::Touchpad));
+        read_paddles(&p, XBOX_ELITE, [false, false, true, false]);
+        read_paddles(&p, XBOX_ELITE, [true, false, true, false]);
+        assert_eq!(sent.take().len(), 1, "one press, and nothing for the paddle without a choice");
+        read_paddles(&p, XBOX_ELITE, [false; 4]);
+        assert_eq!(sent.take().len(), 1);
     }
 
     #[test]

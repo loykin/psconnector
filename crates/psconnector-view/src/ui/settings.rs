@@ -314,6 +314,9 @@ fn buttons(ui: &mut egui::Ui, pads: &Pads, pad: &str) {
     }
     ui.data_mut(|d| d.insert_temp(looking, find));
     let found = ui.data(|d| d.get_temp::<(String, Control)>(last)).filter(|(on, _)| on == pad).map(|(_, c)| c);
+    if let Some(advice) = pads.advice(pad) {
+        ui.label(theme::caption(ui, advice));
+    }
     ui.add_space(4.0);
     let labels = pads.labels(pad);
     for control in pads.controls(pad) {
@@ -801,7 +804,9 @@ mod tests {
         use psconnector::Button;
 
         let (p, sent) = pads(serde_json::json!({}));
+        const ADVICE: &str = "Turn the profiles off.";
         p.connected("Xbox Elite", Kind::Xbox);
+        p.advise("Xbox Elite", ADVICE);
         let p = std::rc::Rc::new(p);
         let shown = p.clone();
         let mut h = Harness::builder()
@@ -814,6 +819,7 @@ mod tests {
             .build_ui(move |ui| buttons(ui, &shown, "Xbox Elite"));
         h.run_steps(3);
         assert!(h.query_by_label("Reset all").is_none());
+        assert!(h.query_by_label(ADVICE).is_some());
         // the first list is D-pad up's
         h.get_all_by_role(egui::accesskit::Role::ComboBox).next().unwrap().click();
         h.run_steps(3);

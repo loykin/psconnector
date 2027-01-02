@@ -157,6 +157,8 @@ struct State {
     devices_changed: Option<Instant>,
     /// One the system does not let the app read until the user allows it
     blocked: Option<String>,
+    /// What the player should know of a pad, by its name
+    advice: BTreeMap<String, &'static str>,
     /// The one to play with, if the player wants only that; the others do nothing while it is there
     chosen: Option<String>,
     last_used: Option<String>,
@@ -218,6 +220,11 @@ impl Pads {
     /// The pad has these beside what every pad has: they can be chosen for before they are pressed.
     pub(crate) fn has(&self, pad: &str, extra: impl IntoIterator<Item = Control>) {
         self.state.lock().unwrap().others.entry(pad.to_owned()).or_default().extend(extra);
+    }
+
+    /// What the player should know of this pad; the window shows it above its buttons.
+    pub(crate) fn advise(&self, pad: &str, advice: &'static str) {
+        self.state.lock().unwrap().advice.insert(pad.to_owned(), advice);
     }
 
     /// The system says that a device came or went.
@@ -361,6 +368,10 @@ impl Pads {
     /// The pad the system keeps from the app, if there is one.
     pub(crate) fn blocked(&self) -> Option<String> {
         self.state.lock().unwrap().blocked.clone()
+    }
+
+    pub(crate) fn advice(&self, pad: &str) -> Option<&'static str> {
+        self.state.lock().unwrap().advice.get(pad).copied()
     }
 
     pub(crate) fn set_blocked(&self, pad: Option<String>) {

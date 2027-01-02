@@ -19,6 +19,7 @@ MIT licensed. [Releases](https://github.com/loykin/psconnector/releases)
 | Video | H.264, H.265 and HDR, decoded in hardware | H.264, H.265 and HDR, decoded in hardware |
 | Upscaling | FSR, MetalFX, AI (depends on the Mac) | FSR |
 | Text recognition for macros | yes | not yet |
+| Xbox Elite paddles | over Bluetooth | over Bluetooth, with the controller's newer firmware |
 
 Everything else is the same on both. H.265 and HDR on Windows need Microsoft's HEVC Video Extensions
 and a graphics card that decodes them; without either, H.264 is offered alone. HDR is shown as HDR on a display
@@ -55,6 +56,9 @@ Sign-in and pairing are saved, so later runs start at step 4.
 | Controller | Which one plays when several are connected; what each button does on the PS5, per controller; DualSense vibration over Bluetooth |
 | Guide | search site |
 | Folders | where macros, games and notes are kept |
+
+To choose what the paddles of an Xbox Elite do, turn the controller's profiles off (no profile light on). If they are
+not in the list on Windows, connect by Bluetooth and update the controller in the Xbox Accessories app.
 
 Full screen, disconnect and rest mode are in the ⋯ menu.
 

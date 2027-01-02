@@ -163,6 +163,13 @@ pub(crate) mod hid {
     /// Whether the paddles of an Xbox Elite on a cable reach a program.
     pub(crate) const XBOX_PADDLES_ON_CABLE: bool = super::imp::XBOX_PADDLES_ON_CABLE;
 
+    /// What the player has to do for the paddles of an Xbox Elite to be buttons of their own.
+    pub(crate) const XBOX_PADDLE_ADVICE: Option<&str> = super::imp::XBOX_PADDLE_ADVICE;
+
+    /// Reads the paddles of an Xbox Elite on Bluetooth where SDL does not get them, until it is dropped. `next` says
+    /// which of paddles 1 to 4 are down; nothing comes from a pad that does not send them.
+    pub(crate) use super::imp::PaddleReader;
+
     pub(crate) fn may_read_keyboards() -> bool {
         super::imp::may_read_keyboards()
     }

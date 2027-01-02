@@ -7,7 +7,26 @@ pub(super) const NETWORK_PERMISSION: Option<&super::Permission> = None;
 
 pub(super) const KEYBOARD_PERMISSION: Option<&super::Permission> = None;
 
+#[allow(dead_code)] // Windows has its own
 pub(super) const XBOX_PADDLES_ON_CABLE: bool = true;
+
+#[allow(dead_code)] // Windows has its own
+pub(super) const XBOX_PADDLE_ADVICE: Option<&str> = None;
+
+/// SDL reads them with the rest of the pad.
+#[allow(dead_code)] // Windows has its own
+pub(crate) enum PaddleReader {}
+
+#[allow(dead_code)] // Windows has its own
+impl PaddleReader {
+    pub(crate) fn start() -> Option<Self> {
+        None
+    }
+
+    pub(crate) fn next(&self) -> Option<[bool; 4]> {
+        match *self {}
+    }
+}
 
 pub(super) fn may_read_keyboards() -> bool {
     true
