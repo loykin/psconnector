@@ -1,10 +1,12 @@
-//! The DualSense's own HID connection: one thread reads its input reports (touch, motion, and on Bluetooth
-//! the buttons), another writes its output reports when the console changed what the pad should do. Writing
-//! over Bluetooth takes 15 ms and more on macOS, so it must not hold up the input. They share the pad with
-//! gilrs, which reads the buttons on USB.
+//! The DualSense's own HID connection: one thread per pad reads its input reports (buttons, touch, motion), another
+//! writes its output reports when the console changed what the pad should do. Writing over Bluetooth takes 15 ms and
+//! more on macOS, so it must not hold up the input.
+//!
+//! With several connected, the first one plays what the console sends; the others are only read.
 
-use std::sync::Arc;
+use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use psconnector::Client;
@@ -13,19 +15,9 @@ use super::{Block, Link, OutputState, battery, buttons, motion, report, touch};
 
 const SONY: u16 = 0x054C;
 /// DualSense and DualSense Edge
-const PADS: [u16; 2] = [DUALSENSE, EDGE];
+pub(crate) const IDS: [(u16, u16); 2] = [(SONY, DUALSENSE), (SONY, EDGE)];
 const DUALSENSE: u16 = 0x0CE6;
 const EDGE: u16 = 0x0DF2;
-
-/// The name of the pad with these ids, if it is one of these. The system's own name can be any pad's (Windows
-/// says "HID-compliant game controller").
-pub(crate) fn model(vendor: u16, product: u16) -> Option<&'static str> {
-    match (vendor, product) {
-        (SONY, EDGE) => Some("DualSense Edge"),
-        (SONY, DUALSENSE) => Some("DualSense"),
-        _ => None,
-    }
-}
 
 /// Motion is sent at most this often (the pad reports up to 250 times a second; the orientation is still
 /// kept from every report).
@@ -34,177 +26,216 @@ const MOTION_EVERY: Duration = Duration::from_millis(8);
 /// One Bluetooth haptics report holds 32 frames at 3000 Hz.
 const HAPTICS_EVERY: Duration = Duration::from_micros(10_667);
 
-/// Starts the pad thread. Runs for the whole program; a pad that is connected later is picked up.
+/// How often new pads are looked for
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// Starts the thread that looks for pads. Runs for the whole program.
 pub(super) fn spawn(
-    client: impl Fn() -> Option<Arc<Client>> + Send + 'static,
+    client: impl Fn() -> Option<Arc<Client>> + Send + Sync + 'static,
     pads: Arc<crate::input::pads::Pads>,
     recorder: Arc<crate::macros::record::Recorder>,
     out: Arc<OutputState>,
 ) {
-    std::thread::Builder::new()
-        .name("dualsense".into())
-        .spawn(move || {
-            let listing = crate::platform::hid::one_at_a_time();
-            let mut api = match hidapi::HidApi::new() {
-                Ok(a) => a,
-                Err(e) => {
-                    log::warn!("touchpad input unavailable: {e}");
-                    return;
-                }
-            };
-            crate::platform::hid::share_devices(&mut api);
-            drop(listing);
-            loop {
-                let listing = crate::platform::hid::one_at_a_time();
-                let dev = api.refresh_devices().ok().and_then(|_| {
-                    let info = api.device_list().find(|d| d.vendor_id() == SONY && PADS.contains(&d.product_id()))?;
-                    // a handle of its own for the writer
-                    Some((info.open_device(&api).ok()?, info.open_device(&api).ok()?, info.product_id() == EDGE))
-                });
-                drop(listing);
-                let Some((dev, write_dev, edge)) = dev else {
-                    std::thread::sleep(Duration::from_secs(2));
-                    continue;
-                };
-                // Over Bluetooth the pad sends a short report until its calibration is read once
-                let mut feature = [0u8; 41];
-                feature[0] = 0x05;
-                let got = dev.get_feature_report(&mut feature);
-                log::info!("dualsense: reading input");
-                // the same read gives the motion sensors' calibration
-                let calibration = got.ok().and_then(|n| motion::Calibration::parse(&feature[..n]));
-                if calibration.is_none() {
-                    log::warn!("motion: no calibration from the pad; using nominal values");
-                }
-                let mut firmware = [0u8; report::FIRMWARE_REPORT.1];
-                firmware[0] = report::FIRMWARE_REPORT.0;
-                let firmware =
-                    dev.get_feature_report(&mut firmware).ok().and_then(|n| report::firmware_version(&firmware[..n]));
-                let vibration_v2 = report::has_vibration_v2(edge, firmware);
-                log::info!(
-                    "dualsense: firmware {}, {} motors",
-                    firmware.map_or("unknown".into(), |v| format!("{}.{}", v >> 8, v & 0xFF)),
-                    if vibration_v2 { "new" } else { "old" }
-                );
-                let mut motion = motion::Tracker::new(calibration.unwrap_or_default());
-                let mut motion_sent: Option<Instant> = None;
-                let mut tracker = touch::Tracker::default();
-                // on Bluetooth the buttons come from the full report (see buttons)
-                let mut buttons = buttons::Tracker::default();
-                let name = if edge { "DualSense Edge" } else { "DualSense" };
-                let mut buf = [0u8; 128];
-                let (mut seen, mut touched) = (false, false);
-                let mut charge = None;
-                // how the pad is connected, known from its input
-                let mut bluetooth = None::<bool>;
-                let gone = Arc::new(AtomicBool::new(false));
-                let mut writer = Some(write_dev);
-                let mut writer_thread = None;
-                // the longest the buttons of a Bluetooth pad went unread (it reports every few ms), for the log
-                let (mut last_input, mut longest, mut inputs, mut since) =
-                    (Instant::now(), Duration::ZERO, 0u32, Instant::now());
-                let send = |events: Vec<(u8, bool, u16, u16)>| {
-                    if events.is_empty() {
-                        return;
-                    }
-                    let c = client();
-                    let plays = pads.plays(name);
-                    for (id, down, x, y) in events.into_iter().filter(|(_, down, ..)| plays || !down) {
-                        if let Some(c) = &c {
-                            c.touch(id, down, x, y);
-                        }
-                        recorder.touch(id, down, x, y);
-                    }
-                };
-                loop {
-                    if bluetooth == Some(true) && since.elapsed() >= Duration::from_secs(10) {
-                        log::info!(
-                            "pad input over Bluetooth: {:.0} reports/s, longest gap {:.1} ms in 10 s",
-                            f64::from(inputs) / since.elapsed().as_secs_f64(),
-                            longest.as_secs_f64() * 1000.0
-                        );
-                        (longest, inputs, since) = (Duration::ZERO, 0, Instant::now());
-                    }
-                    match dev.read_timeout(&mut buf, 50) {
-                        Ok(0) => continue,
-                        Ok(n) => {
-                            longest = longest.max(last_input.elapsed());
-                            last_input = Instant::now();
-                            inputs += 1;
-                            // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
-                            if bluetooth.is_none() {
-                                let bt = buf[0] == 0x31 || n < 64;
-                                bluetooth = Some(bt);
-                                out.set_link(if bt { Link::Bluetooth } else { Link::Usb });
-                                // this pad has not been told anything yet
-                                out.resend();
-                                if let Some(dev) = writer.take() {
-                                    let (out, gone) = (out.clone(), gone.clone());
-                                    let wire = report::Wire { bluetooth: bt, vibration_v2 };
-                                    writer_thread = std::thread::Builder::new()
-                                        .name("dualsense-out".into())
-                                        .spawn(move || write_reports(&dev, wire, &out, &gone))
-                                        .ok();
-                                }
-                            }
-                            // motion goes out at most every MOTION_EVERY (the stream sends the newest)
-                            if let Some(raw) = motion::parse(&buf[..n]) {
-                                let now = Instant::now();
-                                let m = motion.update(raw, now);
-                                if motion_sent.is_none_or(|t| now.duration_since(t) >= MOTION_EVERY)
-                                    && pads.plays(name)
-                                    && let Some(c) = client()
-                                {
-                                    c.motion(m);
-                                    motion_sent = Some(now);
-                                }
-                            }
-                            let now = battery::parse(&buf[..n]);
-                            if now != charge {
-                                charge = now;
-                                *out.battery.lock().unwrap() = now;
-                            }
-                            if bluetooth == Some(true)
-                                && let Some(state) = buttons::parse(&buf[..n])
-                            {
-                                pads.apply(name, buttons.update(state));
-                            }
-                            let parsed = touch::parse(&buf[..n]);
-                            if !seen {
-                                seen = true;
-                                let kind = if parsed.is_some() { "with touch data" } else { "without touch data" };
-                                log::info!("touchpad: report {:#04x}, {n} bytes, {kind}", buf[0]);
-                            }
-                            if let Some(points) = parsed {
-                                let events = tracker.update(points, Instant::now());
-                                if !events.is_empty() && !touched {
-                                    touched = true;
-                                    log::info!("touchpad: first finger {:?}", events[0]);
-                                }
-                                send(events);
-                            }
-                        }
-                        Err(e) => {
-                            log::info!("dualsense: pad gone ({e})");
-                            out.set_link(Link::None);
-                            *out.battery.lock().unwrap() = None;
-                            gone.store(true, Ordering::Relaxed);
-                            out.wake();
-                            if let Some(t) = writer_thread.take() {
-                                let _ = t.join();
-                            }
-                            send(tracker.lift_all());
-                            if bluetooth == Some(true) {
-                                pads.apply(name, buttons.release_all());
-                            }
-                            break;
-                        }
-                    }
-                }
-                std::thread::sleep(Duration::from_secs(1));
+    let reading = Arc::new(Reading { client: Box::new(client), pads, recorder, out, open: Mutex::default() });
+    std::thread::Builder::new().name("dualsense".into()).spawn(move || look(&reading)).expect("dualsense thread");
+}
+
+fn look(reading: &Arc<Reading>) {
+    let listing = crate::platform::hid::one_at_a_time();
+    let mut api = match hidapi::HidApi::new() {
+        Ok(a) => a,
+        Err(e) => {
+            log::warn!("DualSense input unavailable: {e}");
+            return;
+        }
+    };
+    crate::platform::hid::share_devices(&mut api);
+    drop(listing);
+    loop {
+        let listing = crate::platform::hid::one_at_a_time();
+        let found = api.refresh_devices().ok().and_then(|_| {
+            let mut open = reading.open.lock().unwrap();
+            let info = api.device_list().find(|d| {
+                IDS.contains(&(d.vendor_id(), d.product_id()))
+                    && open.iter().all(|(path, _)| path.as_c_str() != d.path())
+            })?;
+            let first = open.iter().all(|(_, first)| !first);
+            let dev = info.open_device(&api).ok()?;
+            // a handle of its own for the writer
+            let writer = if first { Some(info.open_device(&api).ok()?) } else { None };
+            open.push((info.path().to_owned(), first));
+            Some((info.path().to_owned(), dev, writer, info.product_id() == EDGE))
+        });
+        drop(listing);
+        if let Some((path, dev, writer, edge)) = found {
+            let (r, p) = (reading.clone(), path.clone());
+            let started = std::thread::Builder::new().name("dualsense-in".into()).spawn(move || {
+                r.read(&dev, writer, edge);
+                drop(dev);
+                r.open.lock().unwrap().retain(|(path, _)| *path != p);
+            });
+            if let Err(e) = started {
+                log::warn!("dualsense: {e}");
+                reading.open.lock().unwrap().retain(|(open, _)| *open != path);
             }
-        })
-        .expect("dualsense thread");
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// What the threads of all pads share.
+struct Reading {
+    client: Box<dyn Fn() -> Option<Arc<Client>> + Send + Sync>,
+    pads: Arc<crate::input::pads::Pads>,
+    recorder: Arc<crate::macros::record::Recorder>,
+    out: Arc<OutputState>,
+    /// The pads that are read, and which one is the first
+    open: Mutex<Vec<(CString, bool)>>,
+}
+
+impl Reading {
+    /// Reads a pad until it is gone. The first one has a `write_dev` and plays what the console sends.
+    fn read(&self, dev: &hidapi::HidDevice, write_dev: Option<hidapi::HidDevice>, edge: bool) {
+        let first = write_dev.is_some();
+        // Over Bluetooth the pad sends a short report until its calibration is read once
+        let mut feature = [0u8; 41];
+        feature[0] = 0x05;
+        let got = dev.get_feature_report(&mut feature);
+        log::info!("dualsense: reading input");
+        // the same read gives the motion sensors' calibration
+        let calibration = got.ok().and_then(|n| motion::Calibration::parse(&feature[..n]));
+        if calibration.is_none() {
+            log::warn!("motion: no calibration from the pad; using nominal values");
+        }
+        let mut firmware = [0u8; report::FIRMWARE_REPORT.1];
+        firmware[0] = report::FIRMWARE_REPORT.0;
+        let firmware =
+            dev.get_feature_report(&mut firmware).ok().and_then(|n| report::firmware_version(&firmware[..n]));
+        let vibration_v2 = report::has_vibration_v2(edge, firmware);
+        log::info!(
+            "dualsense: firmware {}, {} motors",
+            firmware.map_or("unknown".into(), |v| format!("{}.{}", v >> 8, v & 0xFF)),
+            if vibration_v2 { "new" } else { "old" }
+        );
+        let mut motion = motion::Tracker::new(calibration.unwrap_or_default());
+        let mut motion_sent: Option<Instant> = None;
+        let mut tracker = touch::Tracker::default();
+        let mut buttons = buttons::Tracker::default();
+        let name = if edge { "DualSense Edge" } else { "DualSense" };
+        self.pads.connected(name, crate::input::labels::Kind::Ps5);
+        let mut buf = [0u8; 128];
+        let (mut seen, mut touched) = (false, false);
+        let mut charge = None;
+        // how the pad is connected, known from its input
+        let mut bluetooth = None::<bool>;
+        let gone = Arc::new(AtomicBool::new(false));
+        let mut writer = write_dev;
+        let mut writer_thread = None;
+        // the longest the buttons of a Bluetooth pad went unread (it reports every few ms), for the log
+        let (mut last_input, mut longest, mut inputs, mut since) =
+            (Instant::now(), Duration::ZERO, 0u32, Instant::now());
+        let send = |events: Vec<(u8, bool, u16, u16)>| {
+            if events.is_empty() {
+                return;
+            }
+            let c = (self.client)();
+            let plays = self.pads.plays(name);
+            for (id, down, x, y) in events.into_iter().filter(|(_, down, ..)| plays || !down) {
+                if let Some(c) = &c {
+                    c.touch(id, down, x, y);
+                }
+                self.recorder.touch(id, down, x, y);
+            }
+        };
+        loop {
+            // the first one went away: this one is opened again in its place
+            let moves_up = !first && self.open.lock().unwrap().iter().all(|(_, first)| !first);
+            if bluetooth == Some(true) && since.elapsed() >= Duration::from_secs(10) {
+                log::info!(
+                    "pad input over Bluetooth: {:.0} reports/s, longest gap {:.1} ms in 10 s",
+                    f64::from(inputs) / since.elapsed().as_secs_f64(),
+                    longest.as_secs_f64() * 1000.0
+                );
+                (longest, inputs, since) = (Duration::ZERO, 0, Instant::now());
+            }
+            match if moves_up { Ok(None) } else { dev.read_timeout(&mut buf, 50).map(Some) } {
+                Ok(Some(0)) => continue,
+                Ok(Some(n)) => {
+                    longest = longest.max(last_input.elapsed());
+                    last_input = Instant::now();
+                    inputs += 1;
+                    // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
+                    if bluetooth.is_none() {
+                        let bt = buf[0] == 0x31 || n < 64;
+                        bluetooth = Some(bt);
+                        if let Some(dev) = writer.take() {
+                            self.out.set_link(if bt { Link::Bluetooth } else { Link::Usb });
+                            // this pad has not been told anything yet
+                            self.out.resend();
+                            let (out, gone) = (self.out.clone(), gone.clone());
+                            let wire = report::Wire { bluetooth: bt, vibration_v2 };
+                            writer_thread = std::thread::Builder::new()
+                                .name("dualsense-out".into())
+                                .spawn(move || write_reports(&dev, wire, &out, &gone))
+                                .ok();
+                        }
+                    }
+                    // motion goes out at most every MOTION_EVERY (the stream sends the newest)
+                    if let Some(raw) = motion::parse(&buf[..n]) {
+                        let now = Instant::now();
+                        let m = motion.update(raw, now);
+                        if motion_sent.is_none_or(|t| now.duration_since(t) >= MOTION_EVERY)
+                            && self.pads.plays(name)
+                            && let Some(c) = (self.client)()
+                        {
+                            c.motion(m);
+                            motion_sent = Some(now);
+                        }
+                    }
+                    let now = battery::parse(&buf[..n]);
+                    if first && now != charge {
+                        charge = now;
+                        *self.out.battery.lock().unwrap() = now;
+                    }
+                    if let Some(state) = buttons::parse(&buf[..n]) {
+                        self.pads.apply(name, buttons.update(state));
+                    }
+                    let parsed = touch::parse(&buf[..n]);
+                    if !seen {
+                        seen = true;
+                        let kind = if parsed.is_some() { "with touch data" } else { "without touch data" };
+                        log::info!("touchpad: report {:#04x}, {n} bytes, {kind}", buf[0]);
+                    }
+                    if let Some(points) = parsed {
+                        let events = tracker.update(points, Instant::now());
+                        if !events.is_empty() && !touched {
+                            touched = true;
+                            log::info!("touchpad: first finger {:?}", events[0]);
+                        }
+                        send(events);
+                    }
+                }
+                ended => {
+                    if let Err(e) = ended {
+                        log::info!("dualsense: pad gone ({e})");
+                    }
+                    if first {
+                        self.out.set_link(Link::None);
+                        *self.out.battery.lock().unwrap() = None;
+                        gone.store(true, Ordering::Relaxed);
+                        self.out.wake();
+                        if let Some(t) = writer_thread.take() {
+                            let _ = t.join();
+                        }
+                    }
+                    send(tracker.lift_all());
+                    self.pads.apply(name, buttons.release_all());
+                    self.pads.gone(name);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// Writes what the console wants the pad to do until the pad is gone: the output report when something

@@ -127,7 +127,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("psconnector-folders-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let own = settings::dir().join("macros");
-        let app = root.join("Apps/PsConnector.app/Contents/MacOS/psconnector-view");
+        let app = root.join("Apps/PsConnector.app/Contents/MacOS/PsConnector");
         assert_eq!(default_macros(Some(&app)), own);
         std::fs::create_dir_all(root.join("Apps/macros")).unwrap();
         assert_eq!(default_macros(Some(&app)), root.join("Apps/macros"));

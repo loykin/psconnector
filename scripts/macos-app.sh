@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes the macOS app for the viewer: PsConnector.app with the app icon, the local network permission text
-# and a launcher that starts the viewer with the login shell's PATH (so macros find python3, uv etc.).
+# Makes the macOS app for the viewer: PsConnector.app with the app icon and the local network permission text. The
+# viewer gets the login shell's PATH (so macros find python3, uv etc.).
 #
 #   scripts/macos-app.sh                 # development: ~/Desktop/PsConnector.app runs this repository's
 #   scripts/macos-app.sh /Applications   #   release build (a later `cargo build --release` is picked up,
@@ -75,21 +75,20 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Finder starts apps with a bare PATH; the launcher takes the login shell's so macros find python3, uv etc.
-# No address is passed: the viewer searches the network and lists the consoles.
+# No address is passed: the viewer searches the network and lists the consoles. In the app it is the program Finder
+# starts, since macOS gives the permission to read some controllers to that program only, and sets its PATH and log
+# itself. An app that runs this repository's build has a launcher, which does this for it.
 if [ -n "$bin" ]; then
-    cp "$bin" "$app/Contents/MacOS/psconnector-view"
-    target='"${0:A:h}/psconnector-view"'
+    cp "$bin" "$app/Contents/MacOS/PsConnector"
 else
-    target="\"$repo/target/release/psconnector-view\""
-fi
-cat > "$app/Contents/MacOS/PsConnector" <<LAUNCHER
+    cat > "$app/Contents/MacOS/PsConnector" <<LAUNCHER
 #!/bin/zsh
 export PATH="\$(/bin/zsh -lc 'print -r -- \$PATH' 2>/dev/null || echo /usr/bin:/bin)"
 log="\$HOME/Library/Logs/psconnector-view.log"
 [ -f "\$log" ] && mv -f "\$log" "\${log:r}.prev.log"
-exec $target "\$@" >"\$log" 2>&1
+exec "$repo/target/release/psconnector-view" "\$@" >"\$log" 2>&1
 LAUNCHER
+fi
 chmod +x "$app/Contents/MacOS/PsConnector"
 
 if [ -n "$bin" ]; then
@@ -109,14 +108,13 @@ if [ -n "$bin" ]; then
                 $at += $size;
             }
             die "no LC_UUID";
-        ' "$app/Contents/MacOS/psconnector-view"
+        ' "$app/Contents/MacOS/PsConnector"
     fi
     # The viewer is the process that uses the network, and macOS keeps the local network permission by the name it
     # is signed with. Signed without one it gets a new name with every build, and is blocked again.
     # The entitlement lets AI Chat's guests run on the processor itself.
     codesign --force --sign - --identifier local.psconnector.view \
-        --entitlements "$repo/scripts/psconnector.entitlements" "$app/Contents/MacOS/psconnector-view"
-    codesign --force --sign - "$app"
+        --entitlements "$repo/scripts/psconnector.entitlements" "$app"
 fi
 
 # Finder caches icons: touching the bundle makes it read the new one

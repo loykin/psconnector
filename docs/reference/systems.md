@@ -22,6 +22,7 @@ to do, with what happens until then. Rules: [platform playbook](../playbooks/pla
 | Sign-in window | yes | yes |
 | Folder dialog | yes | yes |
 | Advice on the network permission | yes | not needed: there is no such permission |
+| Permission to read a controller that is a keyboard too | yes | not needed: there is no such permission |
 | Deleted recordings and notes go to the trash | yes | yes |
 | Log file when started without a terminal | yes | yes |
 | Stopping a macro lets it clean up | yes | **missing**: the macro is ended at once |

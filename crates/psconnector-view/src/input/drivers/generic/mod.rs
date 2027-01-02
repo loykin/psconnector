@@ -1,297 +1,316 @@
-//! A game controller connected to this computer (DualSense, Xbox pad, ...) drives the PS5, like the
-//! official Remote Play app. Runs on its own thread; input goes to the same send queue as macro input.
-//! A pad the system shows gilrs without any buttons is read through the system's own controller support.
+//! Any game controller SDL knows drives the PS5: Xbox, Switch, DualShock 4, 8BitDo and the many in its list. Runs on
+//! its own thread; input goes to the same send queue as macro input. The DualSense has a driver of its own, and SDL
+//! leaves it alone.
 //!
 //! Sticks are only sent when they move, so an idle pad does not override a macro's stick commands.
 
+mod sdl;
+
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gilrs::{Axis, Button as Pad, EventType, Gamepad, GamepadId, GilrsBuilder};
 use psconnector::Button;
+use sdl3_sys::gamepad::*;
+use sdl3_sys::joystick::{SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT, SDL_HAT_UP};
 
-use super::switch2;
+use super::{dualsense, switch2};
+use crate::input::labels::Labels;
 use crate::input::pads::{Change, Control, Pads};
 use crate::input::sticks::Sticks;
-use crate::platform;
+use crate::platform::hid;
+use sdl::{Event, Found, Input, Opened, Sdl};
 
-/// How often the time from the pad's report to sending it is logged (only when there was input)
-const REPORT_EVERY: Duration = Duration::from_secs(10);
+/// How often SDL is asked for input while a pad is connected, and for new pads while there is none
+const EVERY: Duration = Duration::from_millis(2);
+const EVERY_WITHOUT_PAD: Duration = Duration::from_millis(250);
+/// When it is made to look again for a pad it missed: this long after a device came or went. While a pad is connected
+/// only then, as no input is read meanwhile.
+const LOOK_AGAIN: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(8)];
+const LOOK_WITHOUT_PAD: Duration = Duration::from_secs(3);
 
-/// Time from the OS reporting a pad event to it being handed to the stream, in microseconds.
-#[derive(Default)]
-struct Delay {
-    samples: Vec<u64>,
-    since: Option<std::time::Instant>,
-}
-
-impl Delay {
-    fn add(&mut self, at: std::time::SystemTime) {
-        if let Ok(d) = std::time::SystemTime::now().duration_since(at) {
-            self.samples.push(d.as_micros() as u64);
-        }
-        let since = *self.since.get_or_insert_with(std::time::Instant::now);
-        if since.elapsed() >= REPORT_EVERY && !self.samples.is_empty() {
-            self.samples.sort_unstable();
-            let n = self.samples.len();
-            let pct = |p: usize| self.samples[(n * p / 100).min(n - 1)] as f64 / 1000.0;
-            log::info!(
-                "pad: {n} events in 10 s, report-to-send p50 {:.2} ms, p99 {:.2} ms, max {:.2} ms",
-                pct(50),
-                pct(99),
-                *self.samples.last().unwrap() as f64 / 1000.0
-            );
-            self.samples.clear();
-            self.since = Some(std::time::Instant::now());
+/// A button of SDL's layout, which goes by the place, not by what is printed on it. Those without a place on a PS5
+/// controller have a name.
+fn control(b: SDL_GamepadButton, labels: &Labels) -> Control {
+    match b {
+        SDL_GAMEPAD_BUTTON_SOUTH => Button::Cross,
+        SDL_GAMEPAD_BUTTON_EAST => Button::Circle,
+        SDL_GAMEPAD_BUTTON_WEST => Button::Square,
+        SDL_GAMEPAD_BUTTON_NORTH => Button::Triangle,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER => Button::L1,
+        SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER => Button::R1,
+        SDL_GAMEPAD_BUTTON_BACK => Button::Share,
+        SDL_GAMEPAD_BUTTON_START => Button::Options,
+        SDL_GAMEPAD_BUTTON_GUIDE => Button::Ps,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK => Button::L3,
+        SDL_GAMEPAD_BUTTON_RIGHT_STICK => Button::R3,
+        SDL_GAMEPAD_BUTTON_DPAD_UP => Button::Up,
+        SDL_GAMEPAD_BUTTON_DPAD_DOWN => Button::Down,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT => Button::Left,
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT => Button::Right,
+        SDL_GAMEPAD_BUTTON_TOUCHPAD => Button::Touchpad,
+        other => {
+            let name = match other {
+                // as Xbox numbers them
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 => "Paddle 1",
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2 => "Paddle 2",
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE1 => "Paddle 3",
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE2 => "Paddle 4",
+                SDL_GAMEPAD_BUTTON_MISC1 => labels.extra(),
+                SDL_GamepadButton(n) => return Control::Other(format!("Extra {n}")),
+            };
+            return Control::Other(name.into());
         }
     }
+    .into()
 }
 
-fn map(b: Pad) -> Option<Button> {
-    Some(match b {
-        Pad::South => Button::Cross,
-        Pad::East => Button::Circle,
-        Pad::West => Button::Square,
-        Pad::North => Button::Triangle,
-        Pad::LeftTrigger => Button::L1,
-        Pad::RightTrigger => Button::R1,
-        Pad::LeftTrigger2 => Button::L2,
-        Pad::RightTrigger2 => Button::R2,
-        Pad::Select => Button::Share,
-        Pad::Start => Button::Options,
-        Pad::Mode => Button::Ps,
-        Pad::LeftThumb => Button::L3,
-        Pad::RightThumb => Button::R3,
-        Pad::DPadUp => Button::Up,
-        Pad::DPadDown => Button::Down,
-        Pad::DPadLeft => Button::Left,
-        Pad::DPadRight => Button::Right,
-        _ => return None,
-    })
-}
+const MICROSOFT: u16 = 0x045E;
 
-/// A pad button gilrs leaves unnamed (the DualSense touchpad click, paddles, anything on a pad nobody knows), by
-/// its raw code, which depends on the system.
-fn unnamed(raw: u32) -> Control {
-    const BUTTONS: u32 = 9; // the usage page
-    match (platform::hid::unnamed_button(raw), raw >> 16, raw & 0xFFFF) {
-        (Some(b), ..) => b.into(),
-        (None, 0 | BUTTONS, n) => Control::Other(format!("Button {n}")),
-        (None, page, n) => Control::Other(format!("Button {page}-{n}")),
-    }
-}
-
-/// Whether gilrs finds nothing to press on this pad (an Xbox pad on a cable, on macOS).
-fn reads_nothing(p: &Gamepad<'_>) -> bool {
-    [Pad::South, Pad::North, Pad::West].iter().all(|b| p.button_code(*b).is_none())
-        && [Axis::LeftStickX, Axis::LeftStickY].iter().all(|a| p.axis_code(*a).is_none())
-}
-
-/// What the window calls a pad: its model where a driver knows it, else the system's name for it.
-fn pad_name(vendor: Option<u16>, product: Option<u16>, system: &str) -> String {
-    const MICROSOFT: u16 = 0x045E;
+/// What the window calls a pad: short, and the same on every system. The choice of buttons goes by it.
+fn pad_name(found: &Found) -> String {
     const ELITE: [u16; 4] = [0x02E3, 0x0B00, 0x0B05, 0x0B22];
-    // the battery and the choice of buttons go by the name, so this must not depend on the system
-    if let Some(model) = vendor.zip(product).and_then(|(v, p)| super::dualsense::model(v, p)) {
-        return model.to_string();
+    if found.vendor == MICROSOFT {
+        return if ELITE.contains(&found.product) { "Xbox Elite" } else { "Xbox" }.to_string();
     }
-    if vendor == Some(MICROSOFT) {
-        return if product.is_some_and(|p| ELITE.contains(&p)) { "Xbox Elite" } else { "Xbox" }.to_string();
-    }
-    if switch2::is(vendor, product) {
-        return switch2::NAME.to_string();
-    }
-    // to keep the bar short
-    system.trim_end_matches(" Wireless Controller").to_string()
+    let name = found.name.trim().trim_start_matches("Nintendo ");
+    let name = name.trim_end_matches(" Controller").trim_end_matches(" Wireless");
+    if name.is_empty() { "Controller" } else { name }.to_string()
 }
 
-/// The stick slot (0/1 left x/y, 2/3 right x/y) and value, y pointing down as the PS5 expects, for a gilrs
-/// axis; None for an axis that is not a stick.
-fn stick_axis(axis: Axis, v: f32) -> Option<(usize, f32)> {
-    // gilrs Y points up, the PS5 expects Y down
-    match axis {
-        Axis::LeftStickX => Some((0, v)),
-        Axis::LeftStickY => Some((1, -v)),
-        Axis::RightStickX => Some((2, v)),
-        Axis::RightStickY => Some((3, -v)),
-        _ => None,
-    }
+/// The gamepads that are keyboards too, by their ids. SDL's own list leaves the keyboards out.
+fn keyboards() -> Vec<(u16, u16)> {
+    const DESKTOP: u16 = 1;
+    const GAMEPAD: u16 = 5;
+    const KEYBOARD: u16 = 6;
+    let _listing = hid::one_at_a_time();
+    let Ok(api) = hidapi::HidApi::new() else { return Vec::new() };
+    let of = |usage| api.device_list().filter(move |d| d.usage_page() == DESKTOP && d.usage() == usage);
+    of(GAMEPAD)
+        .filter(|pad| of(KEYBOARD).any(|k| k.path() == pad.path()))
+        .map(|d| (d.vendor_id(), d.product_id()))
+        .collect()
 }
 
-/// Any pad gilrs knows: buttons and sticks. Plays nothing of the console's output.
+/// The same for a pad SDL could not open.
+fn keyboard_name(&(vendor, product): &(u16, u16)) -> String {
+    pad_name(&Found { vendor, product, name: String::new(), labels: Labels::default() })
+}
+
+/// The buttons the pad has beyond those of a PS5 controller, for the list in Settings.
+fn extra_buttons(found: &Found, opened: &Opened) -> Vec<Control> {
+    // SDL names the paddles of every Elite, but not every system passes them on from a cable
+    let no_paddles = found.vendor == MICROSOFT && opened.cable && !hid::XBOX_PADDLES_ON_CABLE;
+    let extra = opened.buttons.iter().map(|b| control(*b, &found.labels)).filter(|c| matches!(c, Control::Other(_)));
+    extra.filter(|c| !(no_paddles && c.key().starts_with("Paddle"))).collect()
+}
+
 pub(crate) struct Driver;
 
 impl crate::input::ControllerDriver for Driver {
     fn name(&self) -> &'static str {
-        "any gamepad (gilrs)"
+        "any gamepad (SDL)"
     }
 
     fn start(&self, ctx: &crate::input::DriverContext) -> Option<Arc<dyn crate::input::PadOutput>> {
-        spawn(ctx.pads.clone());
+        let pads = ctx.pads.clone();
+        let started = std::thread::Builder::new().name("gamepads".into()).spawn(move || run(&pads));
+        if let Err(e) = started {
+            log::warn!("game controller input unavailable: {e}");
+        }
         None
     }
 }
 
-/// Starts the controller thread. Runs for the whole program.
-fn spawn(pads: Arc<Pads>) {
-    std::thread::spawn(move || {
-        // no force feedback: nothing here makes the pad rumble, and gilrs's rumble thread wakes every tick
-        let mut gilrs = match GilrsBuilder::new().with_force_feedback(false).build() {
-            Ok(g) => g,
-            Err(e) => {
-                log::warn!("game controller input unavailable: {e}");
-                return;
+/// Reads every pad there is, for the whole program.
+fn run(pads: &Arc<Pads>) {
+    let mut sdl = match Sdl::start(&dualsense::IDS) {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("game controller input unavailable: {e}");
+            return;
+        }
+    };
+    let mut connected: HashMap<sdl::Id, (String, Reader)> = HashMap::new();
+    let (mut devices, mut changed, mut looks) = (sdl.devices_changed(), Instant::now(), 0);
+    let (mut looked, mut asked) = (Instant::now(), false);
+    loop {
+        let now = sdl.devices_changed();
+        if now != devices {
+            (devices, changed, looks) = (now, Instant::now(), 0);
+        }
+        let after_change = LOOK_AGAIN.get(looks).is_some_and(|after| changed.elapsed() >= *after);
+        if after_change || (connected.is_empty() && looked.elapsed() >= LOOK_WITHOUT_PAD) {
+            sdl.look_again();
+            looked = Instant::now();
+            looks += usize::from(after_change);
+            let blocked = if hid::may_read_keyboards() { None } else { keyboards().first().map(keyboard_name) };
+            if let Some(pad) = &blocked
+                && !asked
+            {
+                asked = true;
+                log::warn!("game controller {pad}: the system does not let the app read it yet");
+                hid::ask_to_read_keyboards();
             }
-        };
-        let mut connected: HashMap<GamepadId, (String, Option<Reader>)> = HashMap::new();
-        let mut delay = Delay::default();
-        loop {
-            // wakes as soon as the OS reports input; nothing else runs on this thread, so no timeout
-            let Some(ev) = gilrs.next_event_blocking(None) else { continue };
-            match ev.event {
-                // pads show up a moment after start (as Connected events), not right away
-                EventType::Connected => {
-                    let p = gilrs.gamepad(ev.id);
-                    let pad = pad_name(p.vendor_id(), p.product_id(), p.os_name());
-                    log::info!("game controller: {pad}");
-                    pads.connected(&pad);
-                    // one that is read elsewhere is only watched here for being connected
-                    let reader = if switch2::is(p.vendor_id(), p.product_id()) {
-                        switch2::take(pads.clone());
-                        None
-                    } else if reads_nothing(&p) {
-                        read_through_system(p.os_name(), &pad, &pads);
-                        None
-                    } else {
-                        Some(Reader::new(|a| p.axis_code(a).is_some()))
-                    };
-                    connected.insert(ev.id, (pad, reader));
+            pads.set_blocked(blocked);
+        }
+        while let Some((id, event)) = sdl.next() {
+            match event {
+                Event::Connected(found) if switch2::is(found.vendor, found.product) => switch2::take(pads.clone()),
+                Event::Connected(found) => {
+                    let pad = pad_name(&found);
+                    match sdl.open(id) {
+                        Ok(opened) => {
+                            let raw_axes = opened.raw_axes;
+                            let layout = if raw_axes.is_some() { ", which SDL has no layout for" } else { "" };
+                            log::info!("game controller: {pad} ({}{layout})", found.name);
+                            pads.connected(&pad, found.labels);
+                            pads.has(&pad, extra_buttons(&found, &opened));
+                            connected.insert(id, (pad, Reader::new(raw_axes, found.labels)));
+                        }
+                        Err(e) => log::warn!("game controller {pad}: {e}"),
+                    }
                 }
-                EventType::Disconnected => {
-                    if let Some((pad, _)) = connected.remove(&ev.id) {
+                Event::Disconnected => {
+                    sdl.close(id);
+                    if let Some((pad, _)) = connected.remove(&id) {
+                        log::info!("game controller gone: {pad}");
                         pads.gone(&pad);
                     }
                 }
-                event => {
-                    if let Some((pad, Some(reader))) = connected.get_mut(&ev.id) {
-                        pads.apply(pad, reader.read(event));
-                        if matches!(
-                            event,
-                            EventType::ButtonPressed(..) | EventType::ButtonReleased(..) | EventType::AxisChanged(..)
-                        ) {
-                            delay.add(ev.time);
-                        }
+                Event::Input(input) => {
+                    if let Some((pad, reader)) = connected.get_mut(&id) {
+                        pads.apply(pad, reader.read(input));
                     }
                 }
             }
         }
-    });
-}
-
-/// Reads a pad gilrs cannot through the system's controller support, if the system has that.
-fn read_through_system(system_name: &str, pad: &str, pads: &Arc<Pads>) {
-    let (name, pads, sticks) = (pad.to_owned(), pads.clone(), Mutex::new(Sticks::default()));
-    let read = platform::system_pad::read(system_name, move |change| {
-        let change = match change {
-            Change::Stick { right, x, y } => {
-                let mut s = sticks.lock().unwrap();
-                let i = if right { 2 } else { 0 };
-                s.set_raw(i, x);
-                s.set_raw(i + 1, y);
-                s.changed(right).map(|(x, y)| Change::Stick { right, x, y })
-            }
-            other => Some(other),
-        };
-        pads.apply(&name, change);
-    });
-    if !read {
-        log::warn!("{pad}: the system reports no buttons for it");
+        std::thread::sleep(if connected.is_empty() { EVERY_WITHOUT_PAD } else { EVERY });
     }
 }
 
-/// Turns one pad's gilrs events into what all pads share.
+/// Turns one pad's input into what all pads share.
+#[derive(Default)]
 struct Reader {
     sticks: Sticks,
-    /// L2 / R2 have said how far they are pulled; until then they are pressed or released
-    analog_trigger: [bool; 2],
-    /// Stick axes gilrs has a name for on this pad
-    named: [bool; 4],
+    /// Axes of a pad without a layout
+    raw_axes: usize,
+    hat: u8,
+    labels: Labels,
 }
 
 impl Reader {
-    fn new(has: impl Fn(Axis) -> bool) -> Self {
-        let named = [Axis::LeftStickX, Axis::LeftStickY, Axis::RightStickX, Axis::RightStickY].map(has);
-        Self { sticks: Sticks::default(), analog_trigger: [false; 2], named }
+    fn new(raw_axes: Option<usize>, labels: Labels) -> Self {
+        Self { raw_axes: raw_axes.unwrap_or(0), labels, ..Self::default() }
     }
 
-    fn read(&mut self, event: EventType) -> Option<Change> {
-        match event {
-            EventType::ButtonChanged(t @ (Pad::LeftTrigger2 | Pad::RightTrigger2), value, _) => {
-                let right = t == Pad::RightTrigger2;
-                self.analog_trigger[usize::from(right)] = true;
-                Some(Change::Trigger { right, value })
+    fn read(&mut self, input: Input) -> Vec<Change> {
+        match input {
+            Input::Button(b, down) => vec![Change::Button(control(b, &self.labels), down)],
+            Input::Axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, v) => vec![trigger(false, v)],
+            Input::Axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, v) => vec![trigger(true, v)],
+            Input::Axis(SDL_GAMEPAD_AXIS_LEFTX, v) => self.stick(0, v),
+            Input::Axis(SDL_GAMEPAD_AXIS_LEFTY, v) => self.stick(1, v),
+            Input::Axis(SDL_GAMEPAD_AXIS_RIGHTX, v) => self.stick(2, v),
+            Input::Axis(SDL_GAMEPAD_AXIS_RIGHTY, v) => self.stick(3, v),
+            Input::Axis(..) => Vec::new(),
+            Input::RawButton(n, down) => vec![Change::Button(Control::Other(format!("Button {}", n + 1)), down)],
+            // the left stick is first on nearly every pad; the right one follows where there is nothing else
+            Input::RawAxis(i, v) if i < 2 || (i < 4 && self.raw_axes == 4) => self.stick(i.into(), v),
+            Input::RawAxis(..) => Vec::new(),
+            Input::Hat(now) => {
+                let before = std::mem::replace(&mut self.hat, now);
+                [
+                    (SDL_HAT_UP, Button::Up),
+                    (SDL_HAT_DOWN, Button::Down),
+                    (SDL_HAT_LEFT, Button::Left),
+                    (SDL_HAT_RIGHT, Button::Right),
+                ]
+                .into_iter()
+                .filter(|(bit, _)| (before ^ now) & bit != 0)
+                .map(|(bit, b)| Change::Button(b.into(), now & bit != 0))
+                .collect()
             }
-            EventType::ButtonPressed(b, code) | EventType::ButtonReleased(b, code) => {
-                let down = matches!(event, EventType::ButtonPressed(..));
-                let control = match b {
-                    Pad::LeftTrigger2 if self.analog_trigger[0] => return None,
-                    Pad::RightTrigger2 if self.analog_trigger[1] => return None,
-                    b => map(b).map_or_else(|| unnamed(code.into_u32()), Into::into),
-                };
-                Some(Change::Button(control, down))
-            }
-            EventType::AxisChanged(axis, v, code) => {
-                let (i, v) = match stick_axis(axis, v) {
-                    Some(known) => known,
-                    None => {
-                        let i = platform::hid::unnamed_axis(code.into_u32()).filter(|i| !self.named[*i])?;
-                        (i, v)
-                    }
-                };
-                self.sticks.set_raw(i, v);
-                let right = i >= 2;
-                self.sticks.changed(right).map(|(x, y)| Change::Stick { right, x, y })
-            }
-            _ => None,
         }
     }
+
+    /// One axis moved: 0/1 left x/y, 2/3 right x/y. y points down, as the PS5 has it.
+    fn stick(&mut self, axis: usize, v: i16) -> Vec<Change> {
+        self.sticks.set_raw(axis, part(v));
+        let right = axis >= 2;
+        self.sticks.changed(right).map(|(x, y)| Change::Stick { right, x, y }).into_iter().collect()
+    }
+}
+
+fn part(v: i16) -> f32 {
+    (f32::from(v) / f32::from(i16::MAX)).max(-1.0)
+}
+
+fn trigger(right: bool, v: i16) -> Change {
+    Change::Trigger { right, value: part(v).max(0.0) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_dualsense_is_named_by_its_ids_not_by_the_system() {
-        assert_eq!(pad_name(Some(0x054C), Some(0x0DF2), "HID 준수 게임 컨트롤러"), "DualSense Edge");
-        assert_eq!(pad_name(Some(0x054C), Some(0x0CE6), "DualSense Wireless Controller"), "DualSense");
-        assert_eq!(pad_name(Some(0x045E), Some(0x0B12), "Xbox Wireless Controller"), "Xbox");
-        assert_eq!(pad_name(Some(0x045E), Some(0x0B00), "Controller"), "Xbox Elite", "on a cable");
-        assert_eq!(pad_name(None, None, "Some pad"), "Some pad");
+    fn named(vendor: u16, product: u16, name: &str) -> String {
+        pad_name(&Found { vendor, product, name: name.into(), labels: Labels::default() })
     }
 
     #[test]
-    fn a_button_nobody_knows_has_a_name_of_its_own() {
-        assert_eq!(unnamed(0x0009_0015), Control::Other("Button 21".into()));
-        assert_eq!(unnamed(0x000C_0223), Control::Other("Button 12-547".into()));
+    fn a_pad_has_a_short_name() {
+        assert_eq!(named(0x045E, 0x0B12, "Xbox Series X Controller"), "Xbox");
+        assert_eq!(named(0x045E, 0x0B00, "Xbox One Elite 2 Controller"), "Xbox Elite");
+        assert_eq!(named(0x057E, 0x2009, "Nintendo Switch Pro Controller"), "Switch Pro");
+        assert_eq!(named(0x1234, 1, "Some Wireless Controller"), "Some");
+        assert_eq!(named(0, 0, ""), "Controller");
     }
 
     #[test]
-    fn idle_pad_sends_nothing_and_centering_is_sent_once() {
-        let mut s = Sticks::default();
-        let set = |s: &mut Sticks, axis, v| {
-            let (i, v) = stick_axis(axis, v).unwrap();
-            s.set_raw(i, v);
-        };
-        set(&mut s, Axis::LeftStickX, 0.03);
-        assert_eq!(s.changed(false), None, "drift inside the dead zone is ignored");
-        set(&mut s, Axis::LeftStickY, 1.0);
-        assert_eq!(s.changed(false), Some((0.03, -1.0)), "up on the pad is negative Y on the PS5");
-        assert_eq!(s.changed(false), None);
-        set(&mut s, Axis::LeftStickX, 0.0);
-        set(&mut s, Axis::LeftStickY, 0.02);
-        assert_eq!(s.changed(false), Some((0.0, 0.0)));
-        assert_eq!(s.changed(false), None);
+    fn buttons_go_by_their_place_and_extra_ones_by_name() {
+        let mut r = Reader::new(None, Labels::default());
+        let cross = Change::Button(Button::Cross.into(), true);
+        assert_eq!(r.read(Input::Button(SDL_GAMEPAD_BUTTON_SOUTH, true)), [cross]);
+        let paddle = Change::Button(Control::Other("Paddle 1".into()), true);
+        assert_eq!(r.read(Input::Button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, true)), [paddle]);
+    }
+
+    /// Nobody has to press a paddle to find it in Settings.
+    #[test]
+    fn a_pad_says_which_extra_buttons_it_has() {
+        let found = Found { vendor: MICROSOFT, product: 0x0B05, name: String::new(), labels: Labels::default() };
+        let buttons = vec![SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1];
+        let mut opened = Opened { raw_axes: None, buttons, cable: false };
+        let paddles = ["Paddle 1", "Paddle 3"].map(|p| Control::Other(p.into()));
+        assert_eq!(extra_buttons(&found, &opened), paddles);
+        opened.cable = true;
+        assert_eq!(extra_buttons(&found, &opened).is_empty(), !hid::XBOX_PADDLES_ON_CABLE);
+    }
+
+    #[test]
+    fn an_idle_pad_sends_nothing_and_centering_is_sent_once() {
+        let mut r = Reader::new(None, Labels::default());
+        assert_eq!(r.read(Input::Axis(SDL_GAMEPAD_AXIS_LEFTX, 900)), [], "drift inside the dead zone is ignored");
+        let up = r.read(Input::Axis(SDL_GAMEPAD_AXIS_LEFTY, i16::MIN));
+        assert!(matches!(up[..], [Change::Stick { right: false, y: -1.0, .. }]), "{up:?}");
+        let middle = Change::Stick { right: false, x: 0.0, y: 0.0 };
+        assert_eq!(r.read(Input::Axis(SDL_GAMEPAD_AXIS_LEFTY, 0)), [middle]);
+        assert_eq!(r.read(Input::Axis(SDL_GAMEPAD_AXIS_LEFTY, 30)), []);
+        let pulled = Change::Trigger { right: true, value: 1.0 };
+        assert_eq!(r.read(Input::Axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, i16::MAX)), [pulled]);
+    }
+
+    #[test]
+    fn a_pad_without_a_layout_has_numbered_buttons_a_d_pad_and_sticks() {
+        let mut r = Reader::new(Some(4), Labels::default());
+        assert_eq!(r.read(Input::RawButton(0, true)), [Change::Button(Control::Other("Button 1".into()), true)]);
+        assert_eq!(r.read(Input::Hat(SDL_HAT_UP)), [Change::Button(Button::Up.into(), true)]);
+        let turned = [Change::Button(Button::Up.into(), false), Change::Button(Button::Left.into(), true)];
+        assert_eq!(r.read(Input::Hat(SDL_HAT_LEFT)), turned);
+        let right = Change::Stick { right: true, x: 1.0, y: 0.0 };
+        assert_eq!(r.read(Input::RawAxis(2, i16::MAX)), [right]);
+        // more axes: some are triggers, and which differs
+        assert_eq!(Reader::new(Some(6), Labels::default()).read(Input::RawAxis(2, i16::MAX)), []);
     }
 }

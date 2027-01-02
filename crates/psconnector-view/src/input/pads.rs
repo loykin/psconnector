@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use psconnector::{Button, Client};
 use serde_json::{Value, json};
 
+use super::labels::Labels;
+
 /// Something to press on a controller.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Control {
@@ -47,7 +49,7 @@ impl From<Button> for Control {
 }
 
 impl Control {
-    fn key(&self) -> &str {
+    pub(crate) fn key(&self) -> &str {
         match self {
             Self::Button(b) => b.0.name(),
             Self::Other(name) => name,
@@ -126,7 +128,7 @@ impl Sink for Console {
     }
 }
 
-/// A trigger counts as pressed from here, and as released below the second (as gilrs has it).
+/// A trigger counts as pressed from here, and as released below the second.
 const PULLED: (f32, f32) = (0.75, 0.65);
 /// Looking for a button ends when the window has not asked for this long.
 const LOOKING: Duration = Duration::from_millis(500);
@@ -148,6 +150,9 @@ struct Held {
 struct State {
     /// Names of the pads there are, in the order they came; two of a kind have the same
     connected: Vec<String>,
+    labels: BTreeMap<String, Labels>,
+    /// One the system does not let the app read until the user allows it
+    blocked: Option<String>,
     /// The one to play with, if the player wants only that; the others do nothing while it is there
     chosen: Option<String>,
     last_used: Option<String>,
@@ -193,16 +198,22 @@ impl Pads {
         }
     }
 
-    pub(crate) fn connected(&self, pad: &str) {
+    pub(crate) fn connected(&self, pad: &str, labels: impl Into<Labels>) {
         let others = {
             let mut s = self.state.lock().unwrap();
             s.connected.push(pad.to_owned());
+            s.labels.insert(pad.to_owned(), labels.into());
             s.only().is_some_and(|only| only == pad).then(|| s.connected.clone())
         };
         // the chosen one is back: the others stop
         for other in others.iter().flatten().filter(|p| *p != pad) {
             self.let_go(other);
         }
+    }
+
+    /// The pad has these beside what every pad has: they can be chosen for before they are pressed.
+    pub(crate) fn has(&self, pad: &str, extra: impl IntoIterator<Item = Control>) {
+        self.state.lock().unwrap().others.entry(pad.to_owned()).or_default().extend(extra);
     }
 
     /// A pad went away.
@@ -321,15 +332,28 @@ impl Pads {
         }
     }
 
-    /// What can be chosen for on this pad: what every pad has, and what else was pressed on it or chosen for.
+    /// What can be chosen for on this pad: what every pad has, what else it says it has, and what was pressed on it or chosen for.
     pub(crate) fn controls(&self, pad: &str) -> Vec<Control> {
         let s = self.state.lock().unwrap();
-        // only a DualSense has one
-        let touchpad = pad.starts_with("DualSense");
+        let touchpad = s.labels.get(pad).is_some_and(Labels::has_touchpad);
         let usual = Button::ALL.into_iter().filter(|b| touchpad || *b != Button::Touchpad).map(Control::from);
         let chosen = s.choices.get(pad).into_iter().flat_map(|c| c.keys().cloned());
         let others = s.others.get(pad).into_iter().flatten().cloned();
         usual.chain(chosen).chain(others).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// The pad the system keeps from the app, if there is one.
+    pub(crate) fn blocked(&self) -> Option<String> {
+        self.state.lock().unwrap().blocked.clone()
+    }
+
+    pub(crate) fn set_blocked(&self, pad: Option<String>) {
+        self.state.lock().unwrap().blocked = pad;
+    }
+
+    /// What the pad's buttons are called.
+    pub(crate) fn labels(&self, pad: &str) -> Labels {
+        self.state.lock().unwrap().labels.get(pad).copied().unwrap_or_default()
     }
 
     /// What `control` is on the PS5.
@@ -416,6 +440,7 @@ fn written(all: &BTreeMap<String, Choices>) -> Value {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::input::labels::Kind;
 
     /// Writes down what is sent.
     #[derive(Clone, Default)]
@@ -459,8 +484,8 @@ pub(crate) mod tests {
     fn one_of_several_pads_can_be_chosen() {
         let (p, sent) = pads(Value::Null);
         let shown = || p.shown().unwrap_or_default();
-        p.connected("Xbox Elite");
-        p.connected("Switch 2 Pro");
+        p.connected("Xbox Elite", Kind::Xbox);
+        p.connected("Switch 2 Pro", Kind::Switch);
         assert_eq!(shown(), "Xbox Elite");
         p.apply("Switch 2 Pro", b(Button::Cross, true));
         assert_eq!((shown().as_str(), sent.take()), ("Switch 2 Pro", vec!["+cross".to_string()]));
@@ -476,7 +501,7 @@ pub(crate) mod tests {
         sent.take();
         p.apply("Switch 2 Pro", b(Button::Circle, true));
         assert_eq!((shown().as_str(), sent.take()), ("Switch 2 Pro", vec!["+circle".to_string()]));
-        p.connected("Xbox Elite");
+        p.connected("Xbox Elite", Kind::Xbox);
         assert_eq!(p.only().as_deref(), Some("Xbox Elite"));
         p.play_with(None);
         assert!(p.plays("Switch 2 Pro") && p.plays("Xbox Elite"));

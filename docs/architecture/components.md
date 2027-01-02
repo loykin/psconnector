@@ -111,16 +111,16 @@ Code: `psconnector-view/src/input`. Rules: [input playbook](../playbooks/input.m
 
 | Part | Interface | Implementations |
 |---|---|---|
-| Driver | `ControllerDriver`: started once with a `DriverContext` (the current connection, `Pads`, the recorder); reports its pads' input as `Change`s to `Pads` and returns where the console's output for them goes (`PadOutput`) | `drivers/generic` (gilrs: buttons and sticks of any pad), `drivers/dualsense` (touchpad, motion, haptics, trigger effects, battery), `drivers/switch2` (the Switch 2 Pro on a cable, which has to be told to start; `generic` hands it over); later `drivers/dualsense_edge`, `drivers/keyboard` |
+| Driver | `ControllerDriver`: started once with a `DriverContext` (the current connection, `Pads`, the recorder); reports its pads' input as `Change`s to `Pads` and returns where the console's output for them goes (`PadOutput`) | `drivers/generic` (any pad, through SDL), `drivers/dualsense` (all of a DualSense: buttons, touchpad, motion, haptics, trigger effects, battery), `drivers/switch2` (the Switch 2 Pro on a cable, which SDL 3.4 cannot open on macOS; `generic` hands it over); later `drivers/dualsense_edge`, `drivers/keyboard` |
 | Output | `PadOutput`: feedback, haptics, reset, the pad's battery, and the pad's own settings as a list (`Setting`) the window shows without knowing them | one per driver that plays output; `AllOutputs` when there are several; `NoPad` |
 | Registry | the list of drivers, started in order | `registry.rs` |
 | Shared input | `Change`: a button, how far a trigger is pulled, a stick, the same for every pad; a button without a place on a PS5 controller keeps the system's name (`Control::Other`) | made by every driver |
 | Mapping | `Pads`: applies the player's choice of buttons (kept per pad name, `controller_buttons` in the settings) and sends the result to the PS5 and the recorder; finds the button pressed next for the Settings panel; knows which pads there are, and which one the player chose to play with (`controller`) | `pads.rs` |
+| Names | `Labels`: what is printed on a pad's buttons, by its `Kind`, which the driver says (SDL knows it for the pads it reads) | `labels.rs` |
 | USB commands | `platform::usb_pad`: sends a pad commands on a USB interface beside its HID one | macOS (IOUSBHost); none elsewhere |
-| System pads | `platform::system_pad`: reads a pad on which gilrs finds no buttons (an Xbox pad on a cable, on macOS) | macOS (GameController); none elsewhere |
 
-Drivers add to each other: `generic` drives buttons and sticks for every pad, and a driver for one kind of
-pad adds what only it has. Each driver finds its own devices (by vendor and product id).
+Each pad is read by one driver: `generic`, unless the pad has one of its own, which finds its devices by vendor and
+product id. SDL is built from source into the program (`sdl3-sys`), without its parts for windows, sound and the like.
 
 ## Window
 

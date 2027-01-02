@@ -1,9 +1,9 @@
 //! Buttons, sticks and triggers read from the DualSense's own full input report.
 //!
 //! Over Bluetooth the pad switches to its full report (0x31) once its calibration is read or an output
-//! report is written, which touch, motion, trigger effects and haptics all need. macOS then stops passing
-//! button changes on to gilrs (its HID elements describe the short report), so on Bluetooth the buttons
-//! come from here instead. Layout as the Linux driver (hid-playstation) reads it.
+//! report is written, which touch, motion, trigger effects and haptics all need. macOS then passes no button
+//! changes on to programs that read the pad through it (its HID elements describe the short report). Layout as the
+//! Linux driver (hid-playstation) reads it.
 
 use psconnector::Button;
 
@@ -130,6 +130,15 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cable's report has the same after its first byte as Bluetooth's after its second.
+    #[test]
+    fn a_report_over_usb_says_the_same() {
+        let bt = bt(|p| p[7] = 0x20 | 0x02);
+        let mut usb = vec![0x01];
+        usb.extend_from_slice(&bt[2..65]);
+        assert_eq!((usb.len(), parse(&usb)), (64, parse(&bt)));
+    }
 
     fn bt(f: impl Fn(&mut [u8])) -> Vec<u8> {
         let mut r = vec![0u8; 78];

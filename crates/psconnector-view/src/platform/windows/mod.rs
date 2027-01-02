@@ -10,13 +10,12 @@ mod shared_frames;
 
 use std::process::{Child, Command};
 
-use psconnector::Button;
-
 pub(crate) use super::fallback::UPSCALERS;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    NETWORK_PERMISSION, frame_drawn, hide_pointer_until_moved, prepare_display, read_system_pad, set_fullscreen,
-    set_text_input, take_present_times, unnamed_axis, usb_pad_exchange,
+    KEYBOARD_PERMISSION, NETWORK_PERMISSION, XBOX_PADDLES_ON_CABLE, ask_to_read_keyboards, frame_drawn, from_desktop,
+    hide_pointer_until_moved, may_read_keyboards, prepare_display, set_fullscreen, set_text_input, take_present_times,
+    usb_pad_exchange,
 };
 
 pub(crate) use super::web_view::GuideView;
@@ -69,12 +68,6 @@ pub(super) fn open_url(url: &str) -> std::io::Result<()> {
 }
 
 pub(super) fn share_hid_devices(_api: &mut hidapi::HidApi) {}
-
-pub(super) fn unnamed_button(raw: u32) -> Option<Button> {
-    // a button's place in the pad's report, from 0: the DualSense touchpad click is the 14th
-    const TOUCHPAD: u32 = 13;
-    (raw == TOUCHPAD).then_some(Button::Touchpad)
-}
 
 pub(super) fn run_web_login() -> ! {
     super::web_view::run(|| (), |_| {})

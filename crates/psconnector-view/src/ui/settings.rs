@@ -26,8 +26,9 @@ use psconnector::VideoCodec;
 use crate::folders::Folder;
 use crate::guide::Guide;
 use crate::input::PadOutput;
+use crate::input::labels::Labels;
 use crate::input::pads::{Control, Pads};
-use crate::platform::desktop;
+use crate::platform::{desktop, hid};
 use crate::quality::Quality;
 use crate::ui::theme;
 use crate::video::gpu::GpuVideo;
@@ -226,6 +227,15 @@ pub(crate) fn fit_ai(gpu: &GpuVideo, stream: Stream) {
 
 /// The connected pad's own settings (none for most pads).
 fn controller(ui: &mut egui::Ui, pad: &Pad) {
+    if let (Some(blocked), Some(permission)) = (pad.pads.blocked(), hid::KEYBOARD_PERMISSION) {
+        ui.label(format!("{}  {blocked} is blocked", theme::icon::GAMEPAD));
+        ui.label(theme::muted(ui, format!("{}.", permission.advice)));
+        ui.add_space(4.0);
+        if theme::secondary(ui, true, permission.button).clicked() {
+            let _ = desktop::open_url(permission.page);
+        }
+        ui.add_space(12.0);
+    }
     let Some(name) = &pad.name else {
         ui.label(theme::muted(ui, "No controller connected."));
         ui.label(theme::caption(ui, "Connect one by USB or Bluetooth; its settings show here."));
@@ -305,9 +315,10 @@ fn buttons(ui: &mut egui::Ui, pads: &Pads, pad: &str) {
     ui.data_mut(|d| d.insert_temp(looking, find));
     let found = ui.data(|d| d.get_temp::<(String, Control)>(last)).filter(|(on, _)| on == pad).map(|(_, c)| c);
     ui.add_space(4.0);
+    let labels = pads.labels(pad);
     for control in pads.controls(pad) {
         let target = pads.target(pad, &control);
-        let name = control_name(pad, &control);
+        let name = control_name(&labels, &control);
         let row = ui.horizontal(|ui| {
             let t = theme::tokens(ui);
             let color = if found.as_ref() == Some(&control) { t.accent_text } else { t.text };
@@ -329,7 +340,7 @@ fn buttons(ui: &mut egui::Ui, pads: &Pads, pad: &str) {
         }
     }
     ui.add_space(4.0);
-    ui.label(theme::caption(ui, "A button that is not in the list, such as a paddle, is added when it is pressed."));
+    ui.label(theme::caption(ui, "A button that is not in the list is added when it is pressed."));
 }
 
 /// Width of the list of PS5 buttons
@@ -364,35 +375,11 @@ fn target_name(b: psconnector::Button) -> String {
 }
 
 /// What is printed on the pad; on one nobody knows, where the button is.
-fn control_name(pad: &str, control: &Control) -> String {
-    use psconnector::Button as B;
-    let b = match control {
-        Control::Button(b) => b.0,
-        Control::Other(name) => return name.clone(),
-    };
-    let (xbox, switch, other) = match b {
-        B::L1 => ("LB", "L", "Left shoulder"),
-        B::R1 => ("RB", "R", "Right shoulder"),
-        B::L2 => ("LT", "ZL", "Left trigger"),
-        B::R2 => ("RT", "ZR", "Right trigger"),
-        B::Cross => ("A", "B", "Bottom button"),
-        B::Circle => ("B", "A", "Right button"),
-        B::Square => ("X", "Y", "Left button"),
-        B::Triangle => ("Y", "X", "Top button"),
-        B::Options => ("Menu", "Plus", "Start"),
-        B::Share => ("View", "Minus", "Select"),
-        B::Ps => ("Xbox button", "Home", "Home"),
-        B::L3 => ("Left stick", "Left stick", "Left stick"),
-        B::R3 => ("Right stick", "Right stick", "Right stick"),
-        b @ (B::Up | B::Down | B::Left | B::Right | B::Touchpad) => return target_name(b),
-    };
-    match pad.split(' ').next() {
-        Some("DualSense") => return target_name(b),
-        Some("Xbox") => xbox,
-        Some("Switch") => switch,
-        _ => other,
+fn control_name(labels: &Labels, control: &Control) -> String {
+    match control {
+        Control::Button(b) => labels.of(b.0).map_or_else(|| target_name(b.0), Into::into),
+        Control::Other(name) => name.clone(),
     }
-    .into()
 }
 
 /// The guide panel: where searches go, and whether choosing a game opens its last page.
@@ -707,6 +694,7 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
 
     use super::*;
+    use crate::input::labels::Kind;
 
     #[test]
     fn quick_choices_are_recognised_from_the_settings() {
@@ -813,6 +801,7 @@ mod tests {
         use psconnector::Button;
 
         let (p, sent) = pads(serde_json::json!({}));
+        p.connected("Xbox Elite", Kind::Xbox);
         let p = std::rc::Rc::new(p);
         let shown = p.clone();
         let mut h = Harness::builder()
@@ -852,8 +841,8 @@ mod tests {
     #[test]
     fn one_of_several_pads_is_picked() {
         let (p, _) = crate::input::pads::tests::pads(serde_json::json!({}));
-        p.connected("Xbox Elite");
-        p.connected("Switch 2 Pro");
+        p.connected("Xbox Elite", Kind::Xbox);
+        p.connected("Switch 2 Pro", Kind::Switch);
         let p = std::rc::Rc::new(p);
         let shown = p.clone();
         let mut h = Harness::builder()
@@ -873,6 +862,29 @@ mod tests {
             assert_eq!(p.only().as_deref(), only);
         }
         if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_PADS") {
+            h.render().unwrap().save(to).unwrap();
+        }
+    }
+
+    /// A pad the system keeps from the app is named, with what to do.
+    #[test]
+    fn a_blocked_pad_says_what_to_do() {
+        let (p, _) = crate::input::pads::tests::pads(serde_json::json!({}));
+        p.set_blocked(Some("Xbox Elite".into()));
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(WIDTH - LIST_WIDTH, 300.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui(move |ui| {
+                controller(ui, &Pad { name: p.shown(), output: &crate::input::NoPad, pads: &p });
+            });
+        h.run_steps(3);
+        let button = hid::KEYBOARD_PERMISSION.map_or("Open System Settings", |p| p.button);
+        assert_eq!(h.query_by_label(button).is_some(), hid::KEYBOARD_PERMISSION.is_some());
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_BLOCKED") {
             h.render().unwrap().save(to).unwrap();
         }
     }

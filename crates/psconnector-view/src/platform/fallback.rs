@@ -3,7 +3,19 @@
 
 use std::time::Duration;
 
-pub(super) const NETWORK_PERMISSION: Option<&super::network::Permission> = None;
+pub(super) const NETWORK_PERMISSION: Option<&super::Permission> = None;
+
+pub(super) const KEYBOARD_PERMISSION: Option<&super::Permission> = None;
+
+pub(super) const XBOX_PADDLES_ON_CABLE: bool = true;
+
+pub(super) fn may_read_keyboards() -> bool {
+    true
+}
+
+pub(super) fn ask_to_read_keyboards() {}
+
+pub(super) fn from_desktop() {}
 
 #[allow(dead_code)] // Windows has its own
 pub(super) fn potential_headroom() -> f32 {
@@ -23,20 +35,12 @@ pub(super) fn hide_pointer_until_moved() {}
 
 pub(super) fn set_text_input(_on: bool) {}
 
-pub(super) fn read_system_pad(_name: &str, _changed: impl Fn(crate::input::pads::Change) + Send + 'static) -> bool {
-    false
-}
-
 pub(super) fn usb_pad_exchange(
     _vendor: u16,
     _product: u16,
     _interface: u8,
     _commands: &[&[u8]],
 ) -> Option<Vec<Vec<u8>>> {
-    None
-}
-
-pub(super) fn unnamed_axis(_raw: u32) -> Option<usize> {
     None
 }
 

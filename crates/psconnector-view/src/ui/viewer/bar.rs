@@ -88,6 +88,10 @@ impl Viewer {
         let pad = self.shared.pads.shown();
         let battery = pad.as_deref().and_then(|name| self.shared.pad_out.battery(name));
         let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
+        let blocked = self.shared.pads.blocked();
+        if let Some(b) = &blocked {
+            info += &format!(" · {b} blocked");
+        }
         if let Some(b) = battery {
             info += &format!("  {} {}", battery_icon(b), battery_level(b));
         }
@@ -110,6 +114,9 @@ impl Viewer {
         }
         if all.len() > 1 {
             tip += &format!("\nControllers: {}. Click to choose one.", all.join(", "));
+        }
+        if let Some(b) = &blocked {
+            tip += &format!("\n{b} needs a permission. Click to see which.");
         }
         let clicked = ui
             .scope(|ui| {

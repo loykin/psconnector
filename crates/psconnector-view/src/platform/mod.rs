@@ -28,8 +28,25 @@ use other as imp;
 #[cfg(target_os = "windows")]
 use windows as imp;
 
+/// Something the system lets a program do only after the user allowed it.
+#[allow(dead_code)] // made only by a system that asks
+pub(crate) struct Permission {
+    /// What may be wrong and what to do about it, a sentence without its full stop
+    pub(crate) advice: &'static str,
+    /// The button that opens `page`
+    pub(crate) button: &'static str,
+    /// The page of the system's settings (for `desktop::open_url`)
+    pub(crate) page: &'static str,
+}
+
 /// Signals and child processes.
 pub(crate) mod process {
+    /// Gives a program started from the desktop what a terminal would: the PATH of the login shell (so macros find
+    /// python3, uv etc.) and a file for its log. Call it before there are other threads.
+    pub(crate) fn from_desktop() {
+        super::imp::from_desktop()
+    }
+
     use std::process::{Child, Command};
 
     /// Called first: gives the program's output a place where the system leaves it without one (the terminal it was
@@ -110,18 +127,9 @@ pub(crate) mod desktop {
 
 /// Reaching the console over the network.
 pub(crate) mod network {
-    /// A permission the system asks for before a program may reach other devices on the network.
-    #[allow(dead_code)] // made only by a system that asks for one
-    pub(crate) struct Permission {
-        /// What may be wrong and what to do about it, a sentence without its full stop
-        pub(crate) advice: &'static str,
-        /// The button that opens `page`
-        pub(crate) button: &'static str,
-        /// The page of the system's settings (for `desktop::open_url`)
-        pub(crate) page: &'static str,
-    }
+    use super::Permission;
 
-    /// None where no permission is needed.
+    /// What a program needs before it may reach other devices on the network; None where nothing is needed.
     pub(crate) const PERMISSION: Option<&Permission> = super::imp::NETWORK_PERMISSION;
 
     /// The system's error number for "no route to host".
@@ -135,30 +143,33 @@ pub(crate) mod network {
     }
 }
 
-/// Game controllers as the system presents them.
+/// HID devices, which game controllers are.
 pub(crate) mod hid {
-    use psconnector::Button;
-
     /// Held while HID devices are listed or opened: hidapi keeps one list for the whole program.
     pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         static LISTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LISTING.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Opens HID devices so the system's game controller support (gilrs) can read them too.
+    /// Opens HID devices without taking them away from other programs.
     pub(crate) fn share_devices(api: &mut hidapi::HidApi) {
         super::imp::share_hid_devices(api)
     }
 
-    /// PS5 buttons for pad buttons gilrs leaves unnamed, by the raw code the system gives them.
-    pub(crate) fn unnamed_button(raw: u32) -> Option<Button> {
-        super::imp::unnamed_button(raw)
+    /// What a program needs before it may read a controller that is a keyboard too (an Xbox Elite on Bluetooth, for its
+    /// paddles); None where nothing is needed.
+    pub(crate) const KEYBOARD_PERMISSION: Option<&super::Permission> = super::imp::KEYBOARD_PERMISSION;
+
+    /// Whether the paddles of an Xbox Elite on a cable reach a program.
+    pub(crate) const XBOX_PADDLES_ON_CABLE: bool = super::imp::XBOX_PADDLES_ON_CABLE;
+
+    pub(crate) fn may_read_keyboards() -> bool {
+        super::imp::may_read_keyboards()
     }
 
-    /// The stick axis (0/1 left x/y, 2/3 right x/y) a raw code gilrs leaves unnamed most likely is, on a pad that
-    /// has no other for it. Its values point down for y.
-    pub(crate) fn unnamed_axis(raw: u32) -> Option<usize> {
-        super::imp::unnamed_axis(raw)
+    /// Has the system ask the user. It asks once; later this does nothing.
+    pub(crate) fn ask_to_read_keyboards() {
+        super::imp::ask_to_read_keyboards()
     }
 }
 
@@ -168,17 +179,6 @@ pub(crate) mod usb_pad {
     /// where the system or another program does not let us.
     pub(crate) fn exchange(vendor: u16, product: u16, interface: u8, commands: &[&[u8]]) -> Option<Vec<Vec<u8>>> {
         super::imp::usb_pad_exchange(vendor, product, interface, commands)
-    }
-}
-
-/// Controllers the system reads itself: macOS has drivers for pads that do not say what their buttons are.
-pub(crate) mod system_pad {
-    use crate::input::pads::Change;
-
-    /// Hands on what the pad the system calls `name` does, from now on and whenever it is connected again. false
-    /// where the system has nothing for this.
-    pub(crate) fn read(name: &str, changed: impl Fn(Change) + Send + Sync + 'static) -> bool {
-        super::imp::read_system_pad(name, changed)
     }
 }
 

@@ -2,12 +2,13 @@
 //! interface: what it sends to the PS5, and where the console's output for the controller goes
 //! ([`PadOutput`]). `registry` starts the drivers; nothing else knows which ones there are.
 //!
-//! Drivers add to each other: `generic` (gilrs) drives the buttons and sticks of any pad, and a driver for
-//! one kind of pad (`dualsense`) adds what only that pad has (touchpad, motion, haptics, trigger effects).
+//! `generic` (SDL) reads any pad. One that SDL cannot read, or that can do more than a plain gamepad, has a driver of
+//! its own, which reads all of it (`dualsense`: touchpad, motion, haptics, trigger effects).
 //!
 //! Buttons, triggers and sticks go through [`pads`], where the player's choice of buttons is applied.
 
 pub(crate) mod drivers;
+pub(crate) mod labels;
 pub(crate) mod pads;
 pub(crate) mod registry;
 pub(crate) mod sticks;

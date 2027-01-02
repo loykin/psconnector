@@ -33,6 +33,10 @@ const BITS: [Result<Button, &str>; 21] = [
     Err("C"),
 ];
 
+pub(super) fn extra_buttons() -> impl Iterator<Item = Control> {
+    BITS.iter().filter_map(|b| b.err()).filter(|name| !name.is_empty()).map(|name| Control::Other(name.into()))
+}
+
 /// Two 12-bit numbers in three bytes.
 fn pair(b: &[u8]) -> [f32; 2] {
     let x = u16::from(b[0]) | u16::from(b[1] & 0x0F) << 8;
@@ -155,6 +159,12 @@ mod tests {
         own[0x10..0x12].copy_from_slice(&[0xB2, 0xA1]);
         own[0x12..0x1B].copy_from_slice(&[packed(0x8A3, 0x833), packed(1500, 1500), packed(1500, 1500)].concat());
         Calibration::of(&[factory.clone(), factory, vec![0xFF; 0x50], own])
+    }
+
+    #[test]
+    fn the_extra_buttons_have_names() {
+        let names: Vec<_> = extra_buttons().map(|c| c.key().to_owned()).collect();
+        assert_eq!(names, ["Capture", "GR", "GL", "C"]);
     }
 
     #[test]

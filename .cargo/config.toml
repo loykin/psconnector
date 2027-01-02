@@ -1,0 +1,3 @@
+[env]
+CMAKE_TOOLCHAIN_FILE_aarch64_apple_darwin = { value = "scripts/sdl.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_x86_64_apple_darwin = { value = "scripts/sdl.cmake", relative = true }

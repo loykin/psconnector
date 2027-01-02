@@ -116,6 +116,8 @@ tools are listed in [docs/reference/mcp.md](docs/reference/mcp.md).
 cargo build --release
 ```
 
+It needs `cmake`, for the SDL library that reads the controllers.
+
 The binaries are `target/release/psconnector-view` and `psconnector-mcp`. Debug builds are too slow to decode
 video. `scripts/macos-app.sh` makes a macOS app.
 

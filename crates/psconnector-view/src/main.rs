@@ -75,6 +75,7 @@ fn main() -> anyhow::Result<()> {
         #[cfg(not(feature = "ai-chat"))]
         cli::Mode::Script { folder, .. } => anyhow::bail!("{}: {}", folder.display(), macros::NO_SCRIPTS),
         cli::Mode::Window(args) => {
+            platform::process::from_desktop();
             env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
             let Some(only) = instance::only(app::come_forward)? else {
                 anyhow::bail!("PsConnector is open already: its window came to the front.");

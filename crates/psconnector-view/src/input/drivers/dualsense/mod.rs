@@ -1,6 +1,6 @@
 //! A DualSense connected to this computer, through its own HID reports (and on USB its audio device):
 //!
-//! - in: touchpad fingers, motion sensors, the battery, and on Bluetooth the buttons (`device`, `touch`,
+//! - in: buttons, touchpad fingers, motion sensors and the battery (`device`, `touch`,
 //!   `motion`, `battery`, `buttons`)
 //! - out: the console's adaptive trigger effects, light bar, player LEDs and rumble (`report`), and its
 //!   haptics (`haptics`)
@@ -16,7 +16,7 @@ mod motion;
 mod report;
 mod touch;
 
-pub(super) use device::model;
+pub(super) use device::IDS;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -345,7 +345,7 @@ impl DualSense {
     /// Starts the device thread (it waits for a pad to be connected). `client` gives the current
     /// connection (None: not connected, input is dropped).
     pub(crate) fn spawn(
-        client: impl Fn() -> Option<Arc<Client>> + Send + 'static,
+        client: impl Fn() -> Option<Arc<Client>> + Send + Sync + 'static,
         pads: Arc<crate::input::pads::Pads>,
         recorder: Arc<crate::macros::record::Recorder>,
     ) -> Arc<Self> {
@@ -356,8 +356,8 @@ impl DualSense {
     }
 }
 
-/// A DualSense or DualSense Edge, through its own HID reports: touchpad, motion, haptics, trigger effects,
-/// light bar (its buttons and sticks come through `generic`, or on Bluetooth from its reports).
+/// A DualSense or DualSense Edge, through its own HID reports: buttons, touchpad, motion, haptics, trigger
+/// effects, light bar. `generic` leaves it alone.
 pub(crate) struct Driver;
 
 impl crate::input::ControllerDriver for Driver {

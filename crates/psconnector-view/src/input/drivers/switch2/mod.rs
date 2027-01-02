@@ -1,19 +1,20 @@
 //! Nintendo's Switch 2 Pro Controller on a cable. It says nothing until it is told to start, on a USB interface
 //! beside its HID one; from then on its reports are read here. The commands and the report are as SDL has them
-//! (`SDL_hidapi_switch2.c`).
+//! (`SDL_hidapi_switch2.c`); its release 3.4 cannot open this pad on macOS, and elsewhere only with libusb.
 //!
-//! `generic` sees it connected and hands it over ([`take`]).
+//! `generic` sees it connected and hands it over ([`take`]). Once SDL can read it, this can go.
 
 mod report;
 
 use std::sync::Arc;
 
+use crate::input::labels::Kind;
 use crate::input::pads::Pads;
 use crate::platform;
 
 const NINTENDO: u16 = 0x057E;
 const PRO: u16 = 0x2069;
-pub(crate) const NAME: &str = "Switch 2 Pro";
+const NAME: &str = "Switch 2 Pro";
 
 /// The USB interface that takes commands
 const COMMANDS: u8 = 1;
@@ -21,16 +22,20 @@ const COMMANDS: u8 = 1;
 const REPORT_FORMAT: [u8; 12] = [0x03, 0x91, 0, 0x0A, 0, 4, 0, 0, report::ID, 0, 0, 0];
 const START: [u8; 16] = [0x03, 0x91, 0, 0x0D, 0, 8, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
 
-pub(crate) fn is(vendor: Option<u16>, product: Option<u16>) -> bool {
-    (vendor, product) == (Some(NINTENDO), Some(PRO))
+pub(crate) fn is(vendor: u16, product: u16) -> bool {
+    (vendor, product) == (NINTENDO, PRO)
 }
 
 /// Reads the pad that was just connected until it is gone.
 pub(crate) fn take(pads: Arc<Pads>) {
     let started = std::thread::Builder::new().name("switch2".into()).spawn(move || {
+        log::info!("game controller: {NAME}");
+        pads.connected(NAME, Kind::Switch);
+        pads.has(NAME, report::extra_buttons());
         if let Err(e) = run(&pads) {
             log::warn!("{NAME}: {e}");
         }
+        pads.gone(NAME);
     });
     if let Err(e) = started {
         log::warn!("{NAME}: {e}");

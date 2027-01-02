@@ -76,7 +76,7 @@ revises the steps after it.
 
 Done:
 
-1. Controllers: `ControllerDriver` and the registry; the DualSense and gilrs code become drivers.
+1. Controllers: `ControllerDriver` and the registry; the code for the DualSense and for any other pad become drivers.
 2. `platform/`: signals, processes, files, desktop and HID quirks; the CI check for rule 1.
 3. Rendering: `video/hw` in the library; the renderer's stages in the app; Metal, EDR and drawables
    into `platform/macos`.

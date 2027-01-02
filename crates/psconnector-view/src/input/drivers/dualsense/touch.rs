@@ -1,6 +1,5 @@
-//! Fingers on a DualSense's touchpad drive the PS5's touchpad (swipes, the map in some games). gilrs only
-//! reports the touchpad click, so the finger positions come from the pad's own HID reports (read by
-//! `device`).
+//! Fingers on a DualSense's touchpad drive the PS5's touchpad (swipes, the map in some games). The
+//! finger positions come from the pad's own HID reports (read by `device`).
 //!
 //! DualSense input report: USB report 0x01 and Bluetooth report 0x31 carry the same layout (from byte 1 and
 //! byte 2). Two touch points start 32 bytes in, 4 bytes each: bit 7 of the first byte is set while no finger

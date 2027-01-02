@@ -98,9 +98,11 @@ CI runs the same on macOS and Windows. Windows builds the code paths macOS does 
   with the viewer inside; it has to be made again after each build.
   macOS keeps that permission by the name the viewer is signed with and by its UUID: the script gives the copy a
   fixed name and a UUID of its own, so don't sign it another way.
+  The permission to read a controller that is a keyboard too (Input Monitoring) belongs to the program Finder starts,
+  as it was signed: after each build it has to be given again, and the first form, with its launcher, cannot have it.
 - **Do** check the log lines the change should produce (the decoder's `video decoded by …`, `upscaling …
   with …`, the 10-second `window:` and `video:` stats for frames shown and skipped) and look at the picture.
-- **Don't** quit or start a viewer over one the user is running; check first (`pgrep -x psconnector-view`).
+- **Don't** quit or start a viewer over one the user is running; check first (`pgrep -x "psconnector-view|PsConnector"`).
   Put back any setting a test changed (`~/.psconnector/settings.json`) once the viewer has exited.
 
 ## Never without asking first

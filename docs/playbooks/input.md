@@ -8,9 +8,10 @@
 
 - **Do** make it a driver: a directory under `input/drivers/` with a type implementing `ControllerDriver`,
   and one line in `input/registry.rs`. Nothing else learns that it exists.
-- **Do** add to what other drivers do instead of repeating it. `generic` (gilrs) already sends the buttons
-  and sticks of any pad; a driver for one kind of pad adds only what that pad has (touchpad, motion, haptics,
-  trigger effects, back buttons).
+- **Do** see first what `generic` (SDL) makes of the pad. A driver of its own is for a pad SDL cannot read, or for what
+  a plain gamepad does not have (touchpad, motion, haptics, trigger effects).
+- **Do** have one driver read all of a pad. Its ids go to `Sdl::start`, so that SDL neither opens nor writes to it, and
+  the driver tells `Pads` when the pad comes and goes (`connected`, `gone`).
 - **Do** find the driver's devices by vendor and product id, through `platform::hid`. A driver does not know
   the operating system ([overview rule 2](../architecture/overview.md#rules)).
 - **Do** report buttons, triggers and sticks as `Change`s to `DriverContext::pads`, never to the client: the
@@ -18,6 +19,7 @@
   `Control::Other` with a name that stays the same; the player gives it a job in Settings → Controller.
 - **Do** ask `Pads::plays` before sending what goes past `Pads` (touch, motion): with several pads connected the
   player may have chosen another.
+- **Do** put what is printed on a kind of pad's buttons in `input/labels.rs`, by `Kind`, never by the pad's name.
 - **Don't** write a driver only to name a pad's buttons. An unknown pad works as it is, and its buttons are found by
   pressing them.
 - **Do** send sticks through `input::sticks` (only when they move), so an idle pad does not override a
@@ -41,5 +43,9 @@
 - **Do** send a Switch 2 Pro only the commands in `drivers/switch2`: read its stick calibration, set the report format,
   start. They were tried on the pad. SDL sends more, some of an unknown purpose; they are not needed.
 - **Do** hold `platform::hid::one_at_a_time` while listing or opening HID devices: hidapi has one list for the program.
+- A pad that is a keyboard too (an Xbox Elite on Bluetooth) needs the user's permission on macOS: `generic` has the
+  system ask (`platform::hid::ask_to_read_keyboards`) and names the pad in `Pads::blocked`, which the window shows.
+- SDL writes to the pads it reads, as it does in every game that uses it (an Xbox pad's start, a DualShock 4's light).
+  The DualSense is not among them.
 - **Don't** try another layout without naming the risk and getting a yes: a Bluetooth 0x33 report hung a
   DualSense Edge until a pin reset ([workflow](workflow.md#never-without-asking-first)).

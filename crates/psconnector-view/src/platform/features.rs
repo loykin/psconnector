@@ -46,6 +46,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     feature("Sign-in window", Yes, Yes),
     feature("Folder dialog", Yes, Yes),
     feature("Advice on the network permission", Yes, NotNeeded("there is no such permission")),
+    feature("Permission to read a controller that is a keyboard too", Yes, NotNeeded("there is no such permission")),
     feature("Deleted recordings and notes go to the trash", Yes, Yes),
     feature("Log file when started without a terminal", Yes, Yes),
     feature("Stopping a macro lets it clean up", Yes, Missing("the macro is ended at once")),
@@ -111,13 +112,14 @@ mod tests {
     /// The list says what the code has, where the code can be asked.
     #[test]
     fn the_list_agrees_with_the_code() {
-        use crate::platform::{desktop, files, gpu_upscale, guide_view, network};
+        use crate::platform::{desktop, files, gpu_upscale, guide_view, hid, network};
         let facts = [
             ("The system's own window upscaler", !gpu_upscale::UPSCALERS.is_empty()),
             ("Guide page inside the window", guide_view::AVAILABLE),
             ("Deleted recordings and notes go to the trash", files::TRASH.is_some()),
             ("Folder dialog", desktop::FOLDER_DIALOG),
             ("Advice on the network permission", network::PERMISSION.is_some()),
+            ("Permission to read a controller that is a keyboard too", hid::KEYBOARD_PERMISSION.is_some()),
         ];
         for (name, has) in facts {
             let f = FEATURES.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no feature {name}"));
