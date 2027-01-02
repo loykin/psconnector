@@ -37,12 +37,14 @@ const HAPTICS_EVERY: Duration = Duration::from_micros(10_667);
 /// Starts the pad thread. Runs for the whole program; a pad that is connected later is picked up.
 pub(super) fn spawn(
     client: impl Fn() -> Option<Arc<Client>> + Send + 'static,
+    pads: Arc<crate::input::pads::Pads>,
     recorder: Arc<crate::macros::record::Recorder>,
     out: Arc<OutputState>,
 ) {
     std::thread::Builder::new()
         .name("dualsense".into())
         .spawn(move || {
+            let listing = crate::platform::hid::one_at_a_time();
             let mut api = match hidapi::HidApi::new() {
                 Ok(a) => a,
                 Err(e) => {
@@ -51,12 +53,15 @@ pub(super) fn spawn(
                 }
             };
             crate::platform::hid::share_devices(&mut api);
+            drop(listing);
             loop {
+                let listing = crate::platform::hid::one_at_a_time();
                 let dev = api.refresh_devices().ok().and_then(|_| {
                     let info = api.device_list().find(|d| d.vendor_id() == SONY && PADS.contains(&d.product_id()))?;
                     // a handle of its own for the writer
                     Some((info.open_device(&api).ok()?, info.open_device(&api).ok()?, info.product_id() == EDGE))
                 });
+                drop(listing);
                 let Some((dev, write_dev, edge)) = dev else {
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
@@ -86,31 +91,7 @@ pub(super) fn spawn(
                 let mut tracker = touch::Tracker::default();
                 // on Bluetooth the buttons come from the full report (see buttons)
                 let mut buttons = buttons::Tracker::default();
-                let apply = |changes: Vec<buttons::Change>| {
-                    use buttons::Change;
-                    let c = client();
-                    for ch in changes {
-                        match ch {
-                            Change::Button(b, down) => {
-                                if let Some(c) = &c {
-                                    if down { c.press(b) } else { c.release(b) }
-                                }
-                                recorder.button(b, down);
-                            }
-                            Change::Stick { right, x, y } => {
-                                if let Some(c) = &c {
-                                    c.stick(right, x, y);
-                                }
-                                recorder.stick(right, x, y);
-                            }
-                            Change::Trigger { right, value } => {
-                                if let Some(c) = &c {
-                                    c.trigger(right, value);
-                                }
-                            }
-                        }
-                    }
-                };
+                let name = if edge { "DualSense Edge" } else { "DualSense" };
                 let mut buf = [0u8; 128];
                 let (mut seen, mut touched) = (false, false);
                 let mut charge = None;
@@ -127,7 +108,8 @@ pub(super) fn spawn(
                         return;
                     }
                     let c = client();
-                    for (id, down, x, y) in events {
+                    let plays = pads.plays(name);
+                    for (id, down, x, y) in events.into_iter().filter(|(_, down, ..)| plays || !down) {
                         if let Some(c) = &c {
                             c.touch(id, down, x, y);
                         }
@@ -170,6 +152,7 @@ pub(super) fn spawn(
                                 let now = Instant::now();
                                 let m = motion.update(raw, now);
                                 if motion_sent.is_none_or(|t| now.duration_since(t) >= MOTION_EVERY)
+                                    && pads.plays(name)
                                     && let Some(c) = client()
                                 {
                                     c.motion(m);
@@ -184,7 +167,7 @@ pub(super) fn spawn(
                             if bluetooth == Some(true)
                                 && let Some(state) = buttons::parse(&buf[..n])
                             {
-                                apply(buttons.update(state));
+                                pads.apply(name, buttons.update(state));
                             }
                             let parsed = touch::parse(&buf[..n]);
                             if !seen {
@@ -212,7 +195,7 @@ pub(super) fn spawn(
                             }
                             send(tracker.lift_all());
                             if bluetooth == Some(true) {
-                                apply(buttons.release_all());
+                                pads.apply(name, buttons.release_all());
                             }
                             break;
                         }

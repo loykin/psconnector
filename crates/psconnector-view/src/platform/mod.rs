@@ -139,6 +139,12 @@ pub(crate) mod network {
 pub(crate) mod hid {
     use psconnector::Button;
 
+    /// Held while HID devices are listed or opened: hidapi keeps one list for the whole program.
+    pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static LISTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LISTING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Opens HID devices so the system's game controller support (gilrs) can read them too.
     pub(crate) fn share_devices(api: &mut hidapi::HidApi) {
         super::imp::share_hid_devices(api)
@@ -147,6 +153,32 @@ pub(crate) mod hid {
     /// PS5 buttons for pad buttons gilrs leaves unnamed, by the raw code the system gives them.
     pub(crate) fn unnamed_button(raw: u32) -> Option<Button> {
         super::imp::unnamed_button(raw)
+    }
+
+    /// The stick axis (0/1 left x/y, 2/3 right x/y) a raw code gilrs leaves unnamed most likely is, on a pad that
+    /// has no other for it. Its values point down for y.
+    pub(crate) fn unnamed_axis(raw: u32) -> Option<usize> {
+        super::imp::unnamed_axis(raw)
+    }
+}
+
+/// Controllers that take commands on a USB interface beside their HID one.
+pub(crate) mod usb_pad {
+    /// Sends each command to that interface of the pad and returns the replies (empty where there was none). None
+    /// where the system or another program does not let us.
+    pub(crate) fn exchange(vendor: u16, product: u16, interface: u8, commands: &[&[u8]]) -> Option<Vec<Vec<u8>>> {
+        super::imp::usb_pad_exchange(vendor, product, interface, commands)
+    }
+}
+
+/// Controllers the system reads itself: macOS has drivers for pads that do not say what their buttons are.
+pub(crate) mod system_pad {
+    use crate::input::pads::Change;
+
+    /// Hands on what the pad the system calls `name` does, from now on and whenever it is connected again. false
+    /// where the system has nothing for this.
+    pub(crate) fn read(name: &str, changed: impl Fn(Change) + Send + Sync + 'static) -> bool {
+        super::imp::read_system_pad(name, changed)
     }
 }
 

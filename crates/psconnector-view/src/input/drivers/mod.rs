@@ -2,3 +2,4 @@
 
 pub(crate) mod dualsense;
 pub(crate) mod generic;
+pub(crate) mod switch2;

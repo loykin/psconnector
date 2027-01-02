@@ -34,8 +34,8 @@ pub(crate) struct Shared {
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) runner: Arc<Mutex<Runner>>,
     pub(crate) osd: Mutex<String>,
-    /// Name of the game controller connected to this computer, if any
-    pub(crate) pad: Arc<Mutex<Option<String>>>,
+    /// The local pads' input, with the choice of buttons
+    pub(crate) pads: Arc<crate::input::pads::Pads>,
     /// Where the console's output for the controller goes
     pub(crate) pad_out: Arc<dyn crate::input::PadOutput>,
     pub(crate) recorder: Arc<record::Recorder>,
@@ -324,7 +324,7 @@ pub(crate) fn start_session(
         rt: rt.clone(),
         runner: runner.clone(),
         osd: Mutex::new(String::new()),
-        pad: out.pad.clone(),
+        pads: out.pads.clone(),
         pad_out: out.pad_out.clone(),
         recorder: out.recorder.clone(),
         touch_ids: std::sync::atomic::AtomicU32::new(0),

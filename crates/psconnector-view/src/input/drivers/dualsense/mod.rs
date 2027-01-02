@@ -346,11 +346,12 @@ impl DualSense {
     /// connection (None: not connected, input is dropped).
     pub(crate) fn spawn(
         client: impl Fn() -> Option<Arc<Client>> + Send + 'static,
+        pads: Arc<crate::input::pads::Pads>,
         recorder: Arc<crate::macros::record::Recorder>,
     ) -> Arc<Self> {
         let out = Arc::new(OutputState::default());
         out.set_bt_vibration(BtVibration::saved());
-        device::spawn(client, recorder, out.clone());
+        device::spawn(client, pads, recorder, out.clone());
         Arc::new(Self { out })
     }
 }
@@ -366,7 +367,7 @@ impl crate::input::ControllerDriver for Driver {
 
     fn start(&self, ctx: &crate::input::DriverContext) -> Option<Arc<dyn crate::input::PadOutput>> {
         let client = ctx.client.clone();
-        Some(DualSense::spawn(move || client(), ctx.recorder.clone()))
+        Some(DualSense::spawn(move || client(), ctx.pads.clone(), ctx.recorder.clone()))
     }
 }
 

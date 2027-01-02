@@ -102,7 +102,7 @@ impl Viewer {
             &mut section,
             &stream,
             gpu.as_ref(),
-            crate::ui::settings::Pad { name: shared.pad.lock().unwrap().clone(), output: &*shared.pad_out },
+            crate::ui::settings::Pad { name: shared.pads.shown(), output: &*shared.pad_out, pads: &shared.pads },
             Some(&shared.guide),
             Some(&mut picture),
         );

@@ -98,6 +98,6 @@ Done:
 
 Next:
 
-11. New drivers (DualSense Edge back buttons, Xbox Elite) and a mapping module, each tried on the device.
+11. The DualSense Edge's back buttons, tried on the device.
 12. Sound and haptics behind the same kind of runtime as video, if a second implementation of either
     appears.

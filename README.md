@@ -52,7 +52,7 @@ Sign-in and pairing are saved, so later runs start at step 4.
 | Picture | brightness, contrast, colour; can be saved as presets |
 | Stream | resolution (360p, 720p, 1080p), codec, HDR; a change reconnects |
 | Display | upscaling: FSR, and MetalFX or AI upscaling on Macs that support it |
-| Controller | DualSense vibration over Bluetooth |
+| Controller | Which one plays when several are connected; what each button does on the PS5, per controller; DualSense vibration over Bluetooth |
 | Guide | search site |
 | Folders | where macros, games and notes are kept |
 

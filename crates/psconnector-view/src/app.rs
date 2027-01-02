@@ -118,18 +118,22 @@ fn outputs(launch: &Launch, session: &Arc<Mutex<Option<Arc<Shared>>>>) -> Output
     let muted = Arc::new(AtomicBool::new(launch.start_muted));
     let (audio_tx, audio_rx) = std::sync::mpsc::channel();
     let sound = launch.use_audio && sound::spawn(audio_rx, muted.clone());
-    let (pad_name, recorder) = (Arc::new(Mutex::new(None)), Arc::new(record::Recorder::default()));
+    let recorder = Arc::new(record::Recorder::default());
+    let current = session.clone();
+    let client: Arc<dyn Fn() -> Option<Arc<psconnector::Client>> + Send + Sync> =
+        Arc::new(move || current.lock().unwrap().as_ref().map(|s| s.client()));
+    let console = crate::input::pads::Console { client: client.clone(), recorder: recorder.clone() };
+    let pads = Arc::new(crate::input::pads::Pads::new(console));
     let pad_out: Arc<dyn crate::input::PadOutput> = if launch.use_pad {
-        let current = session.clone();
         crate::input::registry::start(&crate::input::DriverContext {
-            client: Arc::new(move || current.lock().unwrap().as_ref().map(|s| s.client())),
-            pad_name: pad_name.clone(),
+            client,
+            pads: pads.clone(),
             recorder: recorder.clone(),
         })
     } else {
         Arc::new(crate::input::NoPad)
     };
-    Outputs { audio: sound.then_some(audio_tx), muted, pad: pad_name, pad_out, recorder }
+    Outputs { audio: sound.then_some(audio_tx), muted, pads, pad_out, recorder }
 }
 
 /// Frames the swap chain may hold ahead of the display. eframe's default is 2; each one more is a refresh
@@ -191,7 +195,8 @@ impl Launch {
 pub(crate) struct Outputs {
     pub(crate) audio: Option<std::sync::mpsc::Sender<Audio>>,
     pub(crate) muted: Arc<AtomicBool>,
-    pub(crate) pad: Arc<Mutex<Option<String>>>,
+    /// The local pads' input, with the choice of buttons
+    pub(crate) pads: Arc<crate::input::pads::Pads>,
     /// The local pad's output (trigger effects, light bar, rumble, haptics)
     pub(crate) pad_out: Arc<dyn crate::input::PadOutput>,
     /// Records what the local pad sends (Record in the bar)
@@ -242,8 +247,9 @@ impl eframe::App for App {
                     ui,
                     self.gpu_video.as_ref(),
                     crate::ui::settings::Pad {
-                        name: self.outputs.pad.lock().unwrap().clone(),
+                        name: self.outputs.pads.shown(),
                         output: &*self.outputs.pad_out,
+                        pads: &self.outputs.pads,
                     },
                 ) {
                     // the stream may have been changed in the settings before connecting

@@ -23,6 +23,23 @@ pub(super) fn hide_pointer_until_moved() {}
 
 pub(super) fn set_text_input(_on: bool) {}
 
+pub(super) fn read_system_pad(_name: &str, _changed: impl Fn(crate::input::pads::Change) + Send + 'static) -> bool {
+    false
+}
+
+pub(super) fn usb_pad_exchange(
+    _vendor: u16,
+    _product: u16,
+    _interface: u8,
+    _commands: &[&[u8]],
+) -> Option<Vec<Vec<u8>>> {
+    None
+}
+
+pub(super) fn unnamed_axis(_raw: u32) -> Option<usize> {
+    None
+}
+
 #[allow(dead_code)] // Windows has its own
 pub(super) fn watch_outside_presses(_pressed: impl Fn() + Send + Sync + 'static) {}
 

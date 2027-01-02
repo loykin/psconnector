@@ -156,7 +156,7 @@ impl Tools {
         let recorder = shared.upgrade().map(|s| s.recorder.clone()).unwrap_or_default();
         let (pad, notice, runner) = (shared.clone(), shared.clone(), shared.clone());
         let mut writer = Writer::new(Kept::now(), Watches::usual(), recorder);
-        writer.pad = Box::new(move || pad.upgrade().is_some_and(|s| s.pad.lock().unwrap().is_some()));
+        writer.pad = Box::new(move || pad.upgrade().is_some_and(|s| s.pads.shown().is_some()));
         writer.notice = Box::new(move |line| {
             if let Some(s) = notice.upgrade() {
                 line.clone_into(&mut s.osd.lock().unwrap());
@@ -683,7 +683,9 @@ pub(crate) mod tests {
         call("macro_draft", json!({"name": "Lap"})).unwrap();
         let seen = call("macro_look", json!({"region": [0, 0, 64, 64], "over": 0.1, "count": 3})).unwrap();
         let said: Vec<_> = seen["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect();
-        assert!(said.len() == 3 && said[2].starts_with("Picture 4, now + 0.1"), "{said:?}");
+        // a busy computer takes the last one later than asked for, never sooner
+        let late = said[2].strip_prefix("Picture 4, now + ").and_then(|s| s.split(' ').next()?.parse::<f32>().ok());
+        assert!(said.len() == 3 && late.is_some_and(|s| s >= 0.1), "{said:?}");
 
         let steps = json!([{"wait": 0.3}, {"button": "cross", "hold": 0.05}]);
         let made = call("macro_watch", json!({"seconds": 2, "steps": steps})).unwrap().to_string();

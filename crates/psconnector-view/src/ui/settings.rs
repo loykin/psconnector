@@ -26,6 +26,7 @@ use psconnector::VideoCodec;
 use crate::folders::Folder;
 use crate::guide::Guide;
 use crate::input::PadOutput;
+use crate::input::pads::{Control, Pads};
 use crate::platform::desktop;
 use crate::quality::Quality;
 use crate::ui::theme;
@@ -139,6 +140,7 @@ impl Quick {
 pub(crate) struct Pad<'a> {
     pub(crate) name: Option<String>,
     pub(crate) output: &'a dyn PadOutput,
+    pub(crate) pads: &'a Pads,
 }
 
 /// How the stream group is drawn.
@@ -229,23 +231,11 @@ fn controller(ui: &mut egui::Ui, pad: &Pad) {
         ui.label(theme::caption(ui, "Connect one by USB or Bluetooth; its settings show here."));
         return;
     };
+    let (pads, pad) = (pad.pads, pad.output);
     theme::section_label(ui, "Connected");
-    ui.label(format!("{}  {name}", crate::ui::theme::icon::GAMEPAD));
+    which_pad(ui, pads, name);
     ui.add_space(12.0);
-    let settings = pad.output.settings();
-    if settings.is_empty() {
-        ui.label(theme::caption(
-            ui,
-            "Nothing to set for this controller now. A DualSense connected by Bluetooth can choose how it \
-             vibrates.",
-        ));
-        return;
-    }
-    let pad = pad.output;
-    for (i, setting) in settings.iter().enumerate() {
-        if i > 0 {
-            ui.add_space(12.0);
-        }
+    for setting in &pad.settings() {
         theme::section_label(ui, setting.label);
         let mut value = setting.value;
         let choices: Vec<_> = setting.choices.iter().map(|c| (c.value, c.label)).collect();
@@ -255,7 +245,154 @@ fn controller(ui: &mut egui::Ui, pad: &Pad) {
         if let Some(c) = setting.choices.iter().find(|c| c.value == value) {
             ui.label(theme::caption(ui, c.hint));
         }
+        ui.add_space(12.0);
     }
+    buttons(ui, pads, name);
+}
+
+/// The pad, or which of several to play with.
+fn which_pad(ui: &mut egui::Ui, pads: &Pads, name: &str) {
+    const ANY: &str = "Any of them";
+    let all = pads.all();
+    if all.len() < 2 {
+        ui.label(format!("{}  {name}", theme::icon::GAMEPAD));
+        return;
+    }
+    let only = pads.only();
+    for (pad, label) in std::iter::once((None, ANY)).chain(all.iter().map(|p| (Some(p), p.as_str()))) {
+        let text = if pad.is_some() { format!("{}  {label}", theme::icon::GAMEPAD) } else { label.into() };
+        if theme::nav_item(ui, pad == only.as_ref(), &text, ui.available_width()).clicked() {
+            pads.play_with(pad.map(String::as_str));
+        }
+    }
+    let about = match only {
+        Some(_) => "Only this one plays. If it is disconnected, the others do until it is back.".into(),
+        None => format!("All of them play. Below are the settings of the one used last: {name}."),
+    };
+    ui.label(theme::caption(ui, about));
+}
+
+/// What each button of the pad is on the PS5.
+fn buttons(ui: &mut egui::Ui, pads: &Pads, pad: &str) {
+    let (looking, last) = (egui::Id::unique("find_button"), egui::Id::unique("found_button"));
+    ui.horizontal(|ui| {
+        theme::section_label(ui, "Buttons");
+        if pads.changed(pad) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::link(ui, "Reset all").clicked() {
+                    pads.reset(pad);
+                }
+            });
+        }
+    });
+    let mut find = ui.data(|d| d.get_temp::<bool>(looking)).unwrap_or(false);
+    let mut scroll = false;
+    if find && let Some((found_on, control)) = pads.found() {
+        find = false;
+        // one pressed on another pad shows that pad from the next frame on
+        scroll = true;
+        ui.data_mut(|d| d.insert_temp(last, (found_on, control)));
+    }
+    let text = if find { "Press it on the controller…" } else { "Find a button" };
+    let about = "Press a button to see which one it is here. That press is not sent to the PS5.";
+    if theme::toggle_button(ui, theme::icon::SEARCH, text, find).on_hover_text(about).clicked() {
+        find = !find;
+    }
+    if find {
+        pads.look();
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    ui.data_mut(|d| d.insert_temp(looking, find));
+    let found = ui.data(|d| d.get_temp::<(String, Control)>(last)).filter(|(on, _)| on == pad).map(|(_, c)| c);
+    ui.add_space(4.0);
+    for control in pads.controls(pad) {
+        let target = pads.target(pad, &control);
+        let name = control_name(pad, &control);
+        let row = ui.horizontal(|ui| {
+            let t = theme::tokens(ui);
+            let color = if found.as_ref() == Some(&control) { t.accent_text } else { t.text };
+            let space = egui::vec2(ui.available_width() - CHOICE, theme::size::CONTROL);
+            ui.allocate_ui_with_layout(space, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(space.x - ui.spacing().item_spacing.x);
+                ui.colored_label(color, &name);
+            });
+            theme::select(ui, &name, &target.map_or(NOTHING.into(), target_name), CHOICE, |ui| {
+                for b in psconnector::Button::ALL.into_iter().map(Some).chain([None]) {
+                    if theme::menu_choice(ui, b == target, &b.map_or(NOTHING.into(), target_name)).clicked() {
+                        pads.choose(pad, &control, b);
+                    }
+                }
+            });
+        });
+        if scroll && found.as_ref() == Some(&control) {
+            row.response.scroll_to_me(Some(egui::Align::Center));
+        }
+    }
+    ui.add_space(4.0);
+    ui.label(theme::caption(ui, "A button that is not in the list, such as a paddle, is added when it is pressed."));
+}
+
+/// Width of the list of PS5 buttons
+const CHOICE: f32 = 130.0;
+const NOTHING: &str = "Nothing";
+
+/// The PS5's button, with its picture if it has one.
+fn target_name(b: psconnector::Button) -> String {
+    use psconnector::Button as B;
+    use theme::icon;
+    let (icon, name) = match b {
+        B::Up => (icon::DPAD_UP, "D-pad up"),
+        B::Down => (icon::DPAD_DOWN, "D-pad down"),
+        B::Left => (icon::DPAD_LEFT, "D-pad left"),
+        B::Right => (icon::DPAD_RIGHT, "D-pad right"),
+        B::L1 => return "L1".into(),
+        B::R1 => return "R1".into(),
+        B::L2 => return "L2".into(),
+        B::R2 => return "R2".into(),
+        B::Cross => (icon::CROSS, "Cross"),
+        B::Circle => (icon::CIRCLE, "Circle"),
+        B::Square => (icon::SQUARE, "Square"),
+        B::Triangle => (icon::TRIANGLE, "Triangle"),
+        B::Options => (icon::LIST, "Options"),
+        B::Share => (icon::SHARE, "Create"),
+        B::Ps => (icon::GAMEPAD, "PS"),
+        B::L3 => (icon::STICK, "L3"),
+        B::R3 => (icon::STICK, "R3"),
+        B::Touchpad => (icon::TOUCHPAD, "Touchpad"),
+    };
+    format!("{icon}  {name}")
+}
+
+/// What is printed on the pad; on one nobody knows, where the button is.
+fn control_name(pad: &str, control: &Control) -> String {
+    use psconnector::Button as B;
+    let b = match control {
+        Control::Button(b) => b.0,
+        Control::Other(name) => return name.clone(),
+    };
+    let (xbox, switch, other) = match b {
+        B::L1 => ("LB", "L", "Left shoulder"),
+        B::R1 => ("RB", "R", "Right shoulder"),
+        B::L2 => ("LT", "ZL", "Left trigger"),
+        B::R2 => ("RT", "ZR", "Right trigger"),
+        B::Cross => ("A", "B", "Bottom button"),
+        B::Circle => ("B", "A", "Right button"),
+        B::Square => ("X", "Y", "Left button"),
+        B::Triangle => ("Y", "X", "Top button"),
+        B::Options => ("Menu", "Plus", "Start"),
+        B::Share => ("View", "Minus", "Select"),
+        B::Ps => ("Xbox button", "Home", "Home"),
+        B::L3 => ("Left stick", "Left stick", "Left stick"),
+        B::R3 => ("Right stick", "Right stick", "Right stick"),
+        b @ (B::Up | B::Down | B::Left | B::Right | B::Touchpad) => return target_name(b),
+    };
+    match pad.split(' ').next() {
+        Some("DualSense") => return target_name(b),
+        Some("Xbox") => xbox,
+        Some("Switch") => switch,
+        _ => other,
+    }
+    .into()
 }
 
 /// The guide panel: where searches go, and whether choosing a game opens its last page.
@@ -667,6 +804,81 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().profile().unwrap().other_names.is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Every button of a pad can be another one on the PS5, and an unknown one is found by pressing it.
+    #[test]
+    fn buttons_are_chosen_and_found_by_pressing() {
+        use crate::input::pads::{Change, tests::pads};
+        use psconnector::Button;
+
+        let (p, sent) = pads(serde_json::json!({}));
+        let p = std::rc::Rc::new(p);
+        let shown = p.clone();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(WIDTH - LIST_WIDTH, 900.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui(move |ui| buttons(ui, &shown, "Xbox Elite"));
+        h.run_steps(3);
+        assert!(h.query_by_label("Reset all").is_none());
+        // the first list is D-pad up's
+        h.get_all_by_role(egui::accesskit::Role::ComboBox).next().unwrap().click();
+        h.run_steps(3);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, &target_name(Button::Left)).click();
+        h.run_steps(3);
+        assert_eq!(p.target("Xbox Elite", &Button::Up.into()), Some(Button::Left));
+        h.get_by_label("Reset all").click();
+        h.run_steps(3);
+        assert_eq!(p.target("Xbox Elite", &Button::Up.into()), Some(Button::Up));
+
+        h.get_by_label_contains("Find a button").click();
+        h.run_steps(3);
+        let paddle = Control::Other("Paddle 1".into());
+        p.apply("Xbox Elite", [Change::Button(paddle.clone(), true), Change::Button(paddle, false)]);
+        h.run_steps(3);
+        assert!(h.query_by_label("Paddle 1").is_some());
+        assert!(h.query_by_label_contains("Find a button").is_some(), "one press ends the search");
+        assert!(sent.take().is_empty());
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_BUTTONS") {
+            h.render().unwrap().save(to).unwrap();
+        }
+    }
+
+    /// With more than one pad the player picks the one to play with.
+    #[test]
+    fn one_of_several_pads_is_picked() {
+        let (p, _) = crate::input::pads::tests::pads(serde_json::json!({}));
+        p.connected("Xbox Elite");
+        p.connected("Switch 2 Pro");
+        let p = std::rc::Rc::new(p);
+        let shown = p.clone();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(WIDTH - LIST_WIDTH, 900.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                crate::app::setup_fonts(ctx);
+                theme::apply(ctx);
+            })
+            .build_ui(move |ui| {
+                controller(ui, &Pad { name: shown.shown(), output: &crate::input::NoPad, pads: &shown });
+            });
+        h.run_steps(3);
+        for (row, only) in [("Switch 2 Pro", Some("Switch 2 Pro")), ("Any of them", None)] {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, &row_text(row)).click();
+            h.run_steps(3);
+            assert_eq!(p.only().as_deref(), only);
+        }
+        if let Ok(to) = std::env::var("PSCONNECTOR_TEST_SHOT_PADS") {
+            h.render().unwrap().save(to).unwrap();
+        }
+    }
+
+    fn row_text(pad: &str) -> String {
+        if pad.starts_with("Any") { pad.into() } else { format!("{}  {pad}", theme::icon::GAMEPAD) }
     }
 
     /// Every folder shows where it is, on the start screen too.

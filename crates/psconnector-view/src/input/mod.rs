@@ -4,12 +4,15 @@
 //!
 //! Drivers add to each other: `generic` (gilrs) drives the buttons and sticks of any pad, and a driver for
 //! one kind of pad (`dualsense`) adds what only that pad has (touchpad, motion, haptics, trigger effects).
+//!
+//! Buttons, triggers and sticks go through [`pads`], where the player's choice of buttons is applied.
 
 pub(crate) mod drivers;
+pub(crate) mod pads;
 pub(crate) mod registry;
 pub(crate) mod sticks;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use psconnector::{Client, PadFeedback};
 
@@ -19,8 +22,8 @@ use crate::macros::record::Recorder;
 pub(crate) struct DriverContext {
     /// The current connection (it changes when the viewer reconnects; None: not connected, input is dropped)
     pub(crate) client: Arc<dyn Fn() -> Option<Arc<Client>> + Send + Sync>,
-    /// The connected pad's name, shown in the window
-    pub(crate) pad_name: Arc<Mutex<Option<String>>>,
+    /// Takes the buttons, triggers and sticks of every pad
+    pub(crate) pads: Arc<pads::Pads>,
     /// Everything sent while Record is on is also handed here
     pub(crate) recorder: Arc<Recorder>,
 }

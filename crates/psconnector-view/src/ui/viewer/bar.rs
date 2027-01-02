@@ -65,7 +65,7 @@ impl Viewer {
                         self.recording_widget(ui);
                     } else if self.rec_save.is_some() {
                         self.save_widget(ui, r);
-                    } else if macro_widget(ui, r, self.shared.pad.lock().unwrap().is_some()) {
+                    } else if macro_widget(ui, r, self.shared.pads.shown().is_some()) {
                         self.shared.recorder.start();
                     }
                     // once a drag has ended, not at every step of it
@@ -79,17 +79,21 @@ impl Viewer {
 
     /// The controller, its battery and the stream's size and frame rate, left of the tools: numbers that change
     /// width move nothing there. Narrow windows cut it short, then leave it out.
-    fn status(&self, ui: &mut egui::Ui) {
+    fn status(&mut self, ui: &mut egui::Ui) {
         const CONTROLS: f32 = 520.0;
         let room = ui.available_width() - CONTROLS;
         if room < 60.0 {
             return;
         }
-        let pad = self.shared.pad.lock().unwrap().clone();
+        let pad = self.shared.pads.shown();
         let battery = pad.as_deref().and_then(|name| self.shared.pad_out.battery(name));
         let mut info = format!("{}  {}", icon::GAMEPAD, pad.as_deref().unwrap_or("no controller"));
         if let Some(b) = battery {
             info += &format!("  {} {}", battery_icon(b), battery_level(b));
+        }
+        let all = self.shared.pads.all();
+        if all.len() > 1 {
+            info += &format!(" +{}", all.len() - 1);
         }
         let mut longest = info.clone();
         if let Some(f) = &self.shown {
@@ -104,10 +108,20 @@ impl Viewer {
             let charging = if b.charging { ", charging" } else { "" };
             tip += &format!("\nController battery: {}{charging}", battery_level(b));
         }
-        ui.scope(|ui| {
-            ui.set_max_width(room);
-            theme::steady_label(ui, &info, &longest, theme::size::CAPTION).on_hover_text(tip);
-        });
+        if all.len() > 1 {
+            tip += &format!("\nControllers: {}. Click to choose one.", all.join(", "));
+        }
+        let clicked = ui
+            .scope(|ui| {
+                ui.set_max_width(room);
+                let label = theme::steady_label(ui, &info, &longest, theme::size::CAPTION).on_hover_text(tip);
+                label.interact(egui::Sense::click()).clicked()
+            })
+            .inner;
+        if clicked {
+            self.settings_section = crate::ui::settings::Section::Controller;
+            self.side = super::Side::Settings;
+        }
         theme::vsep(ui);
     }
 

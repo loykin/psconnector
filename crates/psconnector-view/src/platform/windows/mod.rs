@@ -15,8 +15,8 @@ use psconnector::Button;
 pub(crate) use super::fallback::UPSCALERS;
 pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
-    NETWORK_PERMISSION, frame_drawn, hide_pointer_until_moved, prepare_display, set_fullscreen, set_text_input,
-    take_present_times,
+    NETWORK_PERMISSION, frame_drawn, hide_pointer_until_moved, prepare_display, read_system_pad, set_fullscreen,
+    set_text_input, take_present_times, unnamed_axis, usb_pad_exchange,
 };
 
 pub(crate) use super::web_view::GuideView;

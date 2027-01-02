@@ -8,8 +8,10 @@ mod metal;
 mod metalfx;
 mod outside_press;
 mod present_time;
+mod system_pad;
 mod text_input;
 mod trash;
+mod usb_pad;
 mod vision;
 mod web_login;
 
@@ -26,8 +28,10 @@ pub(crate) use metalfx::UPSCALERS;
 pub(super) use outside_press::watch_outside_presses;
 pub(super) use present_time::{frame_drawn, take as take_present_times};
 
+pub(super) use system_pad::read_system_pad;
 pub(super) use text_input::set_text_input;
 pub(super) use trash::move_to_trash;
+pub(super) use usb_pad::exchange as usb_pad_exchange;
 pub(super) use vision::read_text;
 pub(super) use web_login::run as run_web_login;
 
@@ -74,6 +78,15 @@ pub(super) fn unnamed_button(raw: u32) -> Option<Button> {
     // as `Unknown`, so without this the map, menus and anything else on the touchpad cannot be reached.
     const TOUCHPAD: u32 = 0x0009_000E;
     (raw == TOUCHPAD).then_some(Button::Touchpad)
+}
+
+pub(super) fn unnamed_axis(raw: u32) -> Option<usize> {
+    // usage page 1 (desktop) << 16 | Rx, Ry: the right stick of pads whose triggers are Z and Rz
+    match raw {
+        0x0001_0033 => Some(2),
+        0x0001_0034 => Some(3),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

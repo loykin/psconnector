@@ -7,6 +7,7 @@
 
 use psconnector::Button;
 
+use crate::input::pads::Change;
 use crate::input::sticks::Sticks;
 
 /// Button state, sticks (0-255, 128 centred, y down) and triggers (0-255) in one report.
@@ -77,14 +78,6 @@ fn button(i: usize) -> Button {
     if i < 12 { BITS[i].2 } else { DPAD[i - 12] }
 }
 
-/// What changed since the last report.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Change {
-    Button(Button, bool),
-    Stick { right: bool, x: f32, y: f32 },
-    Trigger { right: bool, value: f32 },
-}
-
 /// Turns successive reports into changes to send.
 #[derive(Default)]
 pub(super) struct Tracker {
@@ -100,7 +93,7 @@ impl Tracker {
         let changed = before.buttons ^ now.buttons;
         for i in 0..16 {
             if changed & (1 << i) != 0 {
-                out.push(Change::Button(button(i), now.buttons & (1 << i) != 0));
+                out.push(Change::Button(button(i).into(), now.buttons & (1 << i) != 0));
             }
         }
         for (i, &v) in now.sticks.iter().enumerate() {
@@ -160,9 +153,9 @@ mod tests {
         }))
         .unwrap();
         let c = t.update(pressed);
-        assert!(c.contains(&Change::Button(Button::Cross, true)));
-        assert!(c.contains(&Change::Button(Button::Right, true)));
-        assert!(c.contains(&Change::Button(Button::Touchpad, true)));
+        assert!(c.contains(&Change::Button(Button::Cross.into(), true)));
+        assert!(c.contains(&Change::Button(Button::Right.into(), true)));
+        assert!(c.contains(&Change::Button(Button::Touchpad.into(), true)));
         assert!(c.contains(&Change::Stick { right: false, x: 1.0, y: 0.0 }));
         assert!(
             c.iter()
@@ -170,7 +163,7 @@ mod tests {
         );
         assert_eq!(t.update(pressed), vec![], "no change, nothing sent");
         let released = t.update(parse(&bt(|_| {})).unwrap());
-        assert!(released.contains(&Change::Button(Button::Cross, false)));
+        assert!(released.contains(&Change::Button(Button::Cross.into(), false)));
         assert!(released.contains(&Change::Stick { right: false, x: 0.0, y: 0.0 }));
     }
 
