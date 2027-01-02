@@ -4,7 +4,7 @@ use crate::macros::keep::Kept;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::chat_view::{self, Action, Answer, Asks, Can, ChatRow, Composer, Install, SignIn, Step, Turn};
+use super::chat_view::{self, Action, Answer, Asks, Can, ChatRow, Composer, Needs, SignIn, Step, Turn};
 use super::{Duration, Instant, Receiver, channel, egui, site, theme};
 use crate::agent::card::{Card, Wants};
 use crate::agent::tools::{May, Tools};
@@ -48,7 +48,6 @@ pub(super) struct Chat {
     accounts: Vec<Account>,
     /// The AI asked, and why it gave no answer
     pending: Option<(Provider, Receiver<Option<Failure>>)>,
-    login: Option<Login>,
     composing: bool,
     error: Option<String>,
     /// What an update came to
@@ -58,6 +57,8 @@ pub(super) struct Chat {
     listing: bool,
     /// The chat asked about before it is deleted, and its title
     deleting: Option<(Option<u64>, String)>,
+    /// The AI asked about before it is removed
+    removing: Option<Provider>,
     /// The card whose script is shown
     viewing: Option<Arc<Card>>,
     /// Settings being given back, on a thread of their own: they need the guide, which is held while this draws
@@ -74,8 +75,12 @@ struct Account {
     loaded: bool,
     missing: bool,
     signed_out: bool,
+    /// The player wants to sign in once its program is there
+    signs_in: bool,
     /// Installing or updating it, also while the player looks at another AI
     job: Option<Job>,
+    /// Signing in or out, in the same way
+    login: Option<Login>,
     /// Which sign-in it has
     id: String,
     /// All its models, and the one that answers; without one the AI chooses
@@ -85,6 +90,11 @@ struct Account {
     limited: bool,
     /// Why it could not be read
     failed: Option<String>,
+}
+
+/// What went wrong with an AI, with its name where the player looks at another one.
+fn of(ai: Provider, chosen: Provider, why: String) -> String {
+    if ai == chosen { why } else { format!("{}: {why}", ai.name()) }
 }
 
 impl Default for Chat {
@@ -111,13 +121,13 @@ impl Chat {
             turns: Vec::new(),
             shown: None,
             pending: None,
-            login: None,
             composing: false,
             error: None,
             notice: None,
             open_note: None,
             listing: false,
             deleting: None,
+            removing: None,
             viewing: None,
             undoing: None,
             #[cfg(test)]
@@ -133,10 +143,10 @@ impl Chat {
         };
         if !same {
             self.controller.store(false, Ordering::Release);
-            // a download goes on whatever game is looked at
+            // a download or a sign-in goes on whatever game is looked at
             let mut new = Self::with(std::mem::take(&mut self.ais));
             for (new, old) in new.accounts.iter_mut().zip(&mut self.accounts) {
-                new.job = old.job.take();
+                (new.job, new.login, new.signs_in) = (old.job.take(), old.login.take(), old.signs_in);
             }
             *self = Self {
                 provider: self.provider,
@@ -305,7 +315,7 @@ impl Chat {
     fn ready(&self) -> bool {
         let a = self.its();
         self.shelf.as_ref().is_some_and(|s| s.state() == shelf::State::Ready)
-            && self.login.is_none()
+            && a.login.is_none()
             && a.loading.is_none()
             && a.failed.is_none()
             && a.job.is_none()
@@ -379,7 +389,7 @@ impl Chat {
         let Some(shelf) = self.shelf.clone().filter(|s| s.state() == shelf::State::Ready) else { return };
         let provider = self.provider;
         let a = self.account();
-        if !a.loaded && a.loading.is_none() && a.job.is_none() {
+        if !a.loaded && a.loading.is_none() && a.job.is_none() && a.login.is_none() {
             let (tx, rx) = channel();
             let game = shelf.game().to_owned();
             a.loading = Some(rx);
@@ -419,7 +429,6 @@ impl Chat {
         self.provider = provider;
         self.error = None;
         self.notice = None;
-        self.login = None;
     }
 
     /// Follows the installations under way.
@@ -432,49 +441,61 @@ impl Chat {
                 match job.events.try_recv() {
                     Ok(Event::Doing(text)) => job.doing = text,
                     Ok(Event::Done(result)) => break Some(result),
+                    Ok(Event::Removed(result)) => {
+                        *a = Account::default();
+                        self.error = result.err().map(|e| of(*provider, self.provider, e));
+                        break None;
+                    }
                     Err(Disconnected) => break Some(Err("The installation stopped. Try again.".into())),
                     Err(Empty) => break None,
                 }
             };
             let Some(result) = result else { continue };
             // the disk is looked at again: a new one has no account, an updated one has the one it had
+            let signs_in = a.signs_in && result.is_ok();
             *a = Account::default();
             let name = provider.name();
             match result {
+                // no page opens by itself once the player looks at another AI
+                Ok(_) if signs_in && *provider == self.provider => {
+                    (a.loaded, a.signed_out) = (true, true);
+                    a.login = Some(Login::start(*provider));
+                }
                 Ok((version, true)) => self.notice = Some(format!("{name} {version} is installed.")),
                 Ok((version, false)) => self.notice = Some(format!("{name} {version} is the newest version.")),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.error = Some(of(*provider, self.provider, e)),
             }
         }
     }
 
-    /// Follows a sign-in under way.
-    fn poll_login(&mut self, ctx: &egui::Context) {
-        let Some(login) = &mut self.login else { return };
-        ctx.request_repaint_after(Duration::from_millis(120));
-        let result = match login.events.try_recv() {
-            Ok(State::Browser(url, code)) => {
-                let _ = crate::platform::desktop::open_url(&url);
-                login.url = Some(url);
-                login.shown = code;
-                return;
-            }
-            Ok(State::Done(result, account)) => {
-                if let Ok(account) = account {
-                    let a = self.account();
-                    a.signed_out = account.is_none();
-                    a.id = account.unwrap_or_default();
-                    // another account may have other models
-                    a.loaded &= a.signed_out || result.is_err();
+    /// Follows the sign-ins under way.
+    fn poll_logins(&mut self, ctx: &egui::Context) {
+        for (provider, a) in self.ais.iter().zip(&mut self.accounts) {
+            let Some(login) = &mut a.login else { continue };
+            ctx.request_repaint_after(Duration::from_millis(120));
+            let result = match login.events.try_recv() {
+                Ok(State::Browser(url, code)) => {
+                    let _ = crate::platform::desktop::open_url(&url);
+                    login.url = Some(url);
+                    login.shown = code;
+                    continue;
                 }
-                result
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("The sign-in stopped.".into()),
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-        };
-        self.login = None;
-        self.error = result.err();
-        self.focus = self.error.is_none();
+                Ok(State::Done(result, account)) => {
+                    if let Ok(account) = account {
+                        a.signed_out = account.is_none();
+                        a.id = account.unwrap_or_default();
+                        // another account may have other models
+                        a.loaded &= a.signed_out || result.is_err();
+                    }
+                    result
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("The sign-in stopped.".into()),
+                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+            };
+            a.login = None;
+            self.focus |= result.is_ok() && *provider == self.provider;
+            self.error = result.err().map(|e| of(*provider, self.provider, e));
+        }
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, open: &mut Option<(String, f32)>) {
@@ -484,12 +505,13 @@ impl Chat {
         self.poll();
         self.poll_jobs(ui.ctx());
         self.restore(ui);
-        self.poll_login(ui.ctx());
+        self.poll_logins(ui.ctx());
         let state = self.shelf.as_ref().map(|s| s.state());
         if self.busy() || self.reading.is_some() || state == Some(shelf::State::Opening) {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
         self.ask_delete(ui);
+        self.ask_remove(ui);
         if self.listing && state == Some(shelf::State::Ready) {
             if let Some(action) = chat_view::chats(ui, &self.rows()) {
                 self.act(action);
@@ -601,6 +623,20 @@ impl Chat {
         }
     }
 
+    /// The question before an AI is removed.
+    fn ask_remove(&mut self, ui: &egui::Ui) {
+        let Some(provider) = self.removing else { return };
+        let about = "Its program and its sign-in are deleted from this computer. Chats and notes stay.";
+        if let Some(yes) = theme::confirm(ui.ctx(), &format!("Remove {}?", provider.name()), about, "Remove") {
+            if yes {
+                (self.error, self.notice) = (None, None);
+                let at = self.at(provider);
+                self.accounts[at].job = Some(Job::remove(provider));
+            }
+            self.removing = None;
+        }
+    }
+
     /// What the AI waits for the player to approve.
     fn card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let Some(card) = self.shelf.as_ref().and_then(|s| s.card()) else {
@@ -642,13 +678,10 @@ impl Chat {
     fn bottom(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ai = self.provider.name();
         let ais: Vec<_> = self.ais.iter().map(|p| p.name()).collect();
-        if let Some(job) = &self.account().job {
-            return chat_view::install(ui, ai, &ais, Install::Working(&job.doing));
-        }
-        if self.account().missing {
-            return chat_view::install(ui, ai, &ais, Install::Missing);
-        }
-        if let Some(login) = &mut self.login {
+        let at = self.at(self.provider);
+        let mut above = None;
+        // the input stays below it, and with it the way to another AI
+        if let Some(login) = &mut self.accounts[at].login {
             let state = match (login.verifying, &login.url) {
                 _ if login.leaving => SignIn::Leaving,
                 (true, _) => SignIn::Checking,
@@ -656,10 +689,8 @@ impl Chat {
                 (false, Some(_)) => SignIn::Code(&mut login.code),
                 (false, None) => SignIn::Starting,
             };
-            return chat_view::sign_in(ui, ai, &ais, state);
-        }
-        if self.account().signed_out {
-            return chat_view::sign_in(ui, ai, &ais, SignIn::Out);
+            above = chat_view::sign_in(ui, ai, state);
+            ui.add_space(theme::size::GAP_SMALL);
         }
         let id = ui.make_persistent_id("ask_ai");
         let focused = ui.memory(|m| m.has_focus(id));
@@ -672,7 +703,7 @@ impl Chat {
             Some((name, _)) => Some(name.as_str()),
             None => self.reading.is_some().then_some("Reading page…"),
         };
-        let a = &self.accounts[self.at(self.provider)];
+        let a = &self.accounts[at];
         let models: Vec<_> = a.models.iter().map(|m| m.name.as_str()).collect();
         let composer = Composer {
             text: &mut self.question,
@@ -683,6 +714,13 @@ impl Chat {
             model: a.model,
             accounts: self.provider.accounts().is_some(),
             installs: self.provider.installs().is_some(),
+            needs: match a {
+                Account { missing: true, .. } => Some(Needs::Program),
+                Account { signed_out: true, .. } => Some(Needs::SigningIn),
+                _ => None,
+            },
+            installing: a.job.as_ref().map(|job| job.doing.as_str()),
+            signing_in: a.login.is_some(),
             screen: !self.screen_off,
             controller: self.controller.load(Ordering::Acquire),
             busy,
@@ -692,7 +730,7 @@ impl Chat {
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
-        action.or((enter && self.can_send()).then_some(Action::Send))
+        above.or(action).or((enter && self.can_send()).then_some(Action::Send))
     }
 
     fn act(&mut self, action: Action) {
@@ -811,33 +849,31 @@ impl Chat {
             }
             // its thread takes away what it had; the disk is looked at again
             Action::CancelInstall => *self.account() = Account::default(),
+            Action::Remove => self.removing = Some(self.provider),
             Action::OpenNote(name) => self.open_note = Some(name),
+            Action::SignIn if self.its().missing => {
+                self.act(Action::Install);
+                self.account().signs_in = true;
+            }
             Action::SignIn | Action::SwitchAccount => {
                 self.error = None;
-                self.login = Some(Login::start(self.provider));
+                self.account().login = Some(Login::start(self.provider));
             }
             Action::SignOut => {
                 self.error = None;
-                self.login = Some(Login::sign_out(self.provider));
-            }
-            Action::CreateAccount => {
-                if let Some(a) = self.provider.accounts()
-                    && crate::platform::desktop::open_url(a.sign_up()).is_err()
-                {
-                    self.error = Some("Cannot open your browser.".into());
-                }
+                self.account().login = Some(Login::sign_out(self.provider));
             }
             Action::OpenBrowser => {
-                if let Some(url) = self.login.as_ref().and_then(|l| l.url.as_deref()) {
+                if let Some(url) = self.its().login.as_ref().and_then(|l| l.url.as_deref()) {
                     let _ = crate::platform::desktop::open_url(url);
                 }
             }
             Action::SendCode => {
-                if let Some(login) = &mut self.login {
+                if let Some(login) = &mut self.account().login {
                     login.verifying = login.input.send(std::mem::take(&mut login.code)).is_ok();
                 }
             }
-            Action::CancelSignIn => self.login = None,
+            Action::CancelSignIn => self.account().login = None,
             // answered where the card is drawn
             Action::Approve(_) | Action::ViewScript => {}
         }
@@ -882,6 +918,9 @@ fn parse(expected: &str, raw: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::{Accounts, Installs};
+    use std::sync::atomic::AtomicU8;
+    use std::sync::mpsc::Sender;
 
     fn codex() -> Provider {
         Chat::default().named("Codex").unwrap()
@@ -1161,12 +1200,14 @@ mod tests {
         c.switch(claude());
         c.account().signed_out = true;
         h.run_steps(4);
-        assert!(h.query_by_label("Sign in to Claude").is_some());
-        assert!(h.query_by_label("Create account").is_some());
-        assert!(h.query_by_label("Send").is_none());
-        h.get_by_label("Use Codex").click();
+        assert!(h.query_by_label("Sign in").is_some() && !h.state().ready());
+        h.get_by_label_contains("Claude ").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Update Claude").is_none(), "only choosing is done here");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Codex").click();
         h.run_steps(3);
         assert_eq!(h.state().provider, codex());
+        assert!(h.query_by_label("Sign in").is_none() && h.state().ready(), "only Claude is signed out");
         assert_eq!(h.state().turns.len(), 1);
     }
 
@@ -1176,7 +1217,7 @@ mod tests {
         let mut h = panel(chat());
         said(h.state(), codex(), "Where next?", Ok("North"));
         h.run_steps(3);
-        h.get_by_label_contains("Codex ").click();
+        h.get_by_label("Manage Codex").click();
         h.run_steps(3);
         assert!(h.query_by_label("Switch Codex account…").is_some());
         assert!(h.query_by_label("Sign out of Codex").is_some());
@@ -1192,8 +1233,8 @@ mod tests {
             verifying: false,
             leaving,
         };
-        h.state_mut().login = Some(login(events, input, false));
-        h.state_mut().login.as_mut().unwrap().shown = Some("AB12-CDE34".into());
+        h.state_mut().account().login = Some(login(events, input, false));
+        h.state_mut().account().login.as_mut().unwrap().shown = Some("AB12-CDE34".into());
         h.run_steps(3);
         assert!(h.query_by_label("AB12-CDE34").is_some());
         assert!(h.query_by_label("Continue").is_none(), "there is nothing to type here");
@@ -1204,12 +1245,12 @@ mod tests {
         assert_eq!(h.state_mut().account().id, "1");
         let (tx, events) = channel();
         let (input, _rx) = channel();
-        h.state_mut().login = Some(login(events, input, true));
+        h.state_mut().account().login = Some(login(events, input, true));
         h.run_steps(3);
         assert!(h.query_by_label("Signing out…").is_some());
         tx.send(State::Done(Ok(()), Ok(None))).unwrap();
         h.run_steps(3);
-        assert!(h.query_by_label("Sign in to Codex").is_some());
+        assert!(h.query_by_label("Sign in").is_some());
         assert!(h.query_by_label("Where next?").is_some(), "the chat stays");
     }
 
@@ -1220,13 +1261,13 @@ mod tests {
         said(h.state(), codex(), "Where next?", Ok("North"));
         h.state_mut().account().missing = true;
         h.run_steps(3);
-        assert!(h.query_by_label("Install Codex").is_some());
-        assert!(h.query_by_label("Send").is_none());
+        assert!(h.query_by_label("Sign in").is_some() && !h.state().ready(), "it installs too");
         let (job, tx) = Job::synthetic();
         h.state_mut().account().job = Some(job);
         tx.send(Event::Doing("Downloading Codex 1.2.3… 40 MB".into())).unwrap();
         h.run_steps(3);
-        assert!(h.query_by_label("Downloading Codex 1.2.3… 40 MB").is_some());
+        assert!(h.query_by_label_contains("Downloading Codex 1.2.3… 40 MB").is_some());
+        assert!(h.query_by_label("Sign in").is_none(), "it is under way");
         // another AI answers meanwhile, and another game does not end the download
         h.state_mut().switch(claude());
         let shelf = h.state().shelf.clone();
@@ -1234,19 +1275,53 @@ mod tests {
         h.state_mut().bind(shelf);
         h.state_mut().accounts.iter_mut().for_each(|a| a.loaded = true);
         h.run_steps(3);
-        assert!(h.query_by_label("Send").is_some());
+        assert!(h.state().ready() && h.query_by_label("Cancel").is_none());
         h.state_mut().switch(codex());
         h.run_steps(3);
-        assert!(h.query_by_label("Installing Codex").is_some());
+        assert!(h.query_by_label("Cancel").is_some());
         assert!(!h.state().ready());
         tx.send(Event::Done(Err("The download stopped.".into()))).unwrap();
         h.state_mut().poll_jobs(&egui::Context::default());
         h.state_mut().account().loaded = true;
         h.run_steps(3);
         assert!(h.query_by_label("The download stopped.").is_some());
-        h.get_by_label_contains("Codex ").click();
+        h.get_by_label("Manage Codex").click();
         h.run_steps(3);
         assert!(h.query_by_label("Update Codex").is_some());
+        // removing asks first
+        h.get_by_label("Remove Codex…").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Remove Codex?").is_some() && h.state().its().job.is_none());
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert!(h.state().removing.is_none() && h.state().its().job.is_none());
+    }
+
+    #[test]
+    fn signing_in_follows_the_download_it_needed() {
+        let ctx = egui::Context::default();
+        let done = || Event::Done(Ok(("1.2.3".into(), true)));
+        let mut c = chat();
+        let downloaded = |c: &mut Chat| {
+            let (job, tx) = Job::synthetic();
+            (c.account().job, c.account().signs_in) = (Some(job), true);
+            tx
+        };
+        let tx = downloaded(&mut c);
+        tx.send(Event::Done(Err("The download stopped.".into()))).unwrap();
+        c.poll_jobs(&ctx);
+        assert!(c.its().login.is_none() && c.error.is_some());
+        // the player looks at another AI by then
+        let tx = downloaded(&mut c);
+        c.switch(claude());
+        tx.send(done()).unwrap();
+        c.poll_jobs(&ctx);
+        c.switch(codex());
+        assert!(c.its().login.is_none());
+        let tx = downloaded(&mut c);
+        tx.send(done()).unwrap();
+        c.poll_jobs(&ctx);
+        assert!(c.its().login.is_some() && c.its().signed_out);
     }
 
     #[test]
@@ -1448,6 +1523,140 @@ mod tests {
         }
     }
 
+    /// An AI with all there can be: a program to download and an account. What it has: nothing, the program, both.
+    struct Third {
+        has: AtomicU8,
+        page_done: AtomicBool,
+    }
+
+    impl crate::agent::Ai for Third {
+        fn id(&self) -> &'static str {
+            "third"
+        }
+
+        fn name(&self) -> &'static str {
+            "Third"
+        }
+
+        fn open(&self, _game: &str) -> Result<Opened, String> {
+            let access = match self.has.load(Ordering::SeqCst) {
+                0 => Access::NotInstalled,
+                1 => Access::SignedOut,
+                _ => Access::Ready("me".into()),
+            };
+            Ok(Opened { access, models: vec![model("only", true)], history: Default::default() })
+        }
+
+        fn ask(
+            &self,
+            question: &Question,
+            _model: Option<&str>,
+            _tools: Option<&mut Tools>,
+            _stop: &Stop,
+            _saying: &dyn Fn(&str),
+        ) -> Result<crate::agent::Answer, Failure> {
+            Ok(crate::agent::Answer { session: "s".into(), text: format!("Third says {}", question.text) })
+        }
+
+        fn accounts(&self) -> Option<&dyn Accounts> {
+            Some(self)
+        }
+
+        fn installs(&self) -> Option<&dyn Installs> {
+            Some(self)
+        }
+    }
+
+    impl Accounts for Third {
+        fn sign_in(
+            &self,
+            _: &Sender<State>,
+            _: &Receiver<String>,
+        ) -> (Result<(), String>, Result<Option<String>, String>) {
+            assert_eq!(self.has.load(Ordering::SeqCst), 1, "its program is there first");
+            while !self.page_done.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.has.store(2, Ordering::SeqCst);
+            (Ok(()), Ok(Some("me".into())))
+        }
+
+        fn sign_out(&self) -> (Result<(), String>, Result<Option<String>, String>) {
+            self.has.store(1, Ordering::SeqCst);
+            (Ok(()), Ok(None))
+        }
+    }
+
+    impl Installs for Third {
+        fn install(&self, _doing: &dyn Fn(String), _stop: &Stop) -> Result<(String, bool), String> {
+            self.has.store(1, Ordering::SeqCst);
+            Ok(("1.0".into(), true))
+        }
+
+        fn remove(&self) -> Result<(), String> {
+            self.has.store(0, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// From nothing to an answer and back, by the buttons the others have.
+    #[test]
+    fn a_third_ai_needs_no_change_here() {
+        use egui_kittest::kittest::Queryable;
+        static THIRD: Third = Third { has: AtomicU8::new(0), page_done: AtomicBool::new(false) };
+        type Panel = egui_kittest::Harness<'static, Chat>;
+        let third = Provider::new(&THIRD);
+        let mut c = Chat::with(vec![codex(), third]);
+        c.bind(Some(Shelf::in_memory("PanelTest")));
+        c.accounts[0].loaded = true;
+        let mut h = panel(c);
+        let until = |h: &mut Panel, done: &dyn Fn(&Panel) -> bool| {
+            let start = Instant::now();
+            while !done(h) {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5));
+                h.run_steps(1);
+            }
+            h.run_steps(3);
+        };
+        let choose = |h: &mut Panel, from: &str, to: &str| {
+            h.get_by_label_contains(&format!("{from} ")).click();
+            h.run_steps(3);
+            h.get_by_role_and_label(egui::accesskit::Role::Button, to).click();
+            h.run_steps(3);
+        };
+        let manage = |h: &mut Panel, item: &str| {
+            h.get_by_label("Manage Third").click();
+            h.run_steps(3);
+            h.get_by_label(item).click();
+            h.run_steps(3);
+        };
+        h.run_steps(3);
+        choose(&mut h, "Codex", "Third");
+        until(&mut h, &|h| h.query_by_label("Sign in").is_some());
+        assert!(h.query_by_label("Manage Third").is_none(), "there is nothing to manage yet");
+        h.get_by_label("Sign in").click();
+        until(&mut h, &|h| h.query_by_label("Sign in to Third").is_some());
+        // another one answers meanwhile, and the sign-in goes on
+        choose(&mut h, "Third", "Codex");
+        assert!(h.state().ready() && h.query_by_label("Sign in to Third").is_none());
+        THIRD.page_done.store(true, Ordering::SeqCst);
+        until(&mut h, &|h| h.state().accounts[1].login.is_none());
+        choose(&mut h, "Codex", "Third");
+        until(&mut h, &|h| h.state().its().loaded && h.state().ready());
+        h.state_mut().question = "hello".into();
+        h.state_mut().act(Action::Send);
+        until(&mut h, &|h| h.query_by_label_contains("Third says hello").is_some());
+        manage(&mut h, "Sign out of Third");
+        until(&mut h, &|h| h.query_by_label("Sign in").is_some());
+        manage(&mut h, "Remove Third…");
+        h.get_by_label("Remove").click();
+        until(&mut h, &|h| h.state().its().missing);
+        assert_eq!(THIRD.has.load(Ordering::SeqCst), 0);
+        assert!(h.query_by_label("Sign in").is_some());
+        assert!(h.query_by_label_contains("Third says hello").is_some(), "the chat stays");
+    }
+
     #[test]
     fn an_ai_of_another_kind_needs_no_change_here() {
         use egui_kittest::kittest::Queryable;
@@ -1482,7 +1691,7 @@ mod tests {
         h.get_by_label_contains("Local ").click();
         h.run_steps(3);
         assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Codex").is_some());
-        assert!(h.query_by_label_contains("Update").is_none() && h.query_by_label_contains("Sign out").is_none());
+        assert!(h.query_by_label("Manage Local").is_none(), "it has nothing to manage");
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         // each kind of failure offers what helps

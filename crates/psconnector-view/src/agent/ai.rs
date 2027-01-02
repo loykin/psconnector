@@ -36,8 +36,6 @@ pub(crate) trait Ai: Sync {
 
 /// An AI that asks who the player is.
 pub(crate) trait Accounts: Sync {
-    /// The page where a player makes an account
-    fn sign_up(&self) -> &'static str;
     /// Signs in with a page in the browser, sent to `page`; what the player types here comes from `codes`, and it
     /// is cancelled when that closes. The account there is stays until the new one works.
     fn sign_in(&self, page: &Sender<login::State>, codes: &Receiver<String>) -> (Result<(), String>, Account);
@@ -52,6 +50,8 @@ pub(crate) trait Installs: Sync {
     /// Installs the newest version. The version there is afterwards, and whether it is new. `doing` tells the
     /// player what happens.
     fn install(&self, doing: &dyn Fn(String), stop: &Stop) -> Result<(String, bool), String>;
+    /// Takes the program and its sign-in off this computer, for good.
+    fn remove(&self) -> Result<(), String>;
 }
 
 #[derive(Debug)]

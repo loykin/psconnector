@@ -4,7 +4,7 @@ use eframe::egui::{self, Ui};
 
 use crate::ui::theme::{self, icon};
 use crate::ui::viewer::guide_panel::chat_view::{
-    self, Answer, Asks, Can, ChatRow, Composer, Install, SignIn, Step, Turn,
+    self, Answer, Asks, Can, ChatRow, Composer, Needs, SignIn, Step, Turn,
 };
 
 /// As the panel gets them from the app
@@ -39,7 +39,6 @@ enum Bottom {
     Code(String),
     Enter,
     Leaving,
-    Missing,
     Installing,
     Unavailable,
 }
@@ -138,12 +137,6 @@ impl Screens {
             },
             Screen { turns: vec![route()], bottom: Bottom::Leaving, ..screen("10. Signing out: the chat stays") },
             Screen {
-                turns: vec![route()],
-                ai: "Claude",
-                bottom: Bottom::Missing,
-                ..screen("11. An AI not installed yet")
-            },
-            Screen {
                 turns: vec![Turn {
                     undo: vec!["Before leaving town".into()],
                     ..turn(
@@ -155,7 +148,7 @@ impl Screens {
                 }],
                 ai: "Claude",
                 bottom: Bottom::Installing,
-                ..screen("12. A change to a note can be undone; an AI being installed")
+                ..screen("11. A change to a note can be undone; an AI being installed")
             },
             Screen {
                 turns: vec![Turn {
@@ -173,7 +166,7 @@ impl Screens {
                         Answer::Done("It now reads the last row too. Start it from the macro list in the bar.".into()),
                     )
                 }],
-                ..screen("13. A change to a macro can be undone")
+                ..screen("12. A change to a macro can be undone")
             },
             Screen {
                 turns: vec![turn(
@@ -190,7 +183,7 @@ impl Screens {
                     script: Some(SCRIPT),
                     viewing: false,
                 }),
-                ..screen("14. A macro runs only with a yes, each time")
+                ..screen("13. A macro runs only with a yes, each time")
             },
             Screen {
                 turns: vec![turn(
@@ -207,7 +200,7 @@ impl Screens {
                     script: Some(SCRIPT),
                     viewing: true,
                 }),
-                ..screen("15. The same with its script")
+                ..screen("14. The same with its script")
             },
             Screen {
                 turns: vec![
@@ -232,7 +225,7 @@ impl Screens {
                     script: None,
                     viewing: false,
                 }),
-                ..screen("16. So does deleting one it wrote")
+                ..screen("15. So does deleting one it wrote")
             },
         ])
     }
@@ -297,46 +290,43 @@ fn panel(ui: &mut Ui, s: &mut Screen) {
                 chat_view::asks(ui, asks);
                 ui.add_space(theme::size::GAP_SMALL);
             }
-            match &mut s.bottom {
-                Bottom::SignIn => {
-                    chat_view::sign_in(ui, s.ai, &AIS, SignIn::Out);
-                }
-                Bottom::Code(code) => {
-                    chat_view::sign_in(ui, s.ai, &AIS, SignIn::Code(code));
-                }
-                Bottom::Enter => {
-                    chat_view::sign_in(ui, s.ai, &AIS, SignIn::Enter("AB12-CDE34"));
-                }
-                Bottom::Leaving => {
-                    chat_view::sign_in(ui, s.ai, &AIS, SignIn::Leaving);
-                }
-                Bottom::Missing => {
-                    chat_view::install(ui, s.ai, &AIS, Install::Missing);
-                }
-                Bottom::Installing => {
-                    chat_view::install(ui, s.ai, &AIS, Install::Working("Downloading Claude 2.1.358… 48 MB"));
-                }
-                bottom => {
-                    let id = ui.make_persistent_id("input");
-                    let ready = matches!(bottom, Bottom::Composer);
-                    let c = Composer {
-                        text: &mut s.text,
-                        page: s.page,
-                        ai: s.ai,
-                        ais: &AIS,
-                        models: if s.ai == "Codex" { &["GPT-6.2-Sol", "GPT-6-Luna"] } else { &["Sonnet", "Haiku"] },
-                        model: Some(1),
-                        accounts: true,
-                        installs: true,
-                        screen: true,
-                        controller: s.asks.is_some()
-                            || s.turns.iter().any(|t| t.steps.iter().any(|step| matches!(step, Step::Played))),
-                        busy,
-                        ready,
-                    };
-                    chat_view::composer(ui, c, id);
-                }
+            let signing = match &mut s.bottom {
+                Bottom::Code(code) => Some(SignIn::Code(code)),
+                Bottom::Enter => Some(SignIn::Enter("AB12-CDE34")),
+                Bottom::Leaving => Some(SignIn::Leaving),
+                _ => None,
+            };
+            let signing_in = signing.is_some();
+            if let Some(state) = signing {
+                chat_view::sign_in(ui, s.ai, state);
+                ui.add_space(theme::size::GAP_SMALL);
             }
+            let bottom = &s.bottom;
+            let id = ui.make_persistent_id("input");
+            let ready = matches!(bottom, Bottom::Composer);
+            let c = Composer {
+                text: &mut s.text,
+                page: s.page,
+                ai: s.ai,
+                ais: &AIS,
+                models: if s.ai == "Codex" { &["GPT-6.2-Sol", "GPT-6-Luna"] } else { &["Sonnet", "Haiku"] },
+                model: Some(1),
+                accounts: true,
+                installs: true,
+                needs: match bottom {
+                    Bottom::SignIn => Some(Needs::SigningIn),
+                    Bottom::Installing => Some(Needs::Program),
+                    _ => None,
+                },
+                installing: matches!(bottom, Bottom::Installing).then_some("Downloading Claude 2.1.358… 48 MB"),
+                signing_in,
+                screen: true,
+                controller: s.asks.is_some()
+                    || s.turns.iter().any(|t| t.steps.iter().any(|step| matches!(step, Step::Played))),
+                busy,
+                ready,
+            };
+            chat_view::composer(ui, c, id);
         },
     );
     if matches!(s.bottom, Bottom::Unavailable) {

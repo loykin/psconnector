@@ -235,6 +235,7 @@ mod tests {
             loop {
                 match job.events.recv_timeout(Duration::from_secs(600)).unwrap() {
                     Event::Doing(text) => eprintln!("{text}"),
+                    Event::Removed(_) => unreachable!("nothing is removed here"),
                     Event::Done(result) => return result,
                 }
             }

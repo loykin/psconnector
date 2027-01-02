@@ -8,6 +8,7 @@ pub(crate) enum Event {
     Doing(String),
     /// The version there is now, and whether it is new
     Done(Result<(String, bool), String>),
+    Removed(Result<(), String>),
 }
 
 pub(crate) struct Job {
@@ -31,6 +32,16 @@ impl Job {
             let _ = tx.send(Event::Done(result));
         });
         job
+    }
+
+    /// Takes it off this computer.
+    pub fn remove(provider: Provider) -> Self {
+        let (tx, events) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = provider.installs().map_or(Ok(()), |i| i.remove());
+            let _ = tx.send(Event::Removed(result));
+        });
+        Self { events, doing: "Removing…".into(), stop: Stop::default() }
     }
 
     #[cfg(test)]

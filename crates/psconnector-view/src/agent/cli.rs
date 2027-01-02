@@ -34,8 +34,6 @@ pub(super) trait Program: Sync {
     }
     /// The hosts of its service, with those under them. The guest reaches no others.
     fn hosts(&self) -> &'static [&'static str];
-    /// Where a player makes an account
-    fn sign_up(&self) -> &'static str;
 
     /// Asks whether it is signed in; [`Program::signed_in`] reads the output, None when that says neither.
     fn status(&self) -> &'static [&'static str];
@@ -205,10 +203,6 @@ impl Ai for Cli {
 }
 
 impl Accounts for Cli {
-    fn sign_up(&self) -> &'static str {
-        self.program.sign_up()
-    }
-
     fn sign_in(&self, page: &Sender<handle::State>, codes: &Receiver<String>) -> (Result<(), String>, Account) {
         login::change(self, Some((page, codes)))
     }
@@ -221,6 +215,19 @@ impl Accounts for Cli {
 impl Installs for Cli {
     fn install(&self, doing: &dyn Fn(String), stop: &Stop) -> Result<(String, bool), String> {
         install::install(self, doing, stop)
+    }
+
+    fn remove(&self) -> Result<(), String> {
+        let _one = self.lock_free();
+        remove_disk(&self.disk())
+    }
+}
+
+/// All an AI has is on its disk. One that is not there is removed already.
+fn remove_disk(disk: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(disk) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot remove it: {e}")),
+        _ => Ok(()),
     }
 }
 
@@ -587,6 +594,19 @@ pub(super) mod tests {
         opened.models.iter().for_each(|m| eprintln!("{m:?}"));
         assert_eq!(opened.models.is_empty(), signed_out);
         assert_eq!(opened.models.iter().filter(|m| m.start).count(), usize::from(!signed_out));
+    }
+
+    #[test]
+    fn removing_takes_the_disk_and_nothing_beside_it() {
+        let folder = std::env::temp_dir().join(format!("ps-remove-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (disk, other) = (folder.join("one.qcow2"), folder.join("two.qcow2"));
+        std::fs::write(&disk, "1").unwrap();
+        std::fs::write(&other, "2").unwrap();
+        assert_eq!(remove_disk(&disk), Ok(()));
+        assert!(!disk.exists() && other.exists());
+        assert_eq!(remove_disk(&disk), Ok(()), "again");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

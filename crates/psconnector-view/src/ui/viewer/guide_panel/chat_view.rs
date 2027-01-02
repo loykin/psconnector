@@ -98,7 +98,6 @@ pub(crate) enum Action {
     Model(usize),
     RemovePage,
     SignIn,
-    CreateAccount,
     OpenBrowser,
     SendCode,
     CancelSignIn,
@@ -116,6 +115,8 @@ pub(crate) enum Action {
     /// Download the AI's program, or a newer one
     Install,
     CancelInstall,
+    /// Asks first
+    Remove,
 }
 
 /// Something the AI may do only with the player's yes.
@@ -133,7 +134,6 @@ pub(crate) struct Asks<'a> {
 /// Where signing in is.
 #[cfg_attr(not(feature = "ai-chat"), allow(dead_code))] // the gallery alone shows only some
 pub(crate) enum SignIn<'a> {
-    Out,
     Starting,
     /// The browser is open; it may show a code to paste here
     Code(&'a mut String),
@@ -143,12 +143,12 @@ pub(crate) enum SignIn<'a> {
     Leaving,
 }
 
-/// Where installing an AI is.
-#[cfg_attr(not(feature = "ai-chat"), allow(dead_code))]
-pub(crate) enum Install<'a> {
-    Missing,
-    /// What it does now
-    Working(&'a str),
+/// What the chosen AI lacks before it can be asked.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Needs {
+    /// Its program, and so signing in too
+    Program,
+    SigningIn,
 }
 
 pub(crate) struct Composer<'a> {
@@ -164,6 +164,12 @@ pub(crate) struct Composer<'a> {
     /// Whether it has accounts, and a program to update
     pub(crate) accounts: bool,
     pub(crate) installs: bool,
+    /// None when it can be asked
+    pub(crate) needs: Option<Needs>,
+    /// What is done with its program now
+    pub(crate) installing: Option<&'a str>,
+    /// Signing in or out is under way
+    pub(crate) signing_in: bool,
     pub(crate) screen: bool,
     /// The AI may press buttons in the game
     pub(crate) controller: bool,
@@ -385,11 +391,17 @@ pub(crate) fn unavailable(ui: &mut Ui, why: &str) -> Option<Action> {
 pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Action>, egui::Response) {
     let mut action = None;
     let mut input = None;
+    let under_way = c.installing.is_some() || c.signing_in;
     theme::chat_composer(ui, |ui| {
         if let Some(page) = c.page
             && theme::chip_removable(ui, icon::PAGE, page, "Remove page")
         {
             action = Some(Action::RemovePage);
+        }
+        if let Some(doing) = c.installing
+            && theme::chip_removable(ui, icon::SAVE, doing, "Cancel")
+        {
+            action = Some(Action::CancelInstall);
         }
         let hint = if c.page.is_some() { "Ask about this page" } else { "Ask about the game" };
         let shown = egui::ScrollArea::vertical()
@@ -409,25 +421,24 @@ pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Ac
                             ui.close();
                         }
                     }
-                    if c.installs || c.accounts {
-                        ui.separator();
-                    }
-                    for (has, text, chosen) in [
-                        (c.installs, format!("Update {}", c.ai), Action::Install),
-                        (c.accounts, format!("Switch {} account…", c.ai), Action::SwitchAccount),
-                        (c.accounts, format!("Sign out of {}", c.ai), Action::SignOut),
-                    ] {
-                        if !has {
-                            continue;
-                        }
-                        if theme::menu_item(ui, c.ready, &text).clicked() {
-                            action = Some(chosen);
-                            ui.close();
-                        }
-                    }
                 });
             });
-            if !c.models.is_empty() {
+            // beside the AI it is about: another one may well be ready
+            if c.needs.is_some() && !under_way {
+                let (text, tip, press) = if c.accounts {
+                    (
+                        "Sign in",
+                        "Opens in your browser. Its program is downloaded first if it is not here",
+                        Action::SignIn,
+                    )
+                } else {
+                    ("Install", "Downloads the newest version from its maker", Action::Install)
+                };
+                if theme::chip_action(ui, !c.busy, text).on_hover_text(tip).clicked() {
+                    action = Some(press);
+                }
+            }
+            if !c.models.is_empty() && c.needs.is_none() {
                 ui.add_enabled_ui(!c.busy, |ui| {
                     let name = c.model.and_then(|at| c.models.get(at)).copied().unwrap_or("Model");
                     let r = theme::chip_menu(ui, &format!("{name}  {}", icon::CARET_DOWN), |ui| {
@@ -439,6 +450,29 @@ pub(crate) fn composer(ui: &mut Ui, c: Composer<'_>, id: egui::Id) -> (Option<Ac
                         }
                     });
                     r.on_hover_text("The model that answers");
+                });
+            }
+            // what is done with the chosen AI, apart from choosing one
+            let (signed_in, there) = (c.needs.is_none(), c.needs != Some(Needs::Program));
+            let manage = [
+                (c.installs && there, format!("Update {}", c.ai), Action::Install),
+                (c.accounts && signed_in, format!("Switch {} account…", c.ai), Action::SwitchAccount),
+                (c.accounts && signed_in, format!("Sign out of {}", c.ai), Action::SignOut),
+                (c.installs && there, format!("Remove {}…", c.ai), Action::Remove),
+            ];
+            if manage.iter().any(|(has, ..)| *has) {
+                let idle = !under_way && (c.ready || !signed_in);
+                ui.add_enabled_ui(!c.busy, |ui| {
+                    let name = format!("Manage {}", c.ai);
+                    let r = theme::icon_menu(ui, icon::MORE, &name, |ui| {
+                        for (_, text, chosen) in manage.into_iter().filter(|(has, ..)| *has) {
+                            if theme::menu_item(ui, idle, &text).clicked() {
+                                action = Some(chosen);
+                                ui.close();
+                            }
+                        }
+                    });
+                    theme::named(r, &name);
                 });
             }
             let tip = if c.screen { "The AI may look at the PS5 screen" } else { "The AI cannot see the PS5 screen" };
@@ -490,11 +524,10 @@ pub(crate) fn asks(ui: &mut Ui, a: &Asks<'_>) -> Option<Action> {
     action
 }
 
-/// In place of the composer while the chosen AI has no account signed in; the conversation stays above it.
-pub(crate) fn sign_in(ui: &mut Ui, ai: &'static str, ais: &[&'static str], state: SignIn<'_>) -> Option<Action> {
+/// Above the composer while the player signs in or out.
+pub(crate) fn sign_in(ui: &mut Ui, ai: &'static str, state: SignIn<'_>) -> Option<Action> {
     let mut action = None;
     let about = match state {
-        SignIn::Out => "Opens in your browser. This chat stays as it is.",
         SignIn::Starting => "Opening your browser…",
         SignIn::Code(_) => "Finish in your browser. If it shows a code, paste it here.",
         SignIn::Enter(_) => "Enter this code in your browser. Continue there only if you started this here.",
@@ -515,18 +548,6 @@ pub(crate) fn sign_in(ui: &mut Ui, ai: &'static str, ais: &[&'static str], state
                     }
                 });
                 None
-            }
-            SignIn::Out => {
-                ui.horizontal_wrapped(|ui| {
-                    if theme::primary(ui, true, "Sign in").clicked() {
-                        action = Some(Action::SignIn);
-                    }
-                    if theme::ghost(ui, true, "Create account").clicked() {
-                        action = Some(Action::CreateAccount);
-                    }
-                    action = use_other(ui, ai, ais).or(action.take());
-                });
-                return;
             }
             SignIn::Code(code) => Some(code),
             SignIn::Starting | SignIn::Checking => None,
@@ -572,33 +593,5 @@ fn use_other(ui: &mut Ui, ai: &str, ais: &[&'static str]) -> Option<Action> {
             action = Some(Action::Choose(other));
         }
     }
-    action
-}
-
-/// In place of the composer while the chosen AI is not installed, or a new version of it is.
-pub(crate) fn install(ui: &mut Ui, ai: &'static str, ais: &[&'static str], state: Install<'_>) -> Option<Action> {
-    let mut action = None;
-    let (title, about) = match state {
-        Install::Missing => (
-            format!("Install {ai}"),
-            "Downloads the newest version from its maker, onto a disk of its own. You sign in after that.",
-        ),
-        Install::Working(doing) => (format!("Installing {ai}"), doing),
-    };
-    theme::card(ui, &title, Some(about), |ui| {
-        ui.horizontal_wrapped(|ui| match state {
-            Install::Missing => {
-                if theme::primary(ui, true, "Install").clicked() {
-                    action = Some(Action::Install);
-                }
-                action = use_other(ui, ai, ais).or(action.take());
-            }
-            Install::Working(_) => {
-                if theme::ghost(ui, true, "Cancel").clicked() {
-                    action = Some(Action::CancelInstall);
-                }
-            }
-        });
-    });
     action
 }

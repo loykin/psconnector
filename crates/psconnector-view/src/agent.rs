@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use ai::{Access, Failure, Model, Opened, Provider};
 #[cfg(test)]
-pub(crate) use ai::{Ai, Answer};
+pub(crate) use ai::{Accounts, Ai, Answer, Installs};
 
 /// PsConnector is closing: nothing starts any more.
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -190,7 +190,6 @@ pub(crate) mod tests {
         }
         for p in Provider::all() {
             assert!(p.id().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
-            assert!(p.accounts().is_none_or(|a| a.sign_up().starts_with("https://")));
             assert!(p.is_idle());
         }
     }

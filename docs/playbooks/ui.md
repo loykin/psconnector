@@ -106,9 +106,13 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** move a sent question into the chat and empty the input at once. A failed one stays in the chat with the
   reason (a usage limit in the AI's own words, which say when it ends) and Try again. Stop beside an answer under way works at once,
   whatever still has to end behind it.
-- **Do** keep accounts in the AI menu below the chat's input: switch and sign out. An account in use is given up
-  only when the new one works, and the chat stays through all of it. Update is there too. An AI that is not
-  installed offers Install in place of the input, with what it does shown until it is done and Cancel beside it.
+- **Do** keep choosing an AI apart from managing it, below the chat's input. The menu with its name only chooses. ⋯ beside
+  it manages the chosen one: update, switch account, sign out and remove (asked about first, as its sign-in goes too).
+  What it has to have before it can be asked is a button of its own there, Sign in, which downloads its program first
+  where that is missing. Don't put a screen or a list of the other AIs before that.
+- **Do** keep all that is under way with an AI (a download, a sign-in) with that AI, so that another one can be chosen and
+  asked meanwhile. The panel asks what an AI offers (`Accounts`, `Installs`, models) and never which one it is.
+- **Do** give up an account in use only when the new one works. The chat stays through all of it.
 - **Do** offer Undo below an answer that changed a note of the player's.
 - **Do** let the AI decide when to look at the PS5 screen, and say in the chat when it took a frame. The eye button
   turns that off, and it stays off when the game or the AI changes. Asked for what a button that is off would allow,

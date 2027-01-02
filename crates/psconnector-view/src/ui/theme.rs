@@ -653,6 +653,16 @@ pub fn chip_menu(ui: &mut Ui, text: &str, body: impl FnOnce(&mut Ui)) -> Respons
     menu(ui, b, body)
 }
 
+/// What is next for the chip beside it (signing in to the chosen AI), of the same size.
+pub fn chip_action(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    let t = tokens(ui);
+    let b = egui::Button::new(RichText::new(text).size(size::CAPTION).color(Color32::WHITE))
+        .fill(t.accent)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(size::PANEL_RADIUS));
+    ui.add_enabled(enabled, b)
+}
+
 /// Between two rows, so a hovered one does not touch the chosen one beside it
 const ROW_SPACE: f32 = 2.0;
 

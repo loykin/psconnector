@@ -36,7 +36,7 @@ disk of a program is `~/.psconnector/agents/<id>.qcow2`, or what `PSCONNECTOR_<I
 An AI's module sorts its errors into signed out, allowance used up, model not usable and anything else. The panel then
 offers signing in, the other AIs or the models.
 
-The panel installs and updates the CLIs (`agent/cli/install.rs`). Install, and Update in the AI menu, look up the newest
+The panel installs and updates the CLIs (`agent/cli/install.rs`). Sign in, where the program is missing, and Update in its ⋯ menu look up the newest
 version, download it in the guest from its maker (GitHub releases for Codex, the npm registry for Claude Code) and
 compare it with the digest published there. It is unpacked into `/opt/ai/<version>` and has to run there before the
 link `/opt/ai/current` is moved to it. The version before stays beside it. A new disk takes its name only once its
@@ -48,7 +48,7 @@ stand-ins that download `claude` and others when they are run: the search path l
 The panel signs in to each AI (`agent/cli/login.rs`): it opens the page the
 CLI prints in the browser. Claude's page may show a one-time code, which goes to the guest's standard input. Codex
 gives a code to enter on its page, which the panel shows.
-The AI menu below the input also switches the account and signs out. Switching is a new sign-in: the account
+The ⋯ menu beside it switches the account, signs out and removes the program with its disk. Switching is a new sign-in: the account
 before stays until it worked, also when it is cancelled. Each sign-in leaves a mark in the guest
 (`.psconnector/account`), and a session is only gone on with under the sign-in it was started with. A new account starts its own
 session and is told the latest of the game's chat, as an AI that others answered before. Signing out keeps the chat and notes.

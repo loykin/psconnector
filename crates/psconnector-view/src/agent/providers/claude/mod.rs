@@ -37,10 +37,6 @@ impl Program for Claude {
         &["anthropic.com", "claude.ai", "claude.com"]
     }
 
-    fn sign_up(&self) -> &'static str {
-        "https://claude.ai/login"
-    }
-
     fn status(&self) -> &'static [&'static str] {
         &["claude", "auth", "status"]
     }

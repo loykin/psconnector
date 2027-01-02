@@ -41,10 +41,6 @@ impl Program for Codex {
         &["openai.com", "chatgpt.com"]
     }
 
-    fn sign_up(&self) -> &'static str {
-        "https://chatgpt.com/"
-    }
-
     fn status(&self) -> &'static [&'static str] {
         &["codex", "login", "status"]
     }
