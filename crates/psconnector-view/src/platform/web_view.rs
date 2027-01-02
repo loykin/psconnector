@@ -144,6 +144,8 @@ impl GuideView {
         let view = page
             .build(wry::WebViewBuilder::new())
             .with_visible(false)
+            // else it takes the keyboard on Windows, hidden as it is, and the window's own fields get no keys
+            .with_focused(false)
             .with_user_agent(PHONE_USER_AGENT)
             .with_initialization_script(PAGE_SCRIPT)
             .with_on_page_load_handler(move |event, url| {
@@ -280,7 +282,7 @@ impl GuideView {
         };
     }
 
-    /// Gives the keyboard back to the window (a click on the video).
+    /// Gives the keyboard back to the window (a press beside the page).
     pub(crate) fn release_keyboard(&self) {
         if self.visible {
             let _ = self.view.focus_parent();
@@ -327,6 +329,13 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetFocus(window: isize) -> isize;
+        fn GetFocus() -> isize;
+    }
+
+    #[cfg(target_os = "windows")]
     fn visit_pages() {
         use std::io::{BufRead as _, BufReader, Write as _};
         use std::sync::mpsc::channel;
@@ -367,6 +376,10 @@ mod tests {
 
         let mut event_loop = EventLoopBuilder::<()>::with_user_event().with_any_thread(true).build();
         let window = tao::window::WindowBuilder::new().with_visible(false).build(&event_loop).unwrap();
+        // the keyboard stays with the window, for its own text fields, when the view is made and loads pages
+        let keyboard = tao::platform::windows::WindowExtWindows::hwnd(&window);
+        unsafe { SetFocus(keyboard) };
+        assert_eq!(unsafe { GetFocus() }, keyboard);
         let (events, happened) = channel();
         let mut guide = GuideView::new(&window, events).expect("a web view");
         guide.load(&site(1), 0.0);
@@ -389,6 +402,7 @@ mod tests {
                 *flow = ControlFlow::Exit;
             }
         });
+        assert_eq!(unsafe { GetFocus() }, keyboard);
         let requests: Vec<(String, bool)> = requests.try_iter().collect();
         let expected = [("/site?1", true), ("/search?q=1", false), ("/site?2", true), ("/search?q=2", false)];
         assert_eq!(requests, expected.map(|(path, phone)| (path.to_string(), phone)));

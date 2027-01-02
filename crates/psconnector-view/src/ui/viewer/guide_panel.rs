@@ -256,7 +256,7 @@ impl Viewer {
         }
     }
 
-    /// A click on the video: the keyboard goes back to the game (the page in the main window gives it up;
+    /// A press beside the page: the keyboard goes back to the window (the page in the main window gives it up;
     /// the guide's own window loses it by the click itself).
     pub(crate) fn guide_release_keyboard(&self) {
         let p = self.guide.lock().unwrap();

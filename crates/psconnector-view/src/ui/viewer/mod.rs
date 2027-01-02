@@ -347,8 +347,8 @@ impl Viewer {
             set_fullscreen(&ctx, !fullscreen);
         }
         let hide_pointer = hides_pointer(idle, fullscreen, video.contains_pointer());
-        if video.clicked() {
-            // the keyboard goes back to the game from the guide's page
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            // presses on the guide's page do not come here: the keyboard goes back to the window from it
             self.guide_release_keyboard();
         }
         let painter = ui.painter_at(area);

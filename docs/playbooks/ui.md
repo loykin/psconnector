@@ -75,6 +75,8 @@ Every control has one home, chosen by **how often it is used and whether its eff
 - **Do** put New note beside search and focus the body immediately. Keep Write and Preview together.
   Let the player check tasks while reading. Put formatting and changes to the wording in Edit.
   Keep the draft when leaving the editor and check for changes on disk before replacing a note.
+- **Do** leave the keyboard with the window: the page has it only after a press on the page, and a press beside it takes
+  it back (`GuideView::new`, `release_keyboard`), the same on every system.
 - **Do** keep the page a native view over the space the panel reserves (`platform::guide_view`): egui does
   not draw it, so the stream's drawing does not change. It hides when the panel closes, another tab shows,
   the start page shows, the window goes full screen, or an egui popup is open (it would be drawn under the page). It asks sites for their phone layout (an iPhone Safari user agent), since
