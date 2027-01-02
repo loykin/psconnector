@@ -80,3 +80,25 @@ fn run(pads: &Pads) -> Result<(), hidapi::HidError> {
         pads.apply(NAME, tracker.update(&buf[..n]));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a pad connected by cable: it starts, and sends reports that are understood.
+    #[test]
+    #[ignore = "requires a Switch 2 Pro Controller on a cable"]
+    fn a_connected_pad_starts_and_reports() {
+        let commands = [&report::read_memory(0x1_3080)[..], &REPORT_FORMAT, &START];
+        let replies = platform::usb_pad::exchange(NINTENDO, PRO, COMMANDS, &commands).expect("its commands are taken");
+        eprintln!("replies of {:?} bytes", replies.iter().map(Vec::len).collect::<Vec<_>>());
+        assert!(replies[0].len() >= 0x50, "the calibration is read");
+        let dev = hidapi::HidApi::new().unwrap().open(NINTENDO, PRO).unwrap();
+        let mut buf = [0; 64];
+        for _ in 0..5 {
+            let n = dev.read_timeout(&mut buf, 1000).unwrap();
+            eprintln!("{n} bytes: {:02x?}", &buf[..12]);
+            assert!(n >= 12 && buf[0] == report::ID);
+        }
+    }
+}

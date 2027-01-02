@@ -7,6 +7,7 @@ mod output;
 mod outside_press;
 mod recycle_bin;
 mod shared_frames;
+mod usb_pad;
 mod xbox_paddles;
 
 use std::process::{Child, Command};
@@ -16,7 +17,7 @@ pub(super) use super::fallback::read_text;
 pub(super) use super::fallback::{
     KEYBOARD_PERMISSION, NETWORK_PERMISSION, ask_to_read_keyboards, frame_drawn, from_desktop,
     hide_pointer_until_moved, may_read_keyboards, panel_pixels, prepare_display, set_fullscreen, set_text_input,
-    take_present_times, usb_pad_exchange,
+    take_present_times,
 };
 
 pub(crate) use super::web_view::GuideView;
@@ -27,6 +28,7 @@ pub(super) use output::connect_output;
 pub(super) use outside_press::watch_outside_presses;
 pub(super) use recycle_bin::move_to_trash;
 pub(crate) use shared_frames::SharedFrames as NativeFrames;
+pub(super) use usb_pad::exchange as usb_pad_exchange;
 pub(crate) use xbox_paddles::PaddleReader;
 pub(super) const NATIVE_FRAMES: &str = "zero-copy (textures shared between Direct3D 11 and 12)";
 /// The decoder's textures can be opened with Direct3D 12; wgpu would pick Vulkan.

@@ -77,23 +77,28 @@ wry = "0.57.1"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
 # the decoder's pictures on the window's Direct3D 12 device (the version wgpu uses), the displays' HDR, and an Xbox
-# Elite's paddles over Bluetooth
+# Elite's paddles over Bluetooth, and commands for a Switch 2 Pro over USB
 windows = { version = "0.62.2", features = [
     "Devices_Bluetooth_GenericAttributeProfile",
     "Devices_Enumeration",
     "Foundation_Collections",
     "Storage_Streams",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Usb",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Registry",
 ] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
-    "Win32_Security",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

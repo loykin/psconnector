@@ -58,6 +58,7 @@ pub(super) fn hide_pointer_until_moved() {}
 
 pub(super) fn set_text_input(_on: bool) {}
 
+#[allow(dead_code)] // Windows has its own
 pub(super) fn usb_pad_exchange(
     _vendor: u16,
     _product: u16,

@@ -41,7 +41,8 @@
   (control + one haptics block), as the Linux driver (hid-playstation) writes them
   (`drivers/dualsense/report.rs`, `haptics.rs`).
 - **Do** send a Switch 2 Pro only the commands in `drivers/switch2`: read its stick calibration, set the report format,
-  start. They were tried on the pad. SDL sends more, some of an unknown purpose; they are not needed.
+  start. They were tried on the pad. SDL sends more, some of an unknown purpose; they are not needed. Windows gives that
+  interface to WinUSB by itself (`platform/windows/usb_pad.rs`).
 - **Do** hold `platform::hid::one_at_a_time` while listing or opening HID devices: hidapi has one list for the program.
 - A pad that is a keyboard too (an Xbox Elite on Bluetooth) needs the user's permission on macOS: `generic` has the
   system ask (`platform::hid::ask_to_read_keyboards`) and names the pad in `Pads::blocked`, which the window shows.
