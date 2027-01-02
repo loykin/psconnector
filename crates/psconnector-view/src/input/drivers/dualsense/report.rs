@@ -50,6 +50,21 @@ pub(super) struct Wire {
     pub(super) vibration_v2: bool,
 }
 
+/// Whether an input report came over USB: 0x01 of exactly 64 bytes. Bluetooth sends 0x31, and until the calibration
+/// is read a short 0x01 of 10 bytes, which Windows hands over filled up with zeros to the 78 of the longest report.
+pub(super) fn is_usb_input(report: &[u8]) -> bool {
+    report.first() == Some(&0x01) && report.len() == 64
+}
+
+/// The part of an input report that USB and Bluetooth share; `None` for the short Bluetooth report.
+pub(super) fn common_input(report: &[u8]) -> Option<&[u8]> {
+    match report.first()? {
+        0x01 if is_usb_input(report) => Some(&report[1..]),
+        0x31 if report.len() >= 78 => Some(&report[2..]),
+        _ => None,
+    }
+}
+
 /// Feature report with the pad's firmware versions, and its length.
 pub(super) const FIRMWARE_REPORT: (u8, usize) = (0x20, 64);
 
@@ -168,6 +183,23 @@ mod tests {
     use super::*;
 
     const USB: Wire = Wire { bluetooth: false, vibration_v2: true };
+
+    #[test]
+    fn the_short_bluetooth_report_is_not_usb_at_either_length() {
+        let mut short = vec![0x01, 128, 128, 128, 128, 8, 0, 0, 0, 0];
+        for len in [10, 78] {
+            short.resize(len, 0);
+            assert!(!is_usb_input(&short), "{len} bytes");
+            assert_eq!(common_input(&short), None, "{len} bytes");
+        }
+        short.resize(64, 0);
+        assert!(is_usb_input(&short));
+        assert_eq!(common_input(&short).map(<[u8]>::len), Some(63));
+        short[0] = 0x31;
+        short.resize(78, 0);
+        assert!(!is_usb_input(&short));
+        assert_eq!(common_input(&short).map(<[u8]>::len), Some(76));
+    }
 
     #[test]
     fn motors_are_asked_for_the_way_the_firmware_takes_it() {

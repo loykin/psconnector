@@ -54,12 +54,7 @@ const DPAD: [Button; 4] = [Button::Up, Button::Right, Button::Down, Button::Left
 
 /// A full input report (Bluetooth 0x31, or USB 0x01); `None` for the short Bluetooth report.
 pub(super) fn parse(report: &[u8]) -> Option<State> {
-    let base = match report.first()? {
-        0x01 if report.len() >= 64 => 1,
-        0x31 if report.len() >= 78 => 2,
-        _ => return None,
-    };
-    let p = &report[base..];
+    let p = super::report::common_input(report)?;
     let mut buttons = 0u32;
     for (i, &(byte, mask, _)) in BITS.iter().enumerate() {
         if p[byte] & mask != 0 {

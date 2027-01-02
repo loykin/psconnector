@@ -20,13 +20,9 @@ pub(super) struct Finger {
 
 /// The two touch points in one input report, or `None` for a report without them.
 pub(super) fn parse(report: &[u8]) -> Option<[Option<Finger>; 2]> {
-    let base = match report.first()? {
-        0x01 if report.len() >= 64 => 1, // USB
-        0x31 if report.len() >= 78 => 2, // Bluetooth, full report
-        _ => return None,                // Bluetooth simplified report: no touch data
-    };
+    let part = super::report::common_input(report)?;
     let point = |i: usize| {
-        let p = report.get(base + 32 + i * 4..base + 36 + i * 4)?;
+        let p = part.get(32 + i * 4..36 + i * 4)?;
         (p[0] & 0x80 == 0).then(|| Finger {
             id: p[0] & 0x7F,
             x: u16::from(p[1]) | (u16::from(p[2] & 0x0F) << 8),

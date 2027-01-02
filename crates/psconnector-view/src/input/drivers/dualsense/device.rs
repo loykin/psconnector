@@ -190,9 +190,8 @@ impl Reading {
                         gaps.0.push(last_input.elapsed());
                     }
                     last_input = Instant::now();
-                    // USB input is report 0x01 of 64 bytes; Bluetooth is 0x31, or a short 0x01
                     if bluetooth.is_none() {
-                        let bt = buf[0] == 0x31 || n < 64;
+                        let bt = !report::is_usb_input(&buf[..n]);
                         bluetooth = Some(bt);
                         if let Some(dev) = writer.take() {
                             self.out.set_link(if bt { Link::Bluetooth } else { Link::Usb });

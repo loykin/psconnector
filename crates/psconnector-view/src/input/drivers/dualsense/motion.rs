@@ -93,12 +93,8 @@ pub(super) struct Raw {
 
 /// The sensor values in an input report (USB 0x01 or Bluetooth 0x31; the short Bluetooth report has none).
 pub(super) fn parse(report: &[u8]) -> Option<Raw> {
-    let base = match report.first()? {
-        0x01 if report.len() >= 64 => 1,
-        0x31 if report.len() >= 78 => 2,
-        _ => return None,
-    };
-    let at = |i: usize| i16::from_le_bytes([report[base + i], report[base + i + 1]]);
+    let p = super::report::common_input(report)?;
+    let at = |i: usize| i16::from_le_bytes([p[i], p[i + 1]]);
     Some(Raw { gyro: [at(15), at(17), at(19)], accel: [at(21), at(23), at(25)] })
 }
 

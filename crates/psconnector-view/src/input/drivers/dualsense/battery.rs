@@ -7,12 +7,8 @@ use crate::input::Battery;
 /// The battery in one input report; `None` for a report without it (the short Bluetooth one) or while the pad
 /// reports a charging fault.
 pub(super) fn parse(report: &[u8]) -> Option<Battery> {
-    let base = match report.first()? {
-        0x01 if report.len() >= 64 => 1,
-        0x31 if report.len() >= 78 => 2,
-        _ => return None,
-    };
-    let status = report[base + 52];
+    let p = super::report::common_input(report)?;
+    let status = p[52];
     let percent = (status & 0x0F).min(10) * 10;
     match status >> 4 {
         0 => Some(Battery { percent, charging: false }),

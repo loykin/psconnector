@@ -47,6 +47,8 @@
   system ask (`platform::hid::ask_to_read_keyboards`) and names the pad in `Pads::blocked`, which the window shows.
 - SDL writes to the pads it reads, as it does in every game that uses it (an Xbox pad's start, a DualShock 4's light).
   The DualSense is not among them.
+- **Do** tell USB from Bluetooth by `report::is_usb_input`. Windows fills a DualSense's short Bluetooth report up to 78
+  bytes, so a length of 64 or more does not mean USB.
 - **Do** keep the reports to a Bluetooth DualSense few. It shares one radio link with the buttons, and macOS gives it a
   slot every 15 ms, or every 7.5 ms with Game Mode, which full screen turns on. `dualsense` sends a start, a stop and a
   stronger rumble at once, and lets the rest wait (`can_wait`).
